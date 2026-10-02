@@ -65,6 +65,9 @@ jobs:
             mkdir -p target  # empty = the synthetic demo schema
 
             # 4. The image carries TensorFlow; this disk has been filled before (vam-portal's lesson).
+            # One-off: clear ALL build cache, not just entries older than 48h. On 2026-10-02 it held
+            # ~29 GB of a 45 GB disk. Nothing running is touched; the siblings' next builds are slower.
+            sudo docker builder prune -af
             df -h /var/lib/docker
             sudo docker system df
             sudo docker images --format '{{.Repository}}:{{.Tag}}  {{.Size}}' | sort
