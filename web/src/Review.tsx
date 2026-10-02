@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { getMappings, login, retrain, setStatus, STATUSES, type Mapping, type Status, type TargetTable } from "./api";
+import { getMappings, login, retrain, setStatus, setStatusBulk, STATUSES, type Mapping, type Status, type TargetTable } from "./api";
 
 type Props = { enabled: boolean; visible: boolean; onRetrained: (t: TargetTable[]) => void };
 type Filter = Status | "all";
@@ -13,6 +13,7 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
   const [password, setPassword] = useState("");
   const [rows, setRows] = useState<Mapping[]>([]);
   const [filter, setFilter] = useState<Filter>("pending");
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
 
@@ -46,6 +47,20 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
       setNote({ kind: "ok", text: `${m.source_column} → ${m.target} is now ${status}.` });
     } catch (e) {
       fail(e);
+    }
+  };
+
+  const changeSelected = async (ids: number[], status: Status) => {
+    setBusy(true);
+    try {
+      await setStatusBulk(token, ids, status);
+      setRows((all) => all.map((x) => (ids.includes(x.id) ? { ...x, status } : x)));
+      setSelected(new Set());
+      setNote({ kind: "ok", text: `${ids.length} mapping${ids.length === 1 ? " is" : "s are"} now ${status}.` });
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -97,6 +112,14 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
 
   const count = (f: Filter) => (f === "all" ? rows.length : rows.filter((r) => r.status === f).length);
   const shown = rows.filter((r) => filter === "all" || r.status === filter);
+  const picked = shown.filter((r) => selected.has(r.id)).map((r) => r.id); // only what is on screen is ever acted on
+  const allPicked = shown.length > 0 && picked.length === shown.length;
+  const toggle = (id: number) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
 
   return (
     <>
@@ -113,12 +136,30 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
         <div className="toolbar">
           <div className="pills" role="group" aria-label="Filter by status">
             {([...STATUSES, "all"] as Filter[]).map((f) => (
-              <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+              <button key={f} aria-pressed={filter === f} onClick={() => { setFilter(f); setSelected(new Set()); }}>
                 {LABEL[f]} ({count(f)})
               </button>
             ))}
           </div>
+          <span className="spacer" />
+          {picked.length > 0 && (
+            <>
+              <span className="muted">{picked.length} selected</span>
+              <button className="small primary" disabled={busy} onClick={() => changeSelected(picked, "approved")}>
+                Approve selected
+              </button>
+              <button className="small" disabled={busy} onClick={() => changeSelected(picked, "rejected")}>
+                Reject selected
+              </button>
+            </>
+          )}
         </div>
+        {shown.length > 0 && (
+          <label className="check" style={{ paddingBottom: 4 }}>
+            <input type="checkbox" checked={allPicked} onChange={() => setSelected(allPicked ? new Set() : new Set(shown.map((r) => r.id)))} />
+            Select all {shown.length} shown
+          </label>
+        )}
         {shown.length === 0 ? (
           <p className="muted">{rows.length === 0 ? "No mappings have been saved yet." : `No ${LABEL[filter].toLowerCase()} mappings.`}</p>
         ) : (
@@ -126,6 +167,7 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
             <table>
               <thead>
                 <tr>
+                  <th scope="col">Select</th>
                   <th scope="col">Source column</th>
                   <th scope="col">Target column</th>
                   <th scope="col">From file</th>
@@ -136,6 +178,9 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
               <tbody>
                 {shown.map((m) => (
                   <tr key={m.id}>
+                    <td>
+                      <input type="checkbox" aria-label={`Select ${m.source_column} to ${m.target}`} checked={selected.has(m.id)} onChange={() => toggle(m.id)} />
+                    </td>
                     <td className="name" data-label="Source column">{m.source_column}</td>
                     <td data-label="Target column">{m.target}</td>
                     <td className="muted" data-label="From file">{m.source_file}</td>

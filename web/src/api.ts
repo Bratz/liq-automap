@@ -57,4 +57,6 @@ export const login = (password: string) => call<{ token: string }>("/login", jso
 export const getMappings = (token: string) => call<Mapping[]>("/mappings", { headers: auth(token) });
 export const setStatus = (token: string, id: number, status: Status) =>
   call<{ id: number; status: Status }>(`/mappings/${id}`, json("PATCH", { status }, token));
+export const setStatusBulk = (token: string, ids: number[], status: Status) =>
+  call<{ updated: number; status: Status }>("/mappings/status", json("POST", { ids, status }, token));
 export const retrain = (token: string) => call<TargetTable[]>("/train", { method: "POST", headers: auth(token) });

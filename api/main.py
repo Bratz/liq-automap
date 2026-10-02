@@ -118,6 +118,10 @@ class StatusUpdate(BaseModel):
     status: Literal["pending", "approved", "rejected"]
 
 
+class BulkStatusUpdate(StatusUpdate):
+    ids: list[int]
+
+
 @app.get("/api/v1/health")
 def health():
     return {"status": "ok", "tables": len(get_mappers()), "writes": ALLOW_WRITES, "admin": bool(ADMIN_PASSWORD)}
@@ -178,6 +182,13 @@ def list_mappings():
 def set_status(mapping_id: int, req: StatusUpdate):
     db.set_status(pd.DataFrame({"id": [mapping_id], "status": [req.status]}))
     return {"id": mapping_id, "status": req.status}
+
+
+@app.post("/api/v1/mappings/status", dependencies=[Depends(require_admin)])
+def set_status_bulk(req: BulkStatusUpdate):
+    """The same decision for many mappings, in one transaction."""
+    db.set_status(pd.DataFrame({"id": req.ids, "status": req.status}))
+    return {"updated": len(req.ids), "status": req.status}
 
 
 @app.post("/api/v1/train", dependencies=[Depends(require_admin)])

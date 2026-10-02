@@ -80,6 +80,14 @@ def test_save_review_and_retrain(monkeypatch):
     assert client.patch(f"/api/v1/mappings/{row['id']}", json={"status": "bogus"}, headers=auth).status_code == 422
     assert client.patch(f"/api/v1/mappings/{row['id']}", json={"status": "approved"}, headers=auth).status_code == 200
 
+    # bulk: one call decides many; needs sign-in like the single-row call
+    ids = [m["id"] for m in client.get("/api/v1/mappings", headers=auth).json()]
+    assert client.post("/api/v1/mappings/status", json={"ids": ids, "status": "rejected"}).status_code == 401
+    assert client.post("/api/v1/mappings/status", json={"ids": ids, "status": "bogus"}, headers=auth).status_code == 422
+    assert client.post("/api/v1/mappings/status", json={"ids": ids, "status": "rejected"}, headers=auth).json() == {"updated": len(ids), "status": "rejected"}
+    assert {m["status"] for m in client.get("/api/v1/mappings", headers=auth).json()} == {"rejected"}
+    assert client.post("/api/v1/mappings/status", json={"ids": [row["id"]], "status": "approved"}, headers=auth).status_code == 200
+
     # the approved pair is applied directly...
     rows = {r["source_column"]: r for r in _predict().json()}
     assert rows["flag_cd"]["target"] == "loan.status" and rows["flag_cd"]["basis"] == "approved earlier"
