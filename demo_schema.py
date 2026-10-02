@@ -164,6 +164,8 @@ SYNTHETIC_MANDATORY = [f"{t}.{c}" for t, cols in {
     "contact": ["contact_id", "customer_id", "last_name", "country_code", "created_on"],
     "gl_entry": ["entry_id", "loan_id", "posting_date", "gl_account", "debit_credit", "amount", "currency"],
 }.items() for c in cols]
+# what identifies a row of each table (what a data dictionary records as the primary key): its first column
+SYNTHETIC_KEYS = [f"{t}.{cols[0][0]}" for t, cols in SCHEMA.items()]
 # a coded column stores the number, whatever width its label had
 SCHEMA = {t: [(c, "SMALLINT" if f"{t}.{c}" in SYNTHETIC_CODE_LINKS else d) for c, d in cols] for t, cols in SCHEMA.items()}
 SYNTHETIC_DATATYPES = {f"{t}.{c}": d for t, cols in SCHEMA.items() for c, d in cols}
@@ -394,9 +396,10 @@ def write(out_dir, n=1000, seed=0):
     out.mkdir(parents=True, exist_ok=True)
     for t, df in synthetic(n, seed).items():
         df.to_csv(out / f"{t}.csv", index=False)
-    pd.DataFrame([(t, c, d, SYNTHETIC_CODE_LINKS.get(f"{t}.{c}", ""), "Y" if f"{t}.{c}" in SYNTHETIC_MANDATORY else "")
+    flag = lambda target, flagged: "Y" if target in flagged else ""
+    pd.DataFrame([(t, c, d, SYNTHETIC_CODE_LINKS.get(f"{t}.{c}", ""), flag(f"{t}.{c}", SYNTHETIC_MANDATORY), flag(f"{t}.{c}", SYNTHETIC_KEYS))
                   for t, cols in SCHEMA.items() for c, d in cols],
-                 columns=["table", "column", "datatype", "code_name", "mandatory"]).to_csv(out / "datatypes.csv", index=False)
+                 columns=["table", "column", "datatype", "code_name", "mandatory", "key"]).to_csv(out / "datatypes.csv", index=False)
     pd.DataFrame([(name, value, desc) for name, entries in SYNTHETIC_CODES.items() for value, desc in entries.items()],
                  columns=["code_name", "code_value", "description"]).to_csv(out / "codes.csv", index=False)
 
@@ -423,6 +426,10 @@ def demo():
     for target in SYNTHETIC_MANDATORY:  # a mandatory column is never blank in the target data
         t, c = target.split(".")
         assert (tables[t][c] != "").all(), target
+    assert set(SYNTHETIC_KEYS) <= set(SYNTHETIC_MANDATORY)
+    for target in SYNTHETIC_KEYS:  # a key identifies its row
+        t, c = target.split(".")
+        assert tables[t][c].is_unique, target
     print(f"{len(tables)} tables, {len(SYNTHETIC_DATATYPES)} columns, {len(SYNTHETIC_CODE_LINKS)} coded from {len(CODES)} code lists")
     for t, df in tables.items():
         print(f"  {t}: {df.shape[1]} columns   e.g. " + " | ".join(df.iloc[0].astype(str).head(5)))

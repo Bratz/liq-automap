@@ -86,7 +86,7 @@ class CharModel:
 class ArticleMapper:
     threshold = 0.0  # the article always predicts a column; there is no automatic "no match"
 
-    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=()):
+    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=()):
         """tables: {table_name: DataFrame of target data}.
         datatypes: {"table.column": declared datatype}, the labels the datatype network learns.
         approved: (source_header, target, values) from reviewer-approved mappings, added to the learning.
@@ -95,7 +95,8 @@ class ArticleMapper:
         self.targets = [k for k, _ in cols]
         self.profiles = {k: planner.profile(s) for k, s in cols}  # how each target writes its values: for reformat rules
         self.datatypes = {k: datatypes[k] for k in self.targets}  # declared types: for the generated SQL's casts
-        self.mandatory = [k for k in self.targets if k in set(mandatory)]
+        self.keys = [k for k in self.targets if k in set(keys)]  # what identifies a row: the output holds one row per key
+        self.mandatory = [k for k in self.targets if k in set(mandatory) | set(keys)]  # a key cannot be left empty
         self.code_of = {k: n for k, n in (code_links or {}).items() if k in self.targets}
         self.codes = {n: dict((codes or {})[n]) for n in set(self.code_of.values())}
         dtype_of = {k: datatypes[k] for k in self.targets}
@@ -185,14 +186,15 @@ class ArticleMapper:
         vars(self).setdefault("profiles", {})  # models saved before rules existed: no reformat suggestions until retrained
         vars(self).setdefault("datatypes", {})
         vars(self).setdefault("mandatory", [])
+        vars(self).setdefault("keys", [])
         # models saved when the header model was a TF-IDF matrix: fall back to the targets' own names
         vars(self).setdefault("known", [(_name(t.split(".", 1)[1]), t) for t in self.targets])
         return self
 
 
-def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=()):
+def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=()):
     """{table: ArticleMapper trained on that table alone}."""
-    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory) for t, df in tables.items()}
+    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys) for t, df in tables.items()}
 
 
 def save_tables(mappers, path):

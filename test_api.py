@@ -26,8 +26,16 @@ def _csv(frame, name="loans.csv"):
     return {"file": (name, frame if isinstance(frame, bytes) else frame.to_csv(index=False).encode(), "text/csv")}
 
 
-def _plan(frame=SRC, table="loan", system="SYS-A"):
-    return client.post("/api/v1/plan", files=_csv(frame), params={"table": table, "source_system": system})
+def _tables(*specs):
+    """The `tables` field of a request: one (table, assignments[, code values[, structure]]) per target table."""
+    out = []
+    for table, assignments, *rest in specs:
+        out.append({"table": table, "assignments": assignments, "value_mappings": list(rest[0]) if rest else [], **(rest[1] if len(rest) > 1 else {})})
+    return json.dumps(out)
+
+
+def _plan(frame=SRC, table="loan", system="SYS-A", tables=""):
+    return client.post("/api/v1/plan", files=_csv(frame), data={"table": table, "source_system": system, "tables": tables})
 
 
 def _by_target(frame=SRC, table="loan", system="SYS-A"):
@@ -41,7 +49,7 @@ def _pick(assignments):
 
 def _save(assignments, frame=SRC, table="loan", system="SYS-A", values=()):
     return client.post("/api/v1/mappings", files=_csv(frame), data={
-        "table": table, "assignments": json.dumps(assignments), "source_system": system, "value_mappings": json.dumps(list(values))})
+        "table": table, "tables": _tables((table, assignments, values)), "source_system": system})
 
 
 def _admin(monkeypatch):
@@ -125,7 +133,7 @@ def test_split_join_and_reformat():
 
     # the reviewer edits a rule and asks what it would produce
     def preview(assignments):
-        return client.post("/api/v1/preview", files=_csv(crm), data={"table": "contact", "assignments": json.dumps(assignments)})
+        return client.post("/api/v1/preview", files=_csv(crm), data={"tables": _tables(("contact", assignments))})
     town = {"target": "contact.last_name", "rule": "split_part", "sources": ["addr_line2"], "params": {"delimiter": " ", "index": 9}}
     seen = preview([town]).json()[0]
     assert seen["target"] == "contact.last_name" and seen["misfits"]["count"] == 120           # no ninth word anywhere
@@ -136,7 +144,7 @@ def test_split_join_and_reformat():
     assert preview([town, town]).status_code == 422                                           # a target is filled once
 
     # the file in the target's shape: target columns in target order, each produced by its rule
-    r = client.post("/api/v1/export", files=_csv(crm), data={"table": "contact", "assignments": json.dumps(_pick(plan["assignments"]))})
+    r = client.post("/api/v1/export", files=_csv(crm), data={"tables": _tables(("contact", _pick(plan["assignments"])))})
     out = pd.read_csv(io.StringIO(r.text), dtype=str).fillna("")
     assert list(out.columns) == list(automap.synthetic()["contact"].columns)
     assert out.address.tolist() == c.address.tolist() and out.birth_date.tolist() == c.birth_date.tolist()
@@ -169,7 +177,8 @@ def test_save_review_and_retrain(monkeypatch):
     expect_auto = {a["target"] for a in suggested
                    if a["target"] != "loan.booking_branch" and a["confidence"] >= 0.8 and a["basis"] not in automap.ONE_SIDED}
     saved = _save(chosen).json()
-    assert saved == {"added": len(chosen), "auto_approved": len(expect_auto), "pending": len(chosen) - len(expect_auto), "values_added": 0}
+    assert saved == {"added": len(chosen), "auto_approved": len(expect_auto), "pending": len(chosen) - len(expect_auto), "values_added": 0,
+                     "structure_added": 1}                               # that this file feeds loan is stored too
     assert len(expect_auto) >= 5 and "loan.loan_id" in expect_auto
     assert _save(chosen).json()["added"] == 0                                 # saving again adds nothing
 
@@ -277,7 +286,7 @@ def test_code_values(monkeypatch):
     assert first["added"] == 7 and first["pending"] >= 4                    # what a reviewer typed always waits for the admin
 
     def suggestions(system, frame):
-        r = client.post("/api/v1/value-suggestions", files=_csv(frame), data={"table": "loan", "assignments": assignments, "source_system": system})
+        r = client.post("/api/v1/value-suggestions", files=_csv(frame), data={"tables": _tables(("loan", json.loads(assignments))), "source_system": system})
         return {s["target"]: {v["source_value"]: v for v in s["values"]} for s in r.json()}
     got = suggestions("SYS-V", labels)
     assert set(got) == {"loan.status", "loan.currency"}                   # only coded targets
@@ -311,7 +320,7 @@ def test_code_values(monkeypatch):
     assert suggestions("SYS-X", numbers)["loan.status"]["10"]["target_value"] is None  # another system's 10 may mean something else
 
     # export: the target's columns in the target's order, chosen codes in place of source values, anything unmapped left alone
-    r = client.post("/api/v1/export", files=_csv(numbers), data={"table": "loan", "assignments": assignments, "value_mappings": json.dumps(crosswalk)})
+    r = client.post("/api/v1/export", files=_csv(numbers), data={"tables": _tables(("loan", json.loads(assignments), crosswalk))})
     out = pd.read_csv(io.StringIO(r.text), dtype=str)
     assert r.status_code == 200 and list(out.columns) == ["loan_id", "facility_id", "customer_id", "currency", "principal_amount", "start_date", "status"]
     assert set(out.facility_id) == {"FAC-000001"} and set(out.start_date) == {"2024-01-01"}       # the constants, on every row
@@ -333,10 +342,199 @@ def test_code_values(monkeypatch):
     # the same mapping as SQL for the ETL team: one INSERT ... SELECT from the staging table
     def sql(staging):
         return client.post("/api/v1/sql", files=_csv(numbers), data={
-            "table": "loan", "assignments": assignments, "staging_table": staging, "value_mappings": json.dumps(crosswalk), "source_system": "SYS-W"})
+            "tables": _tables(("loan", json.loads(assignments), crosswalk)), "staging_table": staging, "source_system": "SYS-W"})
     text = sql("stg_loans").text
-    assert "INSERT INTO loan (" in text and text.rstrip().endswith("FROM stg_loans;") and "Source system: SYS-W" in text
+    assert "INSERT INTO loan (" in text and "Source system: SYS-W" in text
+    # loan_id is the table's key: one row per key, none for a blank one
+    assert "SELECT DISTINCT" in text and text.rstrip().endswith("FROM stg_loans\nWHERE NULLIF(TRIM(\"ref\"), '') IS NOT NULL;")
     assert "WHEN '10' THEN '4'" in text and "'FAC-000001' AS facility_id" in text and 'CAST(NULLIF(TRIM(\'2024-01-01\'), \'\') AS DATE) AS start_date' in text
     assert '"ref" AS loan_id' in text
     assert "status: uses code list d_LoanStatus, and 3 values in the file have no target code (e.g. '30', '40', '50')" in text  # 10 and 20 are mapped
     assert sql("stg; DROP TABLE loan").status_code == 422
+
+
+def _duck(script, staging, tables):
+    """Run a generated script in DuckDB against the file as a staging table; {table: what was inserted}."""
+    import duckdb
+    con = duckdb.connect()
+    con.register("frame", staging)
+    con.execute("CREATE TABLE stg AS SELECT * FROM frame")
+    for t, columns in tables.items():
+        types = main.get_mapper(t).datatypes
+        con.execute(f"CREATE TABLE {t} (" + ", ".join(f"{c} {types[f'{t}.{c}']}" for c in columns) + ")")
+    con.execute(script)
+    return {t: con.execute(f"SELECT * FROM {t}").df() for t in tables}
+
+
+def _zip(response):
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(response.content)) as z:
+        return {name[:-4]: pd.read_csv(z.open(name), dtype=str).fillna("") for name in z.namelist()}
+
+
+def test_one_file_several_tables(monkeypatch):
+    """A wide file: one row per loan, with the customer's details repeated on every row."""
+    monkeypatch.setattr(main, "ALLOW_WRITES", True)
+    auth = _admin(monkeypatch)
+    T = automap.synthetic()
+    keys = {t["table"]: t["keys"] for t in client.get("/api/v1/tables").json()}
+    assert keys["loan"] == ["loan.loan_id"] and keys["customer"] == ["customer.customer_id"]
+
+    wide = T["loan"].head(100).merge(T["customer"][["customer_id", "legal_name", "customer_type", "country_code", "kyc_status", "tax_id"]], on="customer_id")
+    wide = pd.concat([wide, wide.head(10).assign(loan_id=lambda d: d.loan_id + "X")], ignore_index=True)   # ten customers are certainly repeated
+    customers = wide.customer_id.nunique()
+
+    # the tables are suggested from the column names: shared names (customer_id, currency) count for no one
+    found = client.post("/api/v1/suggest", files=_csv(wide), data={"source_system": "WIDE"}).json()
+    assert [t["table"] for t in found["tables"] if t["suggested"]] == ["loan", "customer"] and found["rows"] == 110
+    assert {"legal_name", "kyc_status"} <= set(found["tables"][1]["own"]) and "customer_id" not in found["tables"][1]["own"]
+    assert client.post("/api/v1/suggest", files=_csv(wide), data={"source_system": " "}).status_code == 422
+
+    # each table is planned from the columns that are its own, plus the ones it shares
+    both = _tables(("loan", []), ("customer", []))
+    plans = {t: _plan(wide, t, "WIDE", both).json() for t in ("loan", "customer")}
+    assert set(plans["customer"]["offered"]) == {"customer_id", "legal_name", "customer_type", "country_code", "kyc_status", "tax_id"}
+    assert "legal_name" not in plans["loan"]["offered"] and "customer_id" in plans["loan"]["offered"]
+    got = {a["target"]: a["sources"] for p in plans.values() for a in p["assignments"]}
+    assert got["customer.legal_name"] == ["legal_name"] and got["customer.customer_id"] == got["loan.customer_id"] == ["customer_id"]
+    assert all(p["mandatory_unfilled"] == [] for p in plans.values())
+    assert _plan(wide, "payment", "WIDE", both).status_code == 422          # not among the tables of the request
+    assert _plan(wide, "loan", "WIDE", _tables(("loan", []), ("loan", []))).status_code == 422
+
+    def send(path, frame=wide, **extra):
+        spec = _tables(*[(t, _pick(p["assignments"])) for t, p in plans.items()])
+        return client.post(f"/api/v1/{path}", files=_csv(frame, "wide.csv"), data={"tables": spec, **extra})
+
+    # one row per key: the customer rows collapse to one per customer
+    report = send("check").json()
+    loan, customer = report["tables"]
+    assert report["unused"] == [] and (loan["rows"], loan["written"], loan["duplicates"]) == (110, 110, 0)
+    assert (customer["rows"], customer["written"], customer["duplicates"], customer["conflicts"]) == (110, customers, 110 - customers, 0)
+    files = _zip(send("export"))
+    assert list(files) == ["loan", "customer"] and len(files["loan"]) == 110
+    assert len(files["customer"]) == customers and files["customer"].customer_id.is_unique
+
+    # the SQL says the same: both statements run against the file give the same rows
+    script = send("sql", staging_table="stg", source_system="WIDE").text
+    assert script.count("INSERT INTO") == 2 and "One row per key (customer_id)" in script
+    ran = _duck(script, wide, {t: list(f.columns) for t, f in files.items()})
+    assert len(ran["loan"]) == 110 and sorted(ran["customer"].customer_id) == sorted(files["customer"].customer_id)
+    assert sorted(ran["customer"].legal_name) == sorted(files["customer"].legal_name)
+
+    # a row without the key gives no row for that table, and is counted
+    holed = wide.copy()
+    holed.loc[109, ["customer_id", "legal_name"]] = ["", "Nobody Ltd"]
+    assert send("check", holed).json()["tables"][1]["blank_key"] == 1
+    # the same customer with two names: reported, and nothing can be produced or saved until it is fixed
+    clash = wide.copy()
+    clash.loc[100, "legal_name"] = "Another Name Ltd"
+    customer = send("check", clash).json()["tables"][1]
+    assert customer["conflicts"] == 1 and customer["conflict_examples"][0]["key"] == {"customer_id": wide.customer_id[100]}
+    assert set(customer["conflict_examples"][0]["differs"]["legal_name"]) == {"Another Name Ltd", wide.legal_name[100]}
+    assert send("export", clash).status_code == 422 and "NOT READY" in send("sql", clash, staging_table="stg").text
+    refused = send("mappings", clash, table="loan", source_system="WIDE")       # even the table that has no conflict
+    assert refused.status_code == 422 and "customer" in refused.json()["detail"]
+    # a column no table uses blocks the save of every table
+    assert send("check", wide.assign(zz_misc="q")).json()["unused"] == ["zz_misc"]
+    assert send("mappings", wide.assign(zz_misc="q"), table="loan", source_system="WIDE").status_code == 422
+
+    # saved one table at a time; the table choice is stored as a structure and waits for the admin
+    for t in ("loan", "customer"):
+        saved = send("mappings", table=t, source_system="WIDE").json()
+        assert saved["added"] == len(plans[t]["assignments"]) and saved["structure_added"] == 1
+    assert send("mappings", table="loan", source_system="WIDE").json()["structure_added"] == 0
+    assert client.get("/api/v1/structures").status_code == 401
+    stored = [s for s in client.get("/api/v1/structures", headers=auth).json() if s["source_system"] == "WIDE"]
+    assert [(s["table_name"], s["filter"], s["group"], s["status"]) for s in stored] == [("loan", None, None, "pending"), ("customer", None, None, "pending")]
+    assert {s["table_name"] for s in client.get("/api/v1/saved", params={"source_system": "WIDE"}).json()["structures"]} == {"loan", "customer"}
+    again = client.post("/api/v1/suggest", files=_csv(wide), data={"source_system": "WIDE"}).json()["tables"]
+    assert {t["basis"] for t in again if t["suggested"]} == {"column names"}                       # pending: not applied yet
+    ids = [s["id"] for s in stored]
+    assert client.post("/api/v1/structures/status", json={"ids": ids, "status": "approved"}, headers=auth).status_code == 200
+    again = client.post("/api/v1/suggest", files=_csv(wide), data={"source_system": "WIDE"}).json()["tables"]
+    assert {t["table"]: t["basis"] for t in again if t["suggested"]} == {"loan": "approved earlier", "customer": "approved earlier"}
+    assert client.post("/api/v1/structures/delete", json={"ids": ids}, headers=auth).json() == {"deleted": 2}
+
+
+def test_record_types_and_repeating_groups(monkeypatch):
+    monkeypatch.setattr(main, "ALLOW_WRITES", True)
+    auth = _admin(monkeypatch)
+    T = automap.synthetic()
+    copy = lambda table, pairs: [{"target": f"{table}.{t}", "rule": "copy", "sources": [s], "params": {}} for t, s in pairs.items()]
+
+    # ---- record types: loan rows and payment rows in the same columns, told apart by rec_type ----
+    lo = T["loan"].head(30)[["loan_id", "customer_id", "facility_id", "principal_amount", "currency", "start_date", "status"]]
+    lo = lo.set_axis(["id", "cust", "fac", "amount", "ccy", "date", "state"], axis=1).assign(rec_type="LOAN")
+    pa = T["payment"].head(40)[["payment_id", "loan_id", "amount", "currency", "payment_date", "status"]]
+    pa = pa.set_axis(["id", "loan_ref", "amount", "ccy", "date", "state"], axis=1).assign(rec_type="PAYMENT")
+    rec = pd.concat([lo, pa], ignore_index=True).fillna("")
+    found = client.post("/api/v1/suggest", files=_csv(rec), data={"source_system": "REC"}).json()
+    routes = {t["table"]: t["filter"] for t in found["tables"] if t["suggested"]}
+    assert routes == {"loan": {"column": "rec_type", "values": ["LOAN"]}, "payment": {"column": "rec_type", "values": ["PAYMENT"]}}
+    assert found["filter_values"]["rec_type"] == ["LOAN", "PAYMENT"]
+    spec = _tables(
+        ("loan", copy("loan", {"loan_id": "id", "customer_id": "cust", "facility_id": "fac", "principal_amount": "amount",
+                               "currency": "ccy", "start_date": "date", "status": "state"}), [], {"filter": routes["loan"]}),
+        ("payment", copy("payment", {"payment_id": "id", "loan_id": "loan_ref", "amount": "amount", "currency": "ccy",
+                                     "payment_date": "date", "status": "state"}), [], {"filter": routes["payment"]}))
+    send = lambda path, tables=spec, **extra: client.post(f"/api/v1/{path}", files=_csv(rec, "rec.csv"), data={"tables": tables, **extra})
+    plan = _plan(rec, "payment", "REC", spec).json()
+    assert plan["rows"] == 40                                               # a table is planned from its own rows only...
+    assert set(plan["offered"]) == {"id", "loan_ref", "amount", "ccy", "date", "state"}   # ...and from every column they fill, but not the router
+    assert set(_plan(rec, "loan", "REC", spec).json()["offered"]) == {"id", "cust", "fac", "amount", "ccy", "date", "state"}
+    report = send("check").json()
+    assert report["unused"] == [] and [(t["rows"], t["written"]) for t in report["tables"]] == [(30, 30), (40, 40)]   # rec_type is used: it routes
+    files = _zip(send("export"))
+    assert files["loan"].loan_id.tolist() == lo.id.tolist() and files["payment"].amount.tolist() == pa.amount.tolist()
+    script = send("sql", staging_table="stg").text
+    assert "WHERE TRIM(\"rec_type\") IN ('LOAN')" in script and "WHERE TRIM(\"rec_type\") IN ('PAYMENT')" in script
+    ran = _duck(script, rec, {t: list(f.columns) for t, f in files.items()})
+    assert sorted(ran["loan"].loan_id) == sorted(lo.id) and sorted(ran["payment"].payment_id) == sorted(pa.id)
+    bad = json.loads(spec)
+    bad[0]["filter"] = {"column": "nope", "values": ["LOAN"]}
+    assert send("check", json.dumps(bad)).status_code == 422
+
+    # saved with its filter; retraining then learns each rule from the rows that fed its table
+    for t in ("loan", "payment"):
+        assert send("mappings", table=t, source_system="REC").json()["structure_added"] == 1
+    mine = [m["id"] for m in client.get("/api/v1/mappings", headers=auth).json() if m["source_system"] == "REC"]
+    assert client.post("/api/v1/mappings/status", json={"ids": mine, "status": "approved"}, headers=auth).status_code == 200
+    learnt = {target: values for header, target, values in main.db.approved_samples() if header in ("amount", "id")}
+    assert sorted(learnt["payment.amount"]) == sorted(pa.amount) and sorted(learnt["loan.loan_id"]) == sorted(lo.id)
+    # deleting a table's mappings takes its table choice with it, and the stored file once nothing is left of it
+    loans = [m["id"] for m in client.get("/api/v1/mappings", headers=auth).json() if m["source_system"] == "REC" and m["target"].startswith("loan.")]
+    assert client.post("/api/v1/mappings/delete", json={"ids": loans}, headers=auth).json()["uploads_deleted"] == 0
+    assert [s["table_name"] for s in client.get("/api/v1/structures", headers=auth).json() if s["source_system"] == "REC"] == ["payment"]
+    assert client.post("/api/v1/mappings/delete", json={"ids": mine}, headers=auth).json()["uploads_deleted"] == 1
+    assert not [s for s in client.get("/api/v1/structures", headers=auth).json() if s["source_system"] == "REC"]
+
+    # ---- repeating group: a facility row carries up to two collaterals ----
+    fac = T["facility"].head(20)[["facility_id", "customer_id", "facility_type", "currency", "commitment_amount", "status"]].reset_index(drop=True)
+    for n in (1, 2):
+        part = T["collateral"].iloc[(n - 1) * 20:n * 20].reset_index(drop=True)
+        fac[f"coll_id_{n}"], fac[f"coll_type_{n}"], fac[f"coll_value_{n}"] = part.collateral_id, part.collateral_type, part.market_value
+    fac.loc[:4, ["coll_id_2", "coll_type_2", "coll_value_2"]] = ""          # five facilities have one collateral only
+    found = client.post("/api/v1/suggest", files=_csv(fac), data={"source_system": "GRP"}).json()
+    groups = {t["table"]: t["group"] for t in found["tables"] if t["suggested"]}
+    members = [["coll_id_1", "coll_type_1", "coll_value_1"], ["coll_id_2", "coll_type_2", "coll_value_2"]]
+    # coll_id and coll_type name collateral columns; coll_value does not, but it is the same numbered set
+    assert groups == {"collateral": {"members": members}, "facility": None}
+    assert [n["template"] for n in found["numbered"]] == ["coll id #", "coll type #", "coll value #"]
+    spec = _tables(
+        ("facility", copy("facility", {c: c for c in ["facility_id", "customer_id", "facility_type", "currency", "commitment_amount", "status"]})),
+        ("collateral", copy("collateral", {"collateral_id": "coll_id_1", "facility_id": "facility_id", "collateral_type": "coll_type_1",
+                                           "market_value": "coll_value_1"}), [], {"group": groups["collateral"]}))
+    send = lambda path, **extra: client.post(f"/api/v1/{path}", files=_csv(fac, "fac.csv"), data={"tables": spec, **extra})
+    offered = _plan(fac, "facility", "GRP", spec).json()["offered"]
+    assert "facility_id" in offered and not [c for c in offered if c.startswith("coll_")]   # the group belongs to collateral
+    plan = _plan(fac, "collateral", "GRP", spec).json()
+    assert plan["rows"] == 35 and "coll_id_2" not in [s["name"] for s in plan["sources"]]
+    report = send("check").json()
+    assert report["unused"] == [] and [(t["rows"], t["written"]) for t in report["tables"]] == [(20, 20), (35, 35)]
+    files = _zip(send("export"))
+    assert sorted(files["collateral"].collateral_id) == sorted(T["collateral"].collateral_id[:20].tolist() + T["collateral"].collateral_id[25:40].tolist())
+    assert files["collateral"].facility_id[20:].tolist() == fac.facility_id[5:].tolist()          # the second set keeps its facility
+    script = send("sql", staging_table="stg").text
+    assert "\nUNION\n" in script and "read by its own SELECT" in script
+    ran = _duck(script, fac, {t: list(f.columns) for t, f in files.items()})
+    assert sorted(ran["collateral"].collateral_id) == sorted(files["collateral"].collateral_id) and len(ran["facility"]) == 20

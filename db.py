@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 import automap
 import rules
+import structure
 
 load_dotenv()
 
@@ -72,6 +73,23 @@ table_settings = sa.Table(
     sa.Column("auto_approve", sa.Float),
 )
 
+# How a source system's file feeds a target table: which rows (filter) and whether a repeating group
+# becomes rows of its own (grp). A row with neither still records that the file feeds the table.
+# Always saved pending: an admin approves it before it is applied to the system's next file.
+structures = sa.Table(
+    "table_structures", metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("source_system", sa.Text, nullable=False),
+    sa.Column("source_file", sa.Text, nullable=False),
+    sa.Column("table_name", sa.Text, nullable=False),
+    sa.Column("filter", sa.Text, nullable=False, server_default=""),  # JSON {"column", "values"}, or empty
+    sa.Column("grp", sa.Text, nullable=False, server_default=""),     # JSON {"members": [[columns]]}, or empty
+    sa.Column("status", sa.Text, nullable=False, server_default="pending"),
+    sa.Column("upload_id", sa.ForeignKey("uploads.id")),
+    sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+    sa.CheckConstraint("status in ('pending', 'approved', 'rejected')"),
+)
+
 
 @cache
 def get_engine():
@@ -98,6 +116,16 @@ def load_log():
     return log[LOG_COLS]
 
 
+def _upload_id(conn, upload):
+    """The id of the stored copy of an uploaded file, storing it if it is new. upload: (filename, raw bytes)."""
+    filename, raw = upload
+    digest = hashlib.sha256(raw).hexdigest()
+    found = conn.scalar(sa.select(uploads.c.id).where(uploads.c.sha256 == digest))
+    if found is None:
+        found = conn.execute(sa.insert(uploads).values(filename=filename, has_header=True, sha256=digest, content=raw)).inserted_primary_key[0]
+    return found
+
+
 def add_mappings(rows, upload=None):
     """rows: DataFrame with source_system, source_file, target, rule, sources (list), params (dict),
     status, confidence. upload: (filename, raw bytes) of the file they were saved from; stored in full.
@@ -111,14 +139,7 @@ def add_mappings(rows, upload=None):
         new = rows[[_key(*k) not in seen for k in zip(rows.source_system, rows.target, rows.rule, rows.sources, rows.params)]]
         if new.empty:
             return new
-        upload_id = None
-        if upload:
-            filename, raw = upload
-            digest = hashlib.sha256(raw).hexdigest()
-            upload_id = conn.scalar(sa.select(uploads.c.id).where(uploads.c.sha256 == digest))
-            if upload_id is None:
-                upload_id = conn.execute(sa.insert(uploads).values(
-                    filename=filename, has_header=True, sha256=digest, content=raw)).inserted_primary_key[0]
+        upload_id = _upload_id(conn, upload) if upload else None
         conn.execute(sa.insert(mappings), [
             {"source_system": r.source_system, "source_file": r.source_file, "target": r.target, "rule": r.rule,
              "sources": r.sources, "params": r.params, "status": r.status,
@@ -133,33 +154,54 @@ def set_status(ids, status):
             conn.execute(sa.update(mappings).where(mappings.c.id.in_([int(i) for i in ids])).values(status=status))
 
 
+def _drop_orphans(conn, files):
+    """Delete the stored uploads among `files` that no mapping or structure came from; how many went."""
+    files = {f for f in files if f is not None}
+    still_used = {u for t in (mappings, structures) for u in conn.execute(sa.select(t.c.upload_id).where(t.c.upload_id.in_(files))).scalars()}
+    orphans = files - still_used
+    return conn.execute(sa.delete(uploads).where(uploads.c.id.in_(orphans))).rowcount if orphans else 0
+
+
 def delete_mappings(ids):
-    """Delete mappings for good, together with any stored upload that none of the remaining
-    mappings came from. Returns (mappings deleted, uploads deleted)."""
+    """Delete mappings for good. A table choice saved from the same file goes with the last mapping of
+    its table, and the stored file with the last thing saved from it. Returns (mappings deleted, uploads deleted)."""
     ids = [int(i) for i in ids]
     if not ids:
         return 0, 0
     with get_engine().begin() as conn:
-        files = set(conn.execute(sa.select(mappings.c.upload_id).where(mappings.c.id.in_(ids), mappings.c.upload_id.is_not(None))).scalars())
+        gone = {(u, t.split(".", 1)[0]) for u, t in conn.execute(sa.select(mappings.c.upload_id, mappings.c.target).where(mappings.c.id.in_(ids))).tuples()}
         n = conn.execute(sa.delete(mappings).where(mappings.c.id.in_(ids))).rowcount
-        still_used = set(conn.execute(sa.select(mappings.c.upload_id).where(mappings.c.upload_id.in_(files))).scalars())
-        orphans = files - still_used
-        u = conn.execute(sa.delete(uploads).where(uploads.c.id.in_(orphans))).rowcount if orphans else 0
-    return n, u
+        for upload_id, table in gone:
+            left = conn.scalar(sa.select(sa.func.count()).select_from(mappings).where(
+                mappings.c.upload_id == upload_id, mappings.c.target.startswith(table + ".", autoescape=True)))
+            if not left:
+                conn.execute(sa.delete(structures).where(structures.c.upload_id == upload_id, structures.c.table_name == table))
+        return n, _drop_orphans(conn, {u for u, _ in gone})
 
 
 def approved_samples():
     """(source header, target, values) for every mapping in effect, produced by applying its rule
-    to the stored upload: what retraining learns from. The header is given only for a plain copy."""
+    to the stored upload: what retraining learns from. The header is given only for a plain copy.
+    The rule is applied to the rows that fed its table when it was saved (the structure saved from the
+    same file, whatever its status: it is what the mapping was written against)."""
     q = (sa.select(mappings.c.rule, mappings.c.sources, mappings.c.params, mappings.c.target, uploads.c.id, uploads.c.content)
          .join(uploads).where(mappings.c.status.in_(LIVE)).order_by(mappings.c.id))
-    files, out = {}, []
+    files, frames, out = {}, {}, []
     with get_engine().connect() as conn:
+        shapes = {(u, t): {"filter": json.loads(f) if f else None, "group": json.loads(g) if g else None}
+                  for u, t, f, g in conn.execute(sa.select(structures.c.upload_id, structures.c.table_name, structures.c.filter,
+                                                           structures.c.grp).order_by(structures.c.id)).tuples()}
         for rule, sources, params, target, upload_id, content in conn.execute(q).tuples():
             sources = json.loads(sources)
             if upload_id not in files:
                 files[upload_id] = automap.read_source(content)
-            src = files[upload_id]
+            where = (upload_id, target.split(".", 1)[0])
+            if where not in frames:
+                try:
+                    frames[where] = structure.frame(files[upload_id], shapes.get(where, {}))
+                except KeyError:  # a structure naming a column the stored file does not have
+                    frames[where] = files[upload_id]
+            src = frames[where]
             if sources and all(c in src for c in sources):  # a constant reads no column and teaches nothing
                 values, _ = rules.apply(rule, [src[c] for c in sources], json.loads(params))
                 out.append((sources[0] if rule == "copy" else "", target, list(automap._clean(values))))
@@ -223,3 +265,57 @@ def approved_values(source_system):
         for name, source, target in conn.execute(q).tuples():
             out.setdefault(name, {})[source] = target
     return out
+
+
+# ---- table structures --------------------------------------------------------------------
+
+STRUCTURE_COLS = ["id", "source_system", "source_file", "table_name", "filter", "group", "status"]
+
+
+def load_structures():
+    """Every saved structure, oldest first; filter and group are objects, or None."""
+    cols = [structures.c[c] for c in ("id", "source_system", "source_file", "table_name", "filter", "grp", "status")]
+    with get_engine().connect() as conn:
+        log = pd.read_sql(sa.select(*cols).order_by(structures.c.id), conn)
+    log["filter"] = [json.loads(f) if f else None for f in log["filter"]]
+    log["group"] = [json.loads(g) if g else None for g in log.grp]
+    return log[STRUCTURE_COLS]
+
+
+def add_structure(source_system, source_file, table, spec, upload):
+    """Record that this source system's file feeds the table, with its row filter and repeating group.
+    The same structure for the same system and table, already stored, keeps its row and status.
+    Returns 1 if it was new, else 0."""
+    f = json.dumps(spec["filter"], sort_keys=True) if spec.get("filter") else ""
+    g = json.dumps(spec["group"], sort_keys=True) if spec.get("group") else ""
+    s = structures.c
+    with get_engine().begin() as conn:
+        if conn.scalar(sa.select(s.id).where(s.source_system == source_system, s.table_name == table, s.filter == f, s.grp == g)) is not None:
+            return 0
+        conn.execute(sa.insert(structures).values(source_system=source_system, source_file=source_file, table_name=table,
+                                                  filter=f, grp=g, upload_id=_upload_id(conn, upload)))
+    return 1
+
+
+def set_structure_status(ids, status):
+    if ids:
+        with get_engine().begin() as conn:
+            conn.execute(sa.update(structures).where(structures.c.id.in_([int(i) for i in ids])).values(status=status))
+
+
+def delete_structures(ids):
+    ids = [int(i) for i in ids]
+    if not ids:
+        return 0
+    with get_engine().begin() as conn:
+        files = set(conn.execute(sa.select(structures.c.upload_id).where(structures.c.id.in_(ids))).scalars())
+        n = conn.execute(sa.delete(structures).where(structures.c.id.in_(ids))).rowcount
+        _drop_orphans(conn, files)
+    return n
+
+
+def approved_structures(source_system):
+    """[{"table", "filter", "group"}] approved for one source system, the latest per table last."""
+    log = load_structures()
+    log = log[(log.source_system == source_system) & (log.status == "approved")]
+    return [{"table": r.table_name, "filter": r.filter, "group": r.group} for r in log.itertuples()]

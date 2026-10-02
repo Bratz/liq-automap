@@ -4,8 +4,10 @@ Predicts which target-schema column, and which datatype, each column of an arbit
 maps to, following [this article](https://mahimarnab.medium.com/automapping-of-column-names-and-datatypes-based-on-data-present-4d326d9227ff):
 each value becomes a row of character codes, a Keras network predicts the column it came from, and
 the majority over a column's sampled values is the prediction. A header-name model is applied on top
-for files with headers. One source file maps to one target table: the user picks the table, and
-each table has its own model. Beyond the article, each target column is filled by a rule: a copy, a
+for files with headers. Each target table has its own model. One source file can fill several target
+tables: the tables are suggested from the column names and confirmed by the user, and each table says
+which rows of the file feed it (all of them, only those a record-type column selects, or one per set
+of a repeating group of columns) and holds one row per key. Beyond the article, each target column is filled by a rule: a copy, a
 split (full name into first, middle and last), a join (address lines into one field) or a reformat
 (dates, numbers, case, padding); the rule is suggested, shown with its output and the rows it does
 not fit, and can be changed. Suggestions and approvals are kept per source system: a suggestion the
@@ -19,10 +21,12 @@ approved mappings, with their columns from the stored uploaded files, go back in
 | `demo_schema.py` | The built-in demo target: an invented loan-servicing schema (11 tables, 130 columns) with seeded synthetic data |
 | `rules.py` | The rules a target column can be filled by: copy, tidy, split, join, date and number formats, a constant; each reports the rows it does not fit |
 | `planner.py` | Builds the target-centred plan: which source column(s) and rule fill each target column |
+| `structure.py` | One file to several tables: which tables a file feeds, row filters, repeating groups, one row per key |
 | `sqlgen.py` | The mapping as generic ANSI SQL (`INSERT ... SELECT` from a staging table), for the ETL team to review |
 | `codemap.py` | Code-value mapping: matches a source column's values to a target code list's descriptions |
 | `automap.py` | Shared helpers, evaluation on simulated sources, and the earlier similarity matcher kept as a baseline to compare against (the app does not use it) |
-| `db.py` | Column mappings per source system (`mapping_rules`), code-value crosswalks (`value_mappings`), per-table auto-approval levels (`table_settings`) and the saved uploaded files (`uploads`); `DATABASE_URL` from `.env` |
+| `db.py` | Column mappings per source system (`mapping_rules`), code-value crosswalks (`value_mappings`), which tables a system's file feeds and how its rows are routed (`table_structures`), per-table auto-approval levels (`table_settings`) and the saved uploaded files (`uploads`); `DATABASE_URL` from `.env` |
+| `samples/` | Three source files to try: wide rows (loans with their customers), record types (loan and payment rows), a repeating group (facilities with up to three collaterals) |
 | `api/main.py` | FastAPI over the same code — deployed to the OCI VM |
 | `web/` | React page (Vite + TypeScript) that calls the API — deployed to Vercel. The plan is shown as a source-to-target picture (drag to connect) or as a table (edit the rules); a read-only page looks up a source system's saved mappings |
 | `deploy/` | Compose file, Caddy block and the deployment guide |
@@ -51,8 +55,11 @@ and a `codes.csv` (`code_name,code_value,description`) with the lists. Source va
 to target codes per source system, and the mapped file can be downloaded with the codes translated.
 Mandatory columns are optional too: a `mandatory` column in `datatypes.csv` (`Y` / blank) marks the
 target columns that must be filled before a mapping can be saved; where the file has nothing for one,
-the reviewer gives it a constant. The finished mapping can be downloaded as the transformed file or as
-one `INSERT ... SELECT` in generic ANSI SQL reading from a staging table; the SQL is a specification
+the reviewer gives it a constant. A `key` column (`Y` / blank) marks the columns that identify a row of
+their table: the table's output then holds one row per key (identical rows are collapsed, a row with a
+blank key gives none, and rows that share a key but differ block the save until the mapping or the file
+is corrected). The finished mapping can be downloaded as the transformed file or as
+one `INSERT ... SELECT` per target table in generic ANSI SQL reading from a staging table; the SQL is a specification
 for the ETL team to review, with notes on what needs a dialect-specific function, and is never run by the app. The API reads it from `./target` (`LIQ_TARGET_DIR`); with none
 there it uses the built-in demo schema (`python demo_schema.py OUT_DIR` writes it out in that same layout). The first start trains one model per table and saves them to `./model`
 (`LIQ_MODEL_DIR`); later starts load it. After changing the target data, retrain from the Admin

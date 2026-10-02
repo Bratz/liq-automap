@@ -31,6 +31,9 @@ SPLIT_MARGIN = 0.05  # and the pieces together must beat the whole column's best
 PIECE_HINT = 0.3
 POSITION = {"first_word": "first", "middle_words": "middle", "last_word": "last"}
 MAX_PARTS = 5
+# Two targets that fit a column about equally (payment_date / value_date for "date"): the one the
+# target insists on is tried first, since the reviewer has to fill it anyway. For choosing only.
+MANDATORY_FIRST = 0.02
 
 
 def profile(series):
@@ -124,6 +127,9 @@ def plan(mapper, src, log, source_system=""):
     """{"assignments": [...], "unfilled": [targets], "unused": [source columns], "ranking": {target: [{source, score}]}}.
     log: db.load_log() (source_system, target, rule, sources, params, status, source_column)."""
     targets, profiles = list(mapper.targets), getattr(mapper, "profiles", {})
+    if src.empty:  # no row or no column feeds this table: nothing to suggest
+        return {"assignments": [], "unfilled": targets, "mandatory_unfilled": list(getattr(mapper, "mandatory", [])),
+                "unused": list(src.columns), "ranking": {t: [] for t in targets}}
     log = log[log.target.isin(targets)] if len(log) else log
     by_name = {_name(c): c for c in src.columns}
     # Scoring is done on the values as the target would write them; `src` keeps what the file holds.
@@ -228,8 +234,9 @@ def plan(mapper, src, log, source_system=""):
     if len(copies):
         no = copies[(copies.source_system == source_system) & (copies.status == "rejected")]
         rejected = {(by_name.get(_name(c)), t) for c, t in zip(no.source_column, no.target)}
+    must = set(getattr(mapper, "mandatory", []))
     pairs = sorted(((score[(c, t)], c, t) for c in rest if c not in used for t in targets if t not in filled and (c, t) not in rejected),
-                   key=lambda x: -x[0])
+                   key=lambda x: -(x[0] + MANDATORY_FIRST * (x[2] in must)))
     for s, c, t in pairs:
         if c not in used and t not in filled:
             add(t, "copy", [c], {}, s, _basis(pair[(c, t)]))

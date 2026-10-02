@@ -3,10 +3,12 @@
   uvicorn api.main:app --port 8070      (from the repo root; also serves a built web/dist at http://localhost:8070)
 """
 import hmac
+import io
 import json
 import os
 import threading
 import time
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -23,6 +25,7 @@ import db
 import planner
 import rules
 import sqlgen
+import structure
 
 TARGET_DIR = os.environ.get("LIQ_TARGET_DIR", "target")
 MODEL_DIR = os.environ.get("LIQ_MODEL_DIR", "model")
@@ -48,11 +51,12 @@ def _train():
     if tables:
         datatypes = automap.load_datatypes(TARGET_DIR, tables)
         code_links, codes = automap.load_codes(TARGET_DIR)
-        mandatory = automap.load_mandatory(TARGET_DIR)
+        mandatory, keys = automap.load_mandatory(TARGET_DIR), automap.load_keys(TARGET_DIR)
     else:
         tables, datatypes = automap.synthetic(), automap.SYNTHETIC_DATATYPES
-        code_links, codes, mandatory = automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES, automap.SYNTHETIC_MANDATORY
-    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory)
+        code_links, codes = automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES
+        mandatory, keys = automap.SYNTHETIC_MANDATORY, automap.SYNTHETIC_KEYS
+    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys)
     article_model.save_tables(mappers, MODEL_DIR)
     return mappers
 
@@ -131,6 +135,24 @@ class ValuePair(BaseModel):
     target_value: str  # the code it stands for
 
 
+class Filter(BaseModel):
+    column: str        # rows feed the table only where this column...
+    values: list[str]  # ...holds one of these
+
+
+class Group(BaseModel):
+    members: list[list[str]]  # the columns of each repeat, in the same order; rules read the first
+
+
+class TableSpec(BaseModel):
+    """How the file feeds one target table: its rows (structure.py) and how each column is filled."""
+    table: str
+    assignments: list[Assignment] = []
+    value_mappings: list[ValuePair] = []
+    filter: Filter | None = None
+    group: Group | None = None
+
+
 class StatusUpdate(BaseModel):
     status: Literal["pending", "approved", "rejected"]  # "auto_approved" is only ever set on save
 
@@ -180,6 +202,7 @@ def tables():
     return [{"table": t, "targets": m.targets, "auto_approve": _threshold(t, settings),
              "value_accuracy": {"column": round(m.name_model.accuracy, 3), "datatype": round(m.type_model.accuracy, 3)},
              "mandatory": m.mandatory,  # the target columns that must be filled before saving
+             "keys": m.keys,            # what identifies a row: the table's output holds one row per key
              # coded target columns and the code lists they use, for the code-value step
              "coded": m.code_of,
              "code_lists": {n: [{"value": v, "description": d} for v, d in entries.items()] for n, entries in m.codes.items()}}
@@ -193,11 +216,11 @@ def _parse(model, text, what):
         raise HTTPException(422, f"{what} is not valid")
 
 
-def _checked_assignments(mapper, table, src, text):
-    """The assignments of a request as dicts, refused unless each fills a column of the chosen
-    table once, by a known rule, from columns the file has."""
+def _checked_assignments(mapper, table, src, assignments):
+    """The assignments of a request as dicts, refused unless each fills a column of the table once,
+    by a known rule, from columns its rows have."""
     out, seen = [], set()
-    for a in _parse(Assignment, text, "assignments"):
+    for a in assignments:
         problem = None
         if a.target not in mapper.targets:
             problem = f"is not a column of target table {table}"
@@ -227,12 +250,12 @@ def _checked_assignments(mapper, table, src, text):
     return out
 
 
-def _checked_values(mapper, assignments, value_mappings):
+def _checked_values(mapper, assignments, pairs):
     """The code-value choices of a request as [(target, code_name, source_value, target_value)],
     refused unless each belongs to a coded target column that is being filled and names a code of its list."""
     filled = {a["target"] for a in assignments}
     out = []
-    for v in _parse(ValuePair, value_mappings, "value_mappings"):
+    for v in pairs:
         code_name = mapper.code_of.get(v.target) if v.target in filled else None
         if code_name is None or v.target_value not in mapper.codes[code_name]:
             raise HTTPException(422, f"{v.target}: {v.target_value!r} is not a code of its list")
@@ -240,137 +263,213 @@ def _checked_values(mapper, assignments, value_mappings):
     return out
 
 
-def _unused(src, assignments):
-    used = {c for a in assignments for c in a["sources"]}
-    return [c for c in src.columns if c not in used]
+def _job(file, tables):
+    """(the file, its bytes, one entry per target table of the request). tables: JSON list of TableSpec.
+    Each entry holds the table's mapper, its structure, the rows that feed it, and its checked
+    assignments and code-value choices."""
+    src, raw = _read_csv(file)
+    specs = _parse(TableSpec, tables, "tables")
+    if not specs or len({s.table for s in specs}) != len(specs):
+        raise HTTPException(422, "tables must name each target table once")
+    jobs = []
+    for s in specs:
+        mapper = get_mapper(s.table)
+        spec = {"filter": s.filter.model_dump() if s.filter else None, "group": s.group.model_dump() if s.group else None}
+        try:
+            structure.check(spec, src)
+        except ValueError as e:
+            raise HTTPException(422, f"{s.table}: {e}")
+        rows = structure.frame(src, spec)
+        chosen = sorted(_checked_assignments(mapper, s.table, rows, s.assignments), key=lambda a: mapper.targets.index(a["target"]))
+        values = _checked_values(mapper, chosen, s.value_mappings)
+        translate = {}
+        for target, _, source_value, target_value in values:
+            translate.setdefault(target, {})[source_value] = target_value
+        jobs.append({"table": s.table, "mapper": mapper, "spec": spec, "rows": rows, "chosen": chosen, "values": values, "translate": translate})
+    return src, raw, jobs
+
+
+def _one(jobs, table):
+    job = next((j for j in jobs if j["table"] == table), None)
+    if job is None:
+        raise HTTPException(422, f"{table} is not among the tables of the request")
+    return job
+
+
+def _check(src, jobs):
+    """What stands between the request and a save, across all its tables: source columns no table
+    uses, and per table the mandatory columns not filled and the keys whose rows disagree. Each job
+    gets its output ("out") on the way."""
+    used = set().union(*[structure.used(j["spec"], j["chosen"]) for j in jobs])
+    tables = []
+    for j in jobs:
+        j["out"], report = structure.build(j["mapper"], j["rows"], j["chosen"], j["translate"])
+        filled = {a["target"] for a in j["chosen"]}
+        tables.append({"table": j["table"], **report, "mandatory_unfilled": [t for t in j["mapper"].mandatory if t not in filled]})
+    return {"unused": [c for c in src.columns if c not in used], "tables": tables}
+
+
+def _conflicts(report):
+    bad = [t["table"] for t in report["tables"] if t["conflicts"]]
+    if bad:
+        raise HTTPException(422, f"rows with the same key disagree in {', '.join(bad)}: change the mapping or correct the file")
+
+
+def _plan(job, jobs, src, log, system):
+    cols = structure.offered(get_mappers(), {j["table"]: j["spec"] for j in jobs}, job["table"], src, log, system)
+    return planner.plan(job["mapper"], job["rows"][cols], log, system), cols
+
+
+@app.post("/api/v1/suggest")
+def suggest(file: UploadFile, source_system: str = Form(...)):
+    """Which target tables the file seems to feed, with the row filter and repeating group suggested
+    for each, and what the page needs to let the reviewer change them. Nothing is stored."""
+    system = _system(source_system)
+    src, _ = _read_csv(file)
+    return {"tables": structure.suggest(get_mappers(), src, db.approved_structures(system)),
+            "columns": list(src.columns), "rows": int(len(src)),
+            "filter_values": structure.filter_values(src), "numbered": structure.numbered(src.columns)}
 
 
 @app.post("/api/v1/plan")
-def plan(file: UploadFile, table: str, source_system: str):
-    """For each column of the chosen target table: the source column(s) and rule suggested to fill
-    it, using what has been approved for this source system. Nothing is stored here."""
-    mapper, system = get_mapper(table), _system(source_system)
-    src, _ = _read_csv(file)
-    out = planner.plan(mapper, src, db.load_log(), system)
-    out["sources"] = [{"name": c, "sample": ", ".join(automap._clean(src[c]).head(3))} for c in src.columns]
+def plan(file: UploadFile, table: str = Form(...), source_system: str = Form(...), tables: str = Form("")):
+    """For each column of one target table: the source column(s) and rule suggested to fill it, using
+    what has been approved for this source system. tables: every table the file feeds, with its
+    structure (default: this table alone, every row); it decides which rows and columns this table
+    is planned from. Nothing is stored here."""
+    system = _system(source_system)
+    src, _, jobs = _job(file, tables or json.dumps([{"table": table}]))
+    job = _one(jobs, table)
+    out, cols = _plan(job, jobs, src, db.load_log(), system)
+    out["sources"] = [{"name": c, "sample": ", ".join(automap._clean(job["rows"][c]).head(3))} for c in job["rows"].columns]
+    out["rows"], out["offered"] = int(len(job["rows"])), cols
     return out
 
 
 @app.post("/api/v1/preview")
-def preview(file: UploadFile, table: str = Form(...), assignments: str = Form(...)):
+def preview(file: UploadFile, tables: str = Form(...)):
     """What the given assignments produce on this file: a few outputs each, and the rows the rule
     did not fit. Called as the reviewer edits; nothing is stored."""
-    mapper = get_mapper(table)
-    src, _ = _read_csv(file)
-    return [{"target": a["target"], **planner.describe(a, src)} for a in _checked_assignments(mapper, table, src, assignments)]
+    _, _, jobs = _job(file, tables)
+    return [{"target": a["target"], **planner.describe(a, j["rows"])} for j in jobs for a in j["chosen"]]
+
+
+@app.post("/api/v1/check")
+def check(file: UploadFile, tables: str = Form(...)):
+    """Across all the tables of the request: the source columns nothing uses, and per table how many
+    rows it reads and writes, rows left out for a blank key, identical rows collapsed, keys whose
+    rows disagree, and mandatory columns not filled. Nothing is stored."""
+    src, _, jobs = _job(file, tables)
+    return _check(src, jobs)
 
 
 @app.post("/api/v1/value-suggestions")
-def value_suggestions(file: UploadFile, table: str = Form(...), assignments: str = Form(...), source_system: str = Form("")):
+def value_suggestions(file: UploadFile, tables: str = Form(...), source_system: str = Form("")):
     """For every coded target column being filled: the distinct values its rule produces, with the
     target code each one most likely means. Nothing is stored."""
-    mapper = get_mapper(table)
-    src, _ = _read_csv(file)
+    _, _, jobs = _job(file, tables)
     approved = db.approved_values(source_system.strip()) if source_system.strip() else {}
     out = []
-    for a in _checked_assignments(mapper, table, src, assignments):
-        code_name = mapper.code_of.get(a["target"])
-        if code_name is None:
-            continue
-        values = automap._clean(planner.apply(a, src)[0])
-        too_many = values.nunique() > codemap.MAX_DISTINCT  # not a coded column after all
-        known = {codemap.norm(k): v for k, v in approved.get(code_name, {}).items()}
-        out.append({"target": a["target"], "sources": a["sources"], "code_name": code_name,
-                    "distinct": int(values.nunique()), "too_many": bool(too_many),
-                    "values": [] if too_many else codemap.suggest_values(values, mapper.codes[code_name], known)})
+    for j in jobs:
+        mapper = j["mapper"]
+        for a in j["chosen"]:
+            code_name = mapper.code_of.get(a["target"])
+            if code_name is None:
+                continue
+            values = automap._clean(planner.apply(a, j["rows"])[0])
+            too_many = values.nunique() > codemap.MAX_DISTINCT  # not a coded column after all
+            known = {codemap.norm(k): v for k, v in approved.get(code_name, {}).items()}
+            out.append({"target": a["target"], "sources": a["sources"], "code_name": code_name,
+                        "distinct": int(values.nunique()), "too_many": bool(too_many),
+                        "values": [] if too_many else codemap.suggest_values(values, mapper.codes[code_name], known)})
     return out
 
 
 @app.post("/api/v1/export")
-def export(file: UploadFile, table: str = Form(...), assignments: str = Form(...), value_mappings: str = Form("[]")):
-    """The file in the target's shape: one column per filled target column, in the target's order,
-    each produced by its rule; in coded columns each value is replaced by the code chosen for it
-    (a value with no chosen code is left as it is). Nothing is stored."""
-    mapper = get_mapper(table)
-    src, _ = _read_csv(file)
-    chosen = _checked_assignments(mapper, table, src, assignments)
-    translate = {}
-    for target, _, source_value, target_value in _checked_values(mapper, chosen, value_mappings):
-        translate.setdefault(target, {})[source_value] = target_value
-    out = {}
-    for a in sorted(chosen, key=lambda a: mapper.targets.index(a["target"])):
-        column = planner.apply(a, src)[0]
-        lookup = translate.get(a["target"])
-        if lookup:
-            stripped = column.str.strip()
-            column = stripped.map(lookup).where(stripped.isin(list(lookup)), column)
-        out[a["target"].split(".", 1)[1]] = column
-    return Response(pd.DataFrame(out).to_csv(index=False), media_type="text/csv")
+def export(file: UploadFile, tables: str = Form(...)):
+    """The file in the targets' shape. Per table: one column per filled target column, in the target's
+    order, each produced by its rule, coded values replaced by the codes chosen for them (a value with
+    no chosen code is left as it is), one row per key. One table gives a CSV, several a zip of CSVs.
+    Refused while rows with the same key disagree. Nothing is stored."""
+    src, _, jobs = _job(file, tables)
+    _conflicts(_check(src, jobs))
+    if len(jobs) == 1:
+        return Response(jobs[0]["out"].to_csv(index=False), media_type="text/csv")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        for j in jobs:
+            z.writestr(f"{j['table']}.csv", j["out"].to_csv(index=False))
+    return Response(buffer.getvalue(), media_type="application/zip")
 
 
 @app.post("/api/v1/sql")
-def sql(file: UploadFile, table: str = Form(...), assignments: str = Form(...), staging_table: str = Form(...),
-        value_mappings: str = Form("[]"), source_system: str = Form("")):
-    """The mapping as one INSERT ... SELECT in generic ANSI SQL, for the ETL team to review and adapt.
-    It reads from the named staging table, which is expected to hold the file as loaded. Nothing is
-    stored, and the statement is never run here."""
-    mapper = get_mapper(table)
-    src, _ = _read_csv(file)
-    chosen = sorted(_checked_assignments(mapper, table, src, assignments), key=lambda a: mapper.targets.index(a["target"]))
-    translate = {}
-    for target, _, source_value, target_value in _checked_values(mapper, chosen, value_mappings):
-        translate.setdefault(target, {})[source_value] = target_value
-    filled = {a["target"] for a in chosen}
-    heading = [f"Source system: {source_system.strip() or '(not given)'}   Source file: {file.filename or 'upload.csv'}   Target table: {table}"]
-    for a in chosen:  # what a reviewer of the SQL should know about the data it was built from
-        misfits = planner.describe(a, src)["misfits"]
-        if misfits["count"]:
-            heading.append(f"{a['target'].split('.', 1)[1]}: {misfits['count']} of {misfits['rows']} rows in the file did not fit its rule,"
-                           f" e.g. {', '.join(repr(e) for e in misfits['examples'])}")
-        code_name = mapper.code_of.get(a["target"])
-        if code_name:  # a value that is neither translated nor already a code will not survive the cast
-            values = automap._clean(planner.apply(a, src)[0])
-            loose = sorted(set(values) - set(translate.get(a["target"], {})) - set(mapper.codes[code_name]))
-            if loose:
-                heading.append(f"{a['target'].split('.', 1)[1]}: uses code list {code_name}, and {len(loose)} values in the file have no target code"
-                               f" (e.g. {', '.join(repr(v) for v in loose[:3])}). Map them in the app, or the cast will fail on them.")
-    heading += [f"Not filled (mandatory): {t.split('.', 1)[1]}" for t in mapper.mandatory if t not in filled]
-    unused = _unused(src, chosen)
-    if unused:
-        heading.append(f"Source columns not used: {', '.join(unused)}")
-    try:
-        text = sqlgen.statement(table, chosen, mapper.datatypes, staging_table, translate, heading)
-    except ValueError as e:
-        raise HTTPException(422, str(e))
-    return Response(text, media_type="text/plain; charset=utf-8")
+def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...), source_system: str = Form("")):
+    """The mapping in generic ANSI SQL, for the ETL team to review and adapt: one INSERT ... SELECT
+    per target table, all reading the named staging table, which is expected to hold the file as
+    loaded. Nothing is stored, and the statements are never run here."""
+    src, _, jobs = _job(file, tables)
+    report = _check(src, jobs)
+    script = []
+    for j, r in zip(jobs, report["tables"]):
+        mapper, table, chosen = j["mapper"], j["table"], j["chosen"]
+        heading = [f"Source system: {source_system.strip() or '(not given)'}   Source file: {file.filename or 'upload.csv'}   Target table: {table}"]
+        if r["conflicts"]:
+            heading.append(f"NOT READY: in the file, {r['conflicts']} keys have rows that disagree"
+                           f" (e.g. {', '.join(str(e['key']) for e in r['conflict_examples'])}). Change the mapping or correct the file first.")
+        if r["blank_key"]:
+            heading.append(f"{r['blank_key']} of {r['rows']} rows in the file have a blank key and give no row.")
+        for a in chosen:  # what a reviewer of the SQL should know about the data it was built from
+            misfits = planner.describe(a, j["rows"])["misfits"]
+            if misfits["count"]:
+                heading.append(f"{a['target'].split('.', 1)[1]}: {misfits['count']} of {misfits['rows']} rows in the file did not fit its rule,"
+                               f" e.g. {', '.join(repr(e) for e in misfits['examples'])}")
+            code_name = mapper.code_of.get(a["target"])
+            if code_name:  # a value that is neither translated nor already a code will not survive the cast
+                values = automap._clean(planner.apply(a, j["rows"])[0])
+                loose = sorted(set(values) - set(j["translate"].get(a["target"], {})) - set(mapper.codes[code_name]))
+                if loose:
+                    heading.append(f"{a['target'].split('.', 1)[1]}: uses code list {code_name}, and {len(loose)} values in the file have no target code"
+                                   f" (e.g. {', '.join(repr(v) for v in loose[:3])}). Map them in the app, or the cast will fail on them.")
+        heading += [f"Not filled (mandatory): {t.split('.', 1)[1]}" for t in r["mandatory_unfilled"]]
+        if report["unused"]:
+            heading.append(f"Source columns not used by any table: {', '.join(report['unused'])}")
+        try:
+            script.append(sqlgen.statement(table, chosen, mapper.datatypes, staging_table, j["translate"], heading,
+                                           j["spec"], [k.split(".", 1)[1] for k in mapper.keys]))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+    return Response("\n".join(script), media_type="text/plain; charset=utf-8")
 
 
 @app.post("/api/v1/mappings")
-def save_mappings(file: UploadFile, table: str = Form(...), assignments: str = Form(...),
-                  source_system: str = Form(""), value_mappings: str = Form("[]")):
-    """The reviewer's assignments, stored with the uploaded file, and their code-value choices,
-    stored as pending crosswalks. An assignment left exactly as suggested, at or above the table's
-    threshold and backed by both header and values, is approved on the spot (and listed for the
-    admin as auto-approved); everything else waits for the admin. The plan is recomputed here, so
-    what counts as "left as suggested" does not depend on what the page sends."""
+def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(...), source_system: str = Form("")):
+    """Store one table's part of a mapping: the reviewer's assignments (with the uploaded file), their
+    code-value choices (pending crosswalks) and the table's structure (pending). tables holds every
+    table the file feeds, and all of them are checked first: nothing is stored while a source column
+    is unused, a mandatory column of any table is unfilled, or rows with the same key disagree. The
+    page calls this once per table, so no single request has to recompute every table's plan.
+    An assignment left exactly as suggested, at or above the table's threshold and backed by both
+    header and values, is approved on the spot (and listed for the admin as auto-approved); everything
+    else waits for the admin. The plan is recomputed here, so what counts as "left as suggested" does
+    not depend on what the page sends."""
     if not ALLOW_WRITES:
         raise HTTPException(403, "saving is switched off on this deployment (LIQ_API_ALLOW_WRITES)")
-    mapper, system = get_mapper(table), _system(source_system)
-    src, raw = _read_csv(file)
-    chosen = _checked_assignments(mapper, table, src, assignments)
-    values = _checked_values(mapper, chosen, value_mappings)
-    unused = _unused(src, chosen)
-    if unused:
-        raise HTTPException(422, f"every source column must be used somewhere; not used: {', '.join(unused[:8])}")
-    filled = {a["target"] for a in chosen}
-    empty = [t for t in mapper.mandatory if t not in filled]
+    system = _system(source_system)
+    src, raw, jobs = _job(file, tables)
+    job = _one(jobs, table)
+    report = _check(src, jobs)
+    if report["unused"]:
+        raise HTTPException(422, f"every source column must be used somewhere; not used: {', '.join(report['unused'][:8])}")
+    empty = [t for r in report["tables"] for t in r["mandatory_unfilled"]]
     if empty:
-        raise HTTPException(422, f"mandatory target columns are not filled: {', '.join(t.split('.', 1)[1] for t in empty[:8])}")
+        raise HTTPException(422, f"mandatory target columns are not filled: {', '.join(empty[:8])}")
+    _conflicts(report)
+    mapper, chosen, values = job["mapper"], job["chosen"], job["values"]
+    filename = file.filename or "upload.csv"
     counts = {"added": 0, "auto_approved": 0, "pending": 0, "values_added": 0}
     if chosen:
-        suggested = {planner.key(a): a for a in planner.plan(mapper, src, db.load_log(), system)["assignments"]}
+        suggested = {planner.key(a): a for a in _plan(job, jobs, src, db.load_log(), system)[0]["assignments"]}
         threshold = _threshold(table)
-        filename = file.filename or "upload.csv"
         rows = []
         for a in chosen:
             s = suggested.get(planner.key(a))  # None: the reviewer changed something
@@ -384,6 +483,7 @@ def save_mappings(file: UploadFile, table: str = Form(...), assignments: str = F
         rows = pd.DataFrame([(system, name, sv, tv) for _, name, sv, tv in values],
                             columns=["source_system", "code_name", "source_value", "target_value"])
         counts["values_added"] = db.add_value_mappings(rows)
+    counts["structure_added"] = db.add_structure(system, filename, table, job["spec"], (filename, raw))
     return counts
 
 
@@ -406,10 +506,11 @@ def saved(source_system: str):
     """What has been saved for one source system and where each stands. Read-only: no ids, nothing
     here can be used to change a mapping."""
     system = _system(source_system)
-    log, values = db.load_log(), db.load_value_log()
+    log, values, shapes = db.load_log(), db.load_value_log(), db.load_structures()
     cols = ["target", "rule", "sources", "params", "status", "confidence", "source_file"]
     return {"source_system": system,
             "mappings": _records(log[log.source_system == system][cols]),
+            "structures": _records(shapes[shapes.source_system == system][["table_name", "filter", "group", "status", "source_file"]]),
             "code_values": _records(values[values.source_system == system][["code_name", "source_value", "target_value", "status"]])}
 
 
@@ -465,6 +566,22 @@ def set_value_status(req: BulkStatusUpdate):
 @app.post("/api/v1/value-mappings/delete", dependencies=[Depends(require_admin)])
 def delete_value_mappings(req: Ids):
     return {"deleted": db.delete_value_mappings(req.ids)}
+
+
+@app.get("/api/v1/structures", dependencies=[Depends(require_admin)])
+def list_structures():
+    return _records(db.load_structures())
+
+
+@app.post("/api/v1/structures/status", dependencies=[Depends(require_admin)])
+def set_structure_status(req: BulkStatusUpdate):
+    db.set_structure_status(req.ids, req.status)
+    return {"updated": len(req.ids), "status": req.status}
+
+
+@app.post("/api/v1/structures/delete", dependencies=[Depends(require_admin)])
+def delete_structures(req: Ids):
+    return {"deleted": db.delete_structures(req.ids)}
 
 
 @app.post("/api/v1/train", dependencies=[Depends(require_admin)])

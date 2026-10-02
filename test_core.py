@@ -198,4 +198,11 @@ def test_mandatory_is_read_from_the_dictionary(tmp_path):
     (tmp_path / "datatypes.csv").write_text("table,column,datatype\nloan,loan_id,VARCHAR(20)\n")
     assert automap.load_mandatory(tmp_path) == []                                 # the column is optional
     (tmp_path / "datatypes.csv").write_text("table,column,datatype,mandatory\nloan,loan_id,VARCHAR(20),Y\nloan,status,CHAR(1),\nloan,ccy,CHAR(3),yes\n")
-    assert automap.load_mandatory(tmp_path) == ["loan.loan_id", "loan.ccy"]
+    assert automap.load_mandatory(tmp_path) == ["loan.loan_id", "loan.ccy"] and automap.load_keys(tmp_path) == []
+    (tmp_path / "datatypes.csv").write_text("table,column,datatype,key\nloan,loan_id,VARCHAR(20),Y\nloan,status,CHAR(1),\n")
+    assert automap.load_keys(tmp_path) == ["loan.loan_id"] and automap.load_mandatory(tmp_path) == []
+
+
+def test_structure():
+    import structure
+    structure.demo()
