@@ -1,0 +1,43 @@
+# LIQ column automapper
+
+Predicts which target-schema column, and which datatype, each column of an arbitrary source file
+maps to, following [this article](https://mahimarnab.medium.com/automapping-of-column-names-and-datatypes-based-on-data-present-4d326d9227ff):
+each value becomes a row of character codes, a Keras network predicts the column it came from, and
+the majority over a column's sampled values is the prediction. A header-name model is applied on top
+for files with headers. One source file maps to one target table: the user picks the table, and
+each table has its own model. Users save their mappings; an admin signs in to approve or reject them;
+approved mappings, with their columns from the stored uploaded files, go back into training.
+
+| File | What it is |
+|---|---|
+| `article_model.py` | The article's model: character-code networks for column name and datatype, majority vote, header model |
+| `automap.py` | Shared helpers, evaluation on simulated sources, and the earlier similarity matcher kept as a baseline to compare against (the app does not use it) |
+| `db.py` | Mapping store (`column_mappings`) and the saved uploaded files (`uploads`), `DATABASE_URL` from `.env` |
+| `api/main.py` | FastAPI over the same code — deployed to the OCI VM |
+| `web/` | React page (Vite + TypeScript) that calls the API — deployed to Vercel |
+| `deploy/` | Compose file, Caddy block and the deployment guide |
+
+## Local setup
+```bash
+pip install -r api/requirements.txt pytest==9.0.2 httpx==0.28.1
+(cd web && npm install)
+psql -U postgres -h localhost -f bootstrap.sql    # once: creates liq_user / liq_db
+cp .env.example .env
+```
+
+## Run
+```bash
+python article_model.py                   # self-check on the synthetic schema
+python article_model.py TARGET_DIR        # accuracy on simulated sources cut from your target data
+uvicorn api.main:app --port 8070          # API (saving and the admin password come from .env)
+(cd web && npm run dev)                   # page at http://localhost:3020, /api proxied to 8070
+python -m pytest -q                       # tests (SQLite, no Postgres needed)
+```
+
+Target data is one CSV per table, plus `datatypes.csv` (columns `table,column,datatype`) giving the
+declared datatype of every target column; the datatype network is trained on those labels. The API reads it from `./target` (`LIQ_TARGET_DIR`); with none
+there it uses the synthetic demo schema. The first start trains one model per table and saves them to `./model`
+(`LIQ_MODEL_DIR`); later starts load it. After changing the target data, retrain from the Admin
+page or delete `./model`.
+
+Deployment: see [deploy/README.md](deploy/README.md).

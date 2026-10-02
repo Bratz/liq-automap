@@ -1,0 +1,13 @@
+/* ponytail: plain CSS, no Tailwind. Add it (as in uc05) if the page grows past a couple of screens. */
+body { font: 15px/1.4 system-ui, sans-serif; margin: 0 auto; max-width: 1200px; padding: 16px; }
+nav { display: flex; gap: 8px; align-items: center; }
+nav button[aria-current="page"] { font-weight: 600; }
+form { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+th, td { border-bottom: 1px solid #ccc; padding: 6px 8px; text-align: left; vertical-align: top; }
+progress { width: 80px; vertical-align: middle; }
+.wrap { overflow-x: auto; }
+.muted { color: #666; font-size: 13px; }
+.warn { color: #8a5a00; }
+.actions { display: flex; gap: 8px; }
+[role="status"] { margin: 12px 0; min-height: 1.4em; }

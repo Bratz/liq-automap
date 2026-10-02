@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://liq.161-33-9-182.sslip.io/api/:path*" }
+  ]
+}

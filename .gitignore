@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+web/dist/
+
+# Secrets and local config
+.env
+
+# Target schema data: never committed. Local copy and the VM's mounted copy.
+/target/
+
+# Trained model: rebuilt from the target data, never committed
+/model/
+deploy/oci/target/
+
+# Trained model: rebuilt from the target data, never committed
+/model/

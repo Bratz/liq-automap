@@ -1,0 +1,56 @@
+# LIQ automapper on the OCI VM shared with vam-portal and uc05. Caddy (owned by vam-portal) is the
+# only public entry point; nothing here publishes a port to the host.
+#
+# `name` is pinned: Compose otherwise names a project after its directory, and the siblings' compose
+# files also live in `deploy/oci` — `down` here could remove their containers.
+name: liq
+
+x-logging: &logging
+  # json-file has no size limit by default; this once filled 37 GB of a 45 GB disk on vam-portal.
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+services:
+  liq-db:
+    <<: *logging
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: liq_user
+      POSTGRES_PASSWORD: ${LIQ_DB_PASSWORD:?set LIQ_DB_PASSWORD in .env}
+      POSTGRES_DB: liq_db
+    volumes:
+      # postgres:18 keeps its data under /var/lib/postgresql/18/docker and refuses to start if the
+      # volume is mounted at the pre-18 path /var/lib/postgresql/data.
+      - liq_pgdata:/var/lib/postgresql  # never `docker system prune --volumes`: this is the data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U liq_user -d liq_db"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  liq-api:
+    <<: *logging
+    build: { context: ../.., dockerfile: api/Dockerfile }
+    image: liq-api:latest
+    expose: ["8070"]  # reached by Caddy over oci_default; never `ports:`
+    environment:
+      # db.py creates the one table on first use; there is no separate migrate step (no Alembic yet)
+      DATABASE_URL: postgresql+psycopg2://liq_user:${LIQ_DB_PASSWORD}@liq-db:5432/liq_db
+      LIQ_API_ALLOW_WRITES: ${LIQ_API_ALLOW_WRITES:-0}  # off switch: users save without signing in, and a save stores the uploaded file
+      LIQ_ADMIN_PASSWORD: ${LIQ_ADMIN_PASSWORD:-}       # admin sign-in for review and retraining; empty = disabled
+    volumes:
+      # Target schema data, one CSV per table, copied to the VM by hand (never in git or the image).
+      # An empty folder means the API serves the synthetic demo schema.
+      - ./target:/app/target:ro
+      - liq_model:/app/model  # the trained model; `docker volume rm liq_liq_model` forces a fresh train
+    depends_on:
+      liq-db: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  liq_pgdata:
+  liq_model:
+
+networks:
+  default:
+    name: oci_default   # created by vam-portal's compose project
+    external: true      # attach, never own: `down` here must not remove the sibling's network

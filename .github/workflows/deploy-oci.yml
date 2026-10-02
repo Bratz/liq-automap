@@ -1,0 +1,78 @@
+# ============================================================================
+# Test, then redeploy the API to the OCI VM on every push to main.
+# (The page deploys itself: Vercel's GitHub integration builds web/.)
+#
+# Repository secrets (Settings → Secrets and variables → Actions):
+#   VM_HOST      the VM's public IP
+#   VM_USER      ubuntu
+#   VM_SSH_KEY   the PRIVATE key the VM accepts for VM_USER
+# Until VM_HOST is set, the deploy job is skipped, not failed.
+#
+# One-time on the VM first (deploy/README.md): repo cloned at ~/liq-automap with the
+# read-only deploy key ~/.ssh/liq_deploy, deploy/oci/.env filled in. This workflow never
+# copies target data and never touches the Caddyfile.
+# ============================================================================
+name: Test and deploy to OCI VM
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["web/**", "**.md"]  # web-only pushes: Vercel's job
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false  # never kill a deploy halfway through a build
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04  # pinned, as in uc05
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"  # same line as the image
+      # Tests use a throwaway SQLite file: no Postgres here.
+      - run: pip install -r api/requirements.txt pytest==9.0.2 httpx==0.28.1
+      - run: python article_model.py
+      - run: python -m pytest -q
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+    steps:
+      - name: SSH into VM and redeploy
+        if: env.VM_HOST != ''
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          command_timeout: 30m
+          script: |
+            set -e
+            cd ~/liq-automap
+            git -c core.sshCommand="ssh -i ~/.ssh/liq_deploy -o IdentitiesOnly=yes" pull --ff-only origin main
+            cd deploy/oci
+            test -f .env || { echo "deploy/oci/.env missing: do the one-time setup first"; exit 1; }
+            mkdir -p target
+            # Prune BEFORE the build too: a post-build prune never runs when the build fails,
+            # so a full disk would stay full and wedge every later deploy (vam-portal's lesson).
+            sudo docker builder prune -af --filter until=48h
+            sudo docker compose up -d --build   # db -> api
+            sudo docker image prune -f
+            sudo docker builder prune -af --filter until=48h
+            # The API must answer before this counts as deployed. The first start trains the model
+            # (minutes on a large schema); later starts load it from the liq_model volume.
+            for i in $(seq 300); do
+              sudo docker compose exec -T liq-api python -c \
+                "import urllib.request; urllib.request.urlopen('http://localhost:8070/api/v1/health', timeout=3)" \
+                && { echo "liq-api healthy"; exit 0; }
+              sleep 2
+            done
+            sudo docker compose logs --tail 80 liq-api
+            exit 1
