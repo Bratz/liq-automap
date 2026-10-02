@@ -3,6 +3,7 @@ import {
   deleteMappings, deleteValueMappings, getMappings, getValueMappings, login, retrain, setStatusBulk, setThreshold, setValueStatus, STATUSES,
 } from "./api";
 import type { Mapping, MappingStatus, Status, TargetTable, ValueMapping } from "./api";
+import { describe } from "./ruleText";
 
 type Props = { enabled: boolean; visible: boolean; tables: TargetTable[]; onTables: (t: TargetTable[]) => void };
 type Filter = MappingStatus | "all";
@@ -318,18 +319,18 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
       {banner}
       <ReviewList
         title="Saved column mappings"
-        intro="An approved mapping is used whenever that column name appears again from the same source system for the same table, and is offered as a hint for other systems. Auto-approved ones are already in effect: approve to confirm them, or reject to reverse them. Rejecting stops a mapping being suggested for that system."
+        intro="An approved mapping is used whenever its source columns appear again from the same source system for the same table; a plain copy is also offered as a hint for other systems. Auto-approved ones are already in effect: approve to confirm them, or reject to reverse them. Rejecting stops a mapping being suggested for that system."
         noun="mapping"
         statuses={["pending", "auto_approved", "approved", "rejected"]}
         rows={rows}
         columns={[
           { label: "Source system", cell: (m) => m.source_system },
-          { label: "Source column", cell: (m) => m.source_column, strong: true },
-          { label: "Target column", cell: (m) => m.target },
+          { label: "Target column", cell: (m) => m.target, strong: true },
+          { label: "Filled from", cell: (m) => describe(m) },
           { label: "Confidence", cell: (m) => (m.confidence == null ? "changed by user" : `${Math.round(m.confidence * 100)}%`) },
           { label: "From file", cell: (m) => m.source_file, muted: true },
         ]}
-        describe={(m) => `${m.source_system} ${m.source_column} to ${m.target}`}
+        describe={(m) => `${m.source_system} ${m.target} from ${describe(m)}`}
         deleteNote="A stored file is removed too once none of its mappings are left. If the model was already retrained on an approved mapping, it keeps that until the next retrain."
         busy={busy}
         onStatus={(ids, status) =>

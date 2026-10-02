@@ -129,3 +129,41 @@ input[type="text"] { font: inherit; color: inherit; padding: 6px 8px; border: 1p
 .badge.auto_approved { background: var(--info-bg); color: var(--info-ink); }
 button.link { border: 0; background: none; padding: 2px 4px; min-height: 26px; color: var(--accent); text-decoration: underline; font-size: 13px; }
 input[type="number"] { font: inherit; color: inherit; width: 80px; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); min-height: 34px; }
+
+/* phase 2: the rule editor in the target-centred table */
+table.plan td { min-width: 110px; }
+.editor { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.editor select { width: auto; min-width: 0; max-width: 220px; }
+.editor .source { display: inline-flex; gap: 2px; align-items: center; }
+.param { font-size: 13px; color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
+.param input[type="text"] { min-height: 30px; padding: 3px 6px; }
+.param input[type="number"] { width: 64px; min-height: 30px; padding: 3px 6px; }
+details ul { margin: 6px 0 0; padding-left: 20px; }
+
+/* the source-to-target picture */
+.diagram { display: grid; grid-template-columns: minmax(0, 1fr) minmax(70px, 22%) minmax(0, 1fr); align-items: start; margin: 8px 0; }
+.diagram ul { list-style: none; margin: 0; padding: 0; }
+.diagram li { display: flex; align-items: flex-start; }
+.box { width: 100%; height: 32px; min-height: 32px; padding: 0 8px; display: flex; gap: 6px; align-items: center; text-align: left; font-size: 14px; }
+.box .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.box.source { cursor: grab; touch-action: none; }
+.box.loose { border-style: dashed; }
+.box.source.loose { border-color: var(--bad-ink); }
+.box.picked, .box.over { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tag { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--info-bg); color: var(--info-ink); white-space: nowrap; }
+.tag.bad { background: var(--bad-bg); color: var(--bad-ink); }
+.tag.muted-tag { background: transparent; color: var(--muted); border: 1px dashed var(--rule); }
+.lines { position: relative; }
+.lines svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lines path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.lines path.dim { opacity: 0.15; }
+.lines path.good, .key.good { stroke: var(--good-ink); background: var(--good-ink); }
+.lines path.warn, .key.warn { stroke: #c98a00; background: #c98a00; }
+.lines path.bad, .key.bad { stroke: var(--bad-ink); background: var(--bad-ink); }
+.lines path.info, .key.info { stroke: var(--accent); background: var(--accent); }
+.lines .rule { position: absolute; left: 50%; transform: translate(-50%, -50%); font-size: 11px; padding: 0 5px; border-radius: 999px; background: var(--panel); border: 1px solid var(--rule); white-space: nowrap; pointer-events: none; }
+svg.rubber { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 10; }
+svg.rubber line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; }
+.legend .key { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin: 0 4px 0 10px; border-radius: 2px; }
+/* the picture keeps its three columns on narrow screens; only real tables stack */
+@media (max-width: 760px) { .diagram li { display: flex; } .box { font-size: 13px; padding: 0 6px; } }

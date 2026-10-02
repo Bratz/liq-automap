@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { getHealth, getTables, type Health, type TargetTable } from "./api";
+import { getHealth, getRules, getTables, type Health, type RuleCatalogue, type TargetTable } from "./api";
 import Predict from "./Predict";
 import Review from "./Review";
+import Saved from "./Saved";
 
-type Page = "predict" | "admin";
+type Page = "predict" | "saved" | "admin";
 const PAGES: { id: Page; label: string }[] = [
   { id: "predict", label: "Map a file" },
+  { id: "saved", label: "Saved mappings" },
   { id: "admin", label: "Review (admin)" },
 ];
 
@@ -13,13 +15,15 @@ export default function App() {
   const [page, setPage] = useState<Page>("predict");
   const [health, setHealth] = useState<Health | null>(null);
   const [tables, setTables] = useState<TargetTable[]>([]);
+  const [rules, setRules] = useState<RuleCatalogue | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    Promise.all([getHealth(), getTables()])
-      .then(([h, t]) => {
+    Promise.all([getHealth(), getTables(), getRules()])
+      .then(([h, t, r]) => {
         setHealth(h);
         setTables(t);
+        setRules(r);
       })
       .catch((e: Error) => setError(e.message));
   }, []);
@@ -28,7 +32,7 @@ export default function App() {
     <>
       <header>
         <h1>Column automapper</h1>
-        <p>Upload a source file and get a suggested target column and datatype for each of its columns.</p>
+        <p>Upload a source file and get a suggested way to fill each column of a target table from it.</p>
       </header>
       <nav aria-label="Pages">
         {PAGES.map((p) => (
@@ -47,7 +51,10 @@ export default function App() {
       {health && (
         <>
           <div hidden={page !== "predict"}>
-            <Predict tables={tables} writes={health.writes} />
+            <Predict tables={tables} rules={rules} writes={health.writes} />
+          </div>
+          <div hidden={page !== "saved"}>
+            <Saved visible={page === "saved"} />
           </div>
           <div hidden={page !== "admin"}>
             <Review enabled={health.admin} visible={page === "admin"} tables={tables} onTables={setTables} />

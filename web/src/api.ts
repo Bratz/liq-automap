@@ -12,36 +12,35 @@ export type TargetTable = {
   targets: string[];
   value_accuracy: { column: number; datatype: number };
   auto_approve?: number | null; // confidence from which an unchanged suggestion is approved on save; null = never
-  coded?: Record<string, string>; // target column -> the code list it uses (absent from an older API)
+  coded?: Record<string, string>; // target column -> the code list it uses
   code_lists?: Record<string, Code[]>;
 };
-export type Suggestion = {
-  source_column: string;
-  sample: string;
-  datatype: string;
-  target: string;
-  confidence: number;
-  basis: string;
-  other_candidates: string;
-  candidates: { target: string; score: number }[];
+
+export type Params = Record<string, string | number>;
+/** How one target column is filled: a rule over one or more source columns. */
+export type Assignment = { target: string; rule: string; sources: string[]; params: Params };
+export type Outcome = { sample: string[]; misfits: { count: number; rows: number; examples: string[] } };
+export type Planned = Assignment & Outcome & { confidence: number; basis: string; note: string };
+export type Plan = {
+  assignments: Planned[];
+  unfilled: string[];
+  unused: string[];
+  ranking: Record<string, { source: string; score: number }[]>; // per target: every source column, best first
+  sources: { name: string; sample: string }[];
 };
-export type Pair = { source_column: string; target: string };
+export type RuleCatalogue = {
+  rules: { rule: string; family: string; sources: number | null; params: string[] }[];
+  date_formats: string[];
+  number_styles: string[];
+};
+
 export type ValueRow = { source_value: string; count: number; target_value: string | null; confidence: number; basis: string };
-export type ColumnValues = {
-  source_column: string;
-  target: string;
-  code_name: string;
-  distinct: number;
-  too_many: boolean;
-  values: ValueRow[];
-};
-export type ValuePair = { source_column: string; source_value: string; target_value: string };
-export type Mapping = {
+export type ColumnValues = { target: string; sources: string[]; code_name: string; distinct: number; too_many: boolean; values: ValueRow[] };
+export type ValuePair = { target: string; source_value: string; target_value: string };
+export type Mapping = Assignment & {
   id: number;
   source_system: string;
   source_file: string;
-  source_column: string;
-  target: string;
   status: MappingStatus;
   confidence: number | null;
 };
@@ -73,25 +72,41 @@ function upload(file: File, extra: Record<string, string> = {}) {
 
 export const getHealth = () => call<Health>("/health");
 export const getTables = () => call<TargetTable[]>("/tables");
+export const getRules = () => call<RuleCatalogue>("/rules");
 
-export const predict = (file: File, table: string, sourceSystem: string) =>
-  call<Suggestion[]>(`/predict?table=${encodeURIComponent(table)}&source_system=${encodeURIComponent(sourceSystem)}`, upload(file));
+export const getPlan = (file: File, table: string, sourceSystem: string) =>
+  call<Plan>(`/plan?table=${encodeURIComponent(table)}&source_system=${encodeURIComponent(sourceSystem)}`, upload(file));
 
-// The three calls below send the file again: the API keeps nothing between requests.
-type Job = { file: File; table: string; pairs: Pair[] };
+// The calls below send the file again: the API keeps nothing between requests.
+type Job = { file: File; table: string; assignments: Assignment[] };
+const strip = (a: Assignment): Assignment => ({ target: a.target, rule: a.rule, sources: a.sources, params: a.params });
 const job = (j: Job, extra: Record<string, string> = {}) =>
-  upload(j.file, { table: j.table, mappings: JSON.stringify(j.pairs), ...extra });
+  upload(j.file, { table: j.table, assignments: JSON.stringify(j.assignments.map(strip)), ...extra });
+
+/** What the given assignments produce on the file: sample outputs and the rows the rule does not fit. */
+export const preview = (j: Job) => call<({ target: string } & Outcome)[]>("/preview", job(j));
 
 export const valueSuggestions = (j: Job, sourceSystem: string) =>
   call<ColumnValues[]>("/value-suggestions", job(j, { source_system: sourceSystem }));
 
 /** The backend keeps the whole upload, as in the article, for retraining. */
 export const saveMappings = (j: Job, sourceSystem: string, values: ValuePair[]) =>
-  call<{ added: number; auto_approved: number; pending: number; values_added: number }>("/mappings", job(j, { source_system: sourceSystem, value_mappings: JSON.stringify(values) }));
+  call<{ added: number; auto_approved: number; pending: number; values_added: number }>(
+    "/mappings", job(j, { source_system: sourceSystem, value_mappings: JSON.stringify(values) }));
 
-/** The file with target headers and, in coded columns, target codes. */
+/** The file in the target's shape, each column produced by its rule, codes translated. */
 export const exportFile = async (j: Job, values: ValuePair[]) =>
   (await request("/export", job(j, { value_mappings: JSON.stringify(values) }))).blob();
+
+// Read-only lookup of what a source system has saved
+export type SourceSystem = { source_system: string; mappings: number; code_values: number };
+export type Saved = {
+  source_system: string;
+  mappings: (Assignment & { status: MappingStatus; confidence: number | null; source_file: string })[];
+  code_values: { code_name: string; source_value: string; target_value: string; status: Status }[];
+};
+export const getSourceSystems = () => call<SourceSystem[]>("/source-systems");
+export const getSaved = (sourceSystem: string) => call<Saved>(`/saved?source_system=${encodeURIComponent(sourceSystem)}`);
 
 // Admin
 export const login = (password: string) => call<{ token: string }>("/login", json("POST", { password }));
