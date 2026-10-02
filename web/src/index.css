@@ -167,3 +167,11 @@ svg.rubber line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4;
 .legend .key { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin: 0 4px 0 10px; border-radius: 2px; }
 /* the picture keeps its three columns on narrow screens; only real tables stack */
 @media (max-width: 760px) { .diagram li { display: flex; } .box { font-size: 13px; padding: 0 6px; } }
+
+/* several target tables per file */
+.pills.tabs { margin: 4px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.pills.tabs button { display: inline-flex; gap: 6px; align-items: center; }
+.structure { display: flex; flex-direction: column; gap: 6px; }
+.structure .param input[type="checkbox"] { margin: 0 2px 0 0; }
+h3.sub { font-size: 15px; margin: 20px 0 4px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.banner ul { margin: 6px 0 0; padding-left: 20px; }

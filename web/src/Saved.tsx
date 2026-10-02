@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getSaved, getSourceSystems } from "./api";
 import type { Saved as SavedData, SourceSystem } from "./api";
-import { describe } from "./ruleText";
+import { describe, describeRows } from "./ruleText";
 
 const LABEL: Record<string, string> = { pending: "Waiting for an admin", auto_approved: "Approved automatically", approved: "Approved", rejected: "Rejected" };
 
@@ -88,6 +88,39 @@ export default function Saved({ visible }: { visible: boolean }) {
               </div>
             )}
           </section>
+          {(data.structures ?? []).length > 0 && (
+            <section className="card">
+              <h2>Target tables fed by {data.source_system}</h2>
+              <div className="wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Target table</th>
+                      <th scope="col">Rows that feed it</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">From file</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.structures!.map((s, i) => (
+                      <tr key={i}>
+                        <td data-label="Target table" className="name">
+                          {s.table_name}
+                        </td>
+                        <td data-label="Rows that feed it">{describeRows(s)}</td>
+                        <td data-label="Status">
+                          <span className={`badge ${s.status}`}>{LABEL[s.status] ?? s.status}</span>
+                        </td>
+                        <td data-label="From file" className="muted">
+                          {s.source_file}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
           <section className="card">
             <h2>Code-value mappings for {data.source_system}</h2>
             {data.code_values.length === 0 ? (

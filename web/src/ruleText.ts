@@ -1,4 +1,4 @@
-import type { Assignment, Params } from "./api";
+import type { Assignment, Params, Structure } from "./api";
 
 /** What each rule is called on screen, grouped as the rule picker shows them. */
 export const RULE_GROUPS: { label: string; rules: [string, string][] }[] = [
@@ -68,3 +68,10 @@ export function describe(a: Pick<Assignment, "rule" | "sources" | "params">): st
 /** What makes two assignments the same; matches planner.key on the server. */
 export const keyOf = (a: Assignment) =>
   JSON.stringify([a.target, a.rule, a.sources, Object.entries(a.params ?? {}).sort(([x], [y]) => x.localeCompare(y)).map(([k, v]) => [k, String(v)])]);
+
+/** One line saying which rows of the file feed a table. */
+export const describeRows = (s: Structure) =>
+  [
+    s.filter ? `only rows where ${s.filter.column} is ${s.filter.values.join(" or ")}` : "every row",
+    s.group ? `one row for each of ${s.group.members.length} sets of ${s.group.members[0].join(", ")}` : "",
+  ].filter(Boolean).join("; ");

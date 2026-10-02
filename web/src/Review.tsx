@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  deleteMappings, deleteValueMappings, getMappings, getValueMappings, login, retrain, setStatusBulk, setThreshold, setValueStatus, STATUSES,
+  deleteMappings, deleteStructures, deleteValueMappings, getMappings, getStructures, getValueMappings, login, retrain, setStatusBulk,
+  setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
-import type { Mapping, MappingStatus, Status, TargetTable, ValueMapping } from "./api";
-import { describe } from "./ruleText";
+import type { Mapping, MappingStatus, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
+import { describe, describeRows } from "./ruleText";
 
 type Props = { enabled: boolean; visible: boolean; tables: TargetTable[]; onTables: (t: TargetTable[]) => void };
 type Filter = MappingStatus | "all";
@@ -223,6 +224,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [password, setPassword] = useState("");
   const [rows, setRows] = useState<Mapping[]>([]);
   const [values, setValues] = useState<ValueMapping[]>([]);
+  const [shapes, setShapes] = useState<StoredStructure[]>([]);
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
 
@@ -238,6 +240,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     if (!token || !visible) return;
     getMappings(token).then(setRows).catch(fail);
     getValueMappings(token).then(setValues).catch(() => setValues([])); // an API without code values yet
+    getStructures(token).then(setShapes).catch(() => setShapes([]));
   }, [token, visible]);
 
   const signIn = async (e: FormEvent) => {
@@ -375,6 +378,36 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
             const { deleted } = await deleteValueMappings(token, ids);
             setValues(without(ids));
             return `Deleted ${n(deleted, "code-value mapping")}.`;
+          })
+        }
+      />
+      <ReviewList
+        title="Saved table choices"
+        intro="Each row says that a source system's file feeds a target table, and which of its rows do. Once approved, the table is chosen and its rows routed the same way for that system's next file."
+        noun="table choice"
+        statuses={STATUSES}
+        rows={shapes}
+        columns={[
+          { label: "Source system", cell: (m) => m.source_system },
+          { label: "Target table", cell: (m) => m.table_name, strong: true },
+          { label: "Rows that feed it", cell: (m) => describeRows(m) },
+          { label: "From file", cell: (m) => m.source_file, muted: true },
+        ]}
+        describe={(m) => `${m.source_system} ${m.table_name}, ${describeRows(m)}`}
+        deleteNote="The column mappings saved with it stay."
+        busy={busy}
+        onStatus={(ids, status) =>
+          act(async () => {
+            await setStructureStatus(token, ids, status);
+            setShapes(withStatus(ids, status));
+            return `${n(ids.length, "table choice")} now ${status}.`;
+          })
+        }
+        onDelete={(ids) =>
+          act(async () => {
+            const { deleted } = await deleteStructures(token, ids);
+            setShapes(without(ids));
+            return `Deleted ${n(deleted, "table choice")}.`;
           })
         }
       />

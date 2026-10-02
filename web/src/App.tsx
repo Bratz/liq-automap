@@ -32,7 +32,7 @@ export default function App() {
     <>
       <header>
         <h1>Column automapper</h1>
-        <p>Upload a source file and get a suggested way to fill each column of a target table from it.</p>
+        <p>Upload a source file and get a suggested way to fill the target tables it feeds, column by column.</p>
       </header>
       <nav aria-label="Pages">
         {PAGES.map((p) => (
