@@ -4,6 +4,10 @@ import Predict from "./Predict";
 import Review from "./Review";
 
 type Page = "predict" | "admin";
+const PAGES: { id: Page; label: string }[] = [
+  { id: "predict", label: "Map a file" },
+  { id: "admin", label: "Review (admin)" },
+];
 
 export default function App() {
   const [page, setPage] = useState<Page>("predict");
@@ -17,33 +21,39 @@ export default function App() {
         setHealth(h);
         setTables(t);
       })
-      .catch((e: Error) => setError(`Cannot reach the API: ${e.message}`));
+      .catch((e: Error) => setError(e.message));
   }, []);
 
   return (
     <>
-      <h1>Column automapper</h1>
-      <nav>
-        {(["predict", "admin"] as const).map((p) => (
-          <button key={p} onClick={() => setPage(p)} aria-current={page === p ? "page" : undefined}>
-            {p === "predict" ? "Predict" : "Admin"}
+      <header>
+        <h1>Column automapper</h1>
+        <p>Upload a source file and get a suggested target column and datatype for each of its columns.</p>
+      </header>
+      <nav aria-label="Pages">
+        {PAGES.map((p) => (
+          <button key={p.id} onClick={() => setPage(p.id)} aria-current={page === p.id ? "page" : undefined}>
+            {p.label}
           </button>
         ))}
-        {health && (
-          <span className="muted">
-            {tables.length} target tables
-            {!health.writes && " · saving is switched off"}
-          </span>
-        )}
       </nav>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="banner error" role="alert">
+          The mapping service can't be reached right now ({error}). Reload the page to try again.
+        </p>
+      )}
+      {!error && !health && <p className="banner">Loading…</p>}
       {/* both stay mounted: an upload and its edits, and the admin sign-in, survive switching pages */}
-      <div hidden={page !== "predict"}>
-        <Predict tables={tables} writes={health?.writes ?? false} />
-      </div>
-      <div hidden={page !== "admin"}>
-        <Review enabled={health?.admin ?? false} visible={page === "admin"} onRetrained={setTables} />
-      </div>
+      {health && (
+        <>
+          <div hidden={page !== "predict"}>
+            <Predict tables={tables} writes={health.writes} />
+          </div>
+          <div hidden={page !== "admin"}>
+            <Review enabled={health.admin} visible={page === "admin"} onRetrained={setTables} />
+          </div>
+        </>
+      )}
     </>
   );
 }

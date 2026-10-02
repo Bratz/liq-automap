@@ -34,25 +34,37 @@ function renameHeaders(text: string, targets: string[]): string {
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
+// ponytail: hand-set bands for the label shown to reviewers; tune once real sources show where mistakes sit
+type Level = "approved" | "high" | "medium" | "low";
+const LEVEL_LABEL: Record<Level, string> = { approved: "Approved rule", high: "High", medium: "Medium", low: "Low — check" };
+const levelOf = (r: Suggestion): Level =>
+  r.basis === "approved earlier" ? "approved" : r.confidence >= 0.8 ? "high" : r.confidence >= 0.5 ? "medium" : "low";
+
+type Row = Suggestion & { suggested: string }; // suggested = what the model proposed, before any edit
+type Status = { kind: "" | "ok" | "error"; text: string };
+
 export default function Predict({ tables, writes }: { tables: TargetTable[]; writes: boolean }) {
   const [file, setFile] = useState<File | null>(null);
   const [table, setTable] = useState("");
-  const [usedTable, setUsedTable] = useState(""); // the table the rows on screen were predicted for
-  const chosen = tables.find((t) => t.table === table);
-  const targets = tables.find((t) => t.table === usedTable)?.targets ?? [];
-  const column = (target: string) => target.slice(usedTable.length + 1); // "loan.status" -> "status"
   const [header, setHeader] = useState(true);
-  const [rows, setRows] = useState<Suggestion[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [usedTable, setUsedTable] = useState(""); // the table the rows on screen were predicted for
   const [hadHeader, setHadHeader] = useState(true);
-  const [msg, setMsg] = useState("");
+  const [onlyCheck, setOnlyCheck] = useState(false);
+  const [status, setStatus] = useState<Status>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
+
+  const chosen = tables.find((t) => t.table === table);
+  const used = tables.find((t) => t.table === usedTable);
+  const column = (target: string) => target.slice(usedTable.length + 1); // "loan.status" -> "status"
 
   const run = async (action: () => Promise<string>) => {
     setBusy(true);
+    setStatus({ kind: "", text: "Working…" });
     try {
-      setMsg(await action());
+      setStatus({ kind: "ok", text: await action() });
     } catch (e) {
-      setMsg(`Error: ${(e as Error).message}`);
+      setStatus({ kind: "error", text: (e as Error).message });
     } finally {
       setBusy(false);
     }
@@ -63,20 +75,29 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
     if (!file || !table) return;
     run(async () => {
       const got = await predict(file, table, header);
-      setRows(got);
+      setRows(got.map((r) => ({ ...r, suggested: r.target })));
       setUsedTable(table);
       setHadHeader(header);
-      return `${got.length} columns. Change any target before saving.`;
+      setOnlyCheck(false);
+      return `Suggestions ready for ${got.length} columns. Review them below, then save or download.`;
     });
   };
 
-  const dupes = [...new Set(rows.map((r) => r.target).filter((t, i, all) => all.indexOf(t) !== i))];
+  const setTarget = (i: number, target: string) => setRows(rows.map((x, j) => (j === i ? { ...x, target } : x)));
+
+  const edited = (r: Row) => r.target !== r.suggested;
+  const needsCheck = (r: Row) => !edited(r) && ["medium", "low"].includes(levelOf(r));
+  const sharedWith = (r: Row) => rows.filter((x) => x !== r && x.target === r.target).map((x) => x.source_column);
+  const toCheck = rows.filter(needsCheck).length;
+  const clashes = rows.filter((r) => sharedWith(r).length > 0).length;
+  const shown = rows.map((r, i) => ({ r, i })).filter(({ r }) => !onlyCheck || needsCheck(r) || sharedWith(r).length > 0);
 
   const save = () =>
     run(async () => {
       const pairs = rows.map(({ source_column, target }) => ({ source_column, target }));
       const { added } = await saveMappings(file!, usedTable, hadHeader, pairs);
-      return `Saved ${added} new mappings as pending (${pairs.length - added} were already stored).`;
+      const already = pairs.length - added;
+      return `Saved ${added} mapping${added === 1 ? "" : "s"} for an admin to review${already ? ` (${already} were already saved)` : ""}.`;
     });
 
   const download = async () => {
@@ -86,89 +107,159 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
     a.download = `mapped_${file!.name}`;
     a.click();
     URL.revokeObjectURL(a.href);
+    setStatus({ kind: "ok", text: `Downloaded mapped_${file!.name} with the target column names as headers.` });
   };
 
   return (
-    <section>
-      <form onSubmit={submit}>
-        <label>
-          Source CSV{" "}
-          <input type="file" accept=".csv" required onChange={(e) => { setFile(e.target.files?.[0] ?? null); setRows([]); }} />
-        </label>
-        <label>
-          Target table{" "}
-          <select required value={table} onChange={(e) => { setTable(e.target.value); setRows([]); }}>
-            <option value="">Choose…</option>
-            {tables.map((t) => (
-              <option key={t.table}>{t.table}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> File has a header row
-        </label>
-        <button disabled={busy || !file || !table}>Suggest mappings</button>
+    <>
+      <form className="card" onSubmit={submit}>
+        <h2>1. Choose the target table and the source file</h2>
+        <p>Each column of the file is matched to a column of the table you pick.</p>
+        <div className="fields">
+          <label className="field">
+            Target table
+            <select required value={table} onChange={(e) => { setTable(e.target.value); setRows([]); }}>
+              <option value="">Choose a table…</option>
+              {tables.map((t) => (
+                <option key={t.table} value={t.table}>
+                  {t.table} ({t.targets.length} columns)
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Source file <small>CSV, up to 5 MB</small>
+            <input type="file" accept=".csv" required onChange={(e) => { setFile(e.target.files?.[0] ?? null); setRows([]); }} />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> First row contains column names
+          </label>
+          <button className="primary" disabled={busy || !file || !table}>
+            Suggest mappings
+          </button>
+        </div>
+        {chosen && (
+          <details>
+            <summary>How reliable are suggestions for “{chosen.table}”?</summary>
+            Tested on single values held back from training, the model named the right column for {pct(chosen.value_accuracy.column)} of
+            them and the right datatype for {pct(chosen.value_accuracy.datatype)}. A column's suggestion is a vote over many of its
+            values, so it is usually better than that; files that look different from the target data will do worse.
+          </details>
+        )}
       </form>
-      {chosen && (
-        <p className="muted">
-          {chosen.table}: {chosen.targets.length} columns · model accuracy on single values: {pct(chosen.value_accuracy.column)} column name,{" "}
-          {pct(chosen.value_accuracy.datatype)} datatype
+
+      {status.text && (
+        <p className={`banner ${status.kind}`} role={status.kind === "error" ? "alert" : "status"}>
+          {status.text}
         </p>
       )}
-      <div role="status">{busy ? "Working…" : msg}</div>
 
-      {rows.length > 0 && (
-        <>
+      {rows.length > 0 && used && (
+        <section className="card">
+          <h2>2. Review the suggestions</h2>
+          <p>Change any target that is wrong. Low-confidence suggestions deserve a second look.</p>
+          <div className="toolbar">
+            <span>
+              <strong>{rows.length}</strong> columns · <strong>{toCheck}</strong> to check
+              {clashes > 0 && (
+                <>
+                  {" "}
+                  · <strong>{clashes}</strong> sharing a target
+                </>
+              )}
+            </span>
+            <span className="spacer" />
+            <label className="check" style={{ paddingBottom: 0 }}>
+              <input type="checkbox" checked={onlyCheck} onChange={(e) => setOnlyCheck(e.target.checked)} /> Show only columns that need attention
+            </label>
+          </div>
           <div className="wrap">
             <table>
               <thead>
                 <tr>
-                  {["Source column", "Sample", "Datatype", "Target", "Confidence", "Basis", "Other candidates"].map((h) => (
-                    <th key={h}>{h}</th>
-                  ))}
+                  <th scope="col">Source column</th>
+                  <th scope="col">Target column in {usedTable}</th>
+                  <th scope="col">Confidence</th>
+                  <th scope="col">Datatype</th>
+                  <th scope="col">Other likely targets</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, i) => (
-                  <tr key={r.source_column}>
-                    <td>{r.source_column}</td>
-                    <td>{r.sample}</td>
-                    <td>{r.datatype}</td>
-                    <td>
-                      <select
-                        aria-label={`Target for ${r.source_column}`}
-                        value={r.target}
-                        onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, target: e.target.value } : x)))}
-                      >
-                        {targets.map((t) => (
-                          <option key={t} value={t}>
-                            {column(t)}
-                          </option>
-                        ))}
-                      </select>
+                {shown.map(({ r, i }) => {
+                  const level = levelOf(r);
+                  const shared = sharedWith(r);
+                  return (
+                    <tr key={r.source_column} className={needsCheck(r) || shared.length ? "flag" : undefined}>
+                      <td data-label="Source column">
+                        <div className="name">{r.source_column}</div>
+                        <div className="sample">e.g. {r.sample}</div>
+                      </td>
+                      <td data-label="Target column">
+                        <select aria-label={`Target for ${r.source_column}`} value={r.target} onChange={(e) => setTarget(i, e.target.value)}>
+                          {used.targets.map((t) => (
+                            <option key={t} value={t}>
+                              {column(t)}
+                            </option>
+                          ))}
+                        </select>
+                        {shared.length > 0 && <div className="note">Also chosen for: {shared.join(", ")}</div>}
+                      </td>
+                      <td data-label="Confidence">
+                        {edited(r) ? (
+                          <>
+                            <span className="badge">Changed by you</span>{" "}
+                            <button type="button" className="small" onClick={() => setTarget(i, r.suggested)}>
+                              Undo
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span className={`badge ${level}`}>{LEVEL_LABEL[level]}</span>
+                            {level !== "approved" && <span className="pct">{pct(r.confidence)}</span>}
+                          </>
+                        )}
+                      </td>
+                      <td data-label="Datatype">{r.datatype}</td>
+                      <td data-label="Other likely targets">
+                        <div className="chips">
+                          {r.candidates.filter((c) => c.target !== r.target && c.score > 0).length === 0 && <span>—</span>}
+                          {r.candidates
+                            .filter((c) => c.target !== r.target && c.score > 0)
+                            .map((c) => (
+                              <button type="button" key={c.target} title={`Use ${column(c.target)} instead`} onClick={() => setTarget(i, c.target)}>
+                                {column(c.target)} <span>{pct(c.score)}</span>
+                              </button>
+                            ))}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {shown.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="muted">
+                      Nothing needs attention.
                     </td>
-                    <td>
-                      <progress value={r.confidence} max={1} /> {r.confidence.toFixed(2)}
-                    </td>
-                    <td>{r.basis}</td>
-                    <td className="muted">{r.other_candidates}</td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
-          {dupes.length > 0 && <p className="warn">More than one source column is mapped to: {dupes.map(column).join(", ")}</p>}
+
+          <h2 style={{ marginTop: 20 }}>3. Finish</h2>
           <div className="actions">
-            {writes && (
-              <button onClick={save} disabled={busy}>
-                Save mappings for review
-              </button>
-            )}
+            <button className="primary" onClick={save} disabled={busy || !writes}>
+              Save for admin review
+            </button>
             {/* renaming needs a header line to replace */}
-            {hadHeader && <button onClick={download}>Download CSV with target headers</button>}
+            <button onClick={download} disabled={!hadHeader}>
+              Download file with target headers
+            </button>
           </div>
-        </>
+          {!writes && <p className="muted">Saving is switched off on this site, so mappings can't be sent for review here. You can still download the renamed file.</p>}
+          {!hadHeader && <p className="muted">Download needs a file whose first row contains column names.</p>}
+        </section>
       )}
-    </section>
+    </>
   );
 }

@@ -143,6 +143,8 @@ def suggest(mapper, src, log, k=3, **match_kw):
             "datatype": dtype,
             "target": target, "confidence": conf, "basis": basis,
             "other_candidates": ", ".join(f"{t} ({s})" for t, s in zip(g.target, g.score) if t != target),
+            # the same alternatives as data, for the page to offer as one-click choices
+            "candidates": [{"target": t, "score": float(s)} for t, s in zip(g.target, g.score) if t != target],
         })
     return pd.DataFrame(rows)
 

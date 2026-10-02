@@ -34,6 +34,8 @@ def test_health_and_predict():
     assert loan["targets"] == ["loan." + c for c in LOAN.columns] and loan["value_accuracy"]["datatype"] > 0.9
     rows = {r["source_column"]: r for r in _predict().json()}
     assert rows["strt_dt"]["target"] == "loan.start_date" and rows["strt_dt"]["datatype"] == "date"
+    alternatives = rows["strt_dt"]["candidates"]   # runner-ups as data, never the chosen target itself
+    assert alternatives and all(c["target"].startswith("loan.") and c["target"] != "loan.start_date" for c in alternatives)
     # one source file, one target table: every prediction is a column of the chosen table, so the
     # copies of loan_id / customer_id in other tables cannot be picked
     assert all(r["target"].startswith("loan.") for r in rows.values())

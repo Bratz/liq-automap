@@ -14,6 +14,7 @@ export type Suggestion = {
   confidence: number;
   basis: string;
   other_candidates: string;
+  candidates: { target: string; score: number }[];
 };
 export type Mapping = { id: number; source_file: string; source_column: string; target: string; status: Status };
 
