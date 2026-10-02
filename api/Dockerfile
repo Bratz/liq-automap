@@ -10,7 +10,8 @@ RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 FROM python:3.10-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    LIQ_TARGET_DIR=/app/target \n    LIQ_MODEL_DIR=/app/model
+    LIQ_TARGET_DIR=/app/target \
+    LIQ_MODEL_DIR=/app/model
 WORKDIR /app
 COPY --from=deps /install /usr/local
 COPY automap.py article_model.py db.py ./
