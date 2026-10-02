@@ -59,4 +59,6 @@ export const setStatus = (token: string, id: number, status: Status) =>
   call<{ id: number; status: Status }>(`/mappings/${id}`, json("PATCH", { status }, token));
 export const setStatusBulk = (token: string, ids: number[], status: Status) =>
   call<{ updated: number; status: Status }>("/mappings/status", json("POST", { ids, status }, token));
+export const deleteMappings = (token: string, ids: number[]) =>
+  call<{ deleted: number; uploads_deleted: number }>("/mappings/delete", json("POST", { ids }, token));
 export const retrain = (token: string) => call<TargetTable[]>("/train", { method: "POST", headers: auth(token) });

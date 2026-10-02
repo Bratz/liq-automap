@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { getMappings, login, retrain, setStatus, setStatusBulk, STATUSES, type Mapping, type Status, type TargetTable } from "./api";
+import { deleteMappings, getMappings, login, retrain, setStatus, setStatusBulk, STATUSES, type Mapping, type Status, type TargetTable } from "./api";
 
 type Props = { enabled: boolean; visible: boolean; onRetrained: (t: TargetTable[]) => void };
 type Filter = Status | "all";
@@ -14,6 +14,7 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
   const [rows, setRows] = useState<Mapping[]>([]);
   const [filter, setFilter] = useState<Filter>("pending");
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [toDelete, setToDelete] = useState<number[]>([]); // ids awaiting the "are you sure" step
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
 
@@ -60,6 +61,22 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
     } catch (e) {
       fail(e);
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    try {
+      const { deleted, uploads_deleted } = await deleteMappings(token, toDelete);
+      setRows((all) => all.filter((x) => !toDelete.includes(x.id)));
+      setSelected(new Set());
+      const files = uploads_deleted ? ` and ${uploads_deleted} stored file${uploads_deleted === 1 ? "" : "s"}` : "";
+      setNote({ kind: "ok", text: `Deleted ${deleted} mapping${deleted === 1 ? "" : "s"}${files}.` });
+    } catch (e) {
+      fail(e);
+    } finally {
+      setToDelete([]);
       setBusy(false);
     }
   };
@@ -136,7 +153,7 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
         <div className="toolbar">
           <div className="pills" role="group" aria-label="Filter by status">
             {([...STATUSES, "all"] as Filter[]).map((f) => (
-              <button key={f} aria-pressed={filter === f} onClick={() => { setFilter(f); setSelected(new Set()); }}>
+              <button key={f} aria-pressed={filter === f} onClick={() => { setFilter(f); setSelected(new Set()); setToDelete([]); }}>
                 {LABEL[f]} ({count(f)})
               </button>
             ))}
@@ -151,9 +168,27 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
               <button className="small" disabled={busy} onClick={() => changeSelected(picked, "rejected")}>
                 Reject selected
               </button>
+              <button className="small danger" disabled={busy} onClick={() => setToDelete(picked)}>
+                Delete selected
+              </button>
             </>
           )}
         </div>
+        {toDelete.length > 0 && (
+          <div className="banner warn" role="alertdialog" aria-label="Confirm delete">
+            Delete {toDelete.length === 1 ? "this mapping" : `these ${toDelete.length} mappings`} for good? This can't be undone. A stored file
+            is removed too once none of its mappings are left. If the model was already retrained on an approved mapping, it keeps
+            that until the next retrain.
+            <div className="actions" style={{ marginTop: 8 }}>
+              <button className="small danger" disabled={busy} onClick={remove}>
+                Yes, delete
+              </button>
+              <button className="small" disabled={busy} onClick={() => setToDelete([])}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
         {shown.length > 0 && (
           <label className="check" style={{ paddingBottom: 4 }}>
             <input type="checkbox" checked={allPicked} onChange={() => setSelected(allPicked ? new Set() : new Set(shown.map((r) => r.id)))} />
@@ -204,6 +239,9 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
                             Undo
                           </button>
                         )}
+                        <button className="small danger" aria-label={`Delete ${m.source_column} to ${m.target}`} onClick={() => setToDelete([m.id])}>
+                          Delete
+                        </button>
                       </div>
                     </td>
                   </tr>

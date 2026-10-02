@@ -27,6 +27,14 @@ def test_mapping_store():
         stored = conn.execute(db.sa.select(db.uploads.c.content).where(db.uploads.c.filename == "f.csv")).scalars().all()
     assert stored == [upload[1]]
 
+    # deleting: the stored file goes only when its last mapping does
+    ids = dict(zip(log.source_column, log.id))
+    assert db.delete_mappings([ids["a"]]) == (1, 0)
+    assert db.delete_mappings([ids["b"]]) == (1, 1)
+    assert db.delete_mappings([ids["b"]]) == (0, 0) and db.delete_mappings([]) == (0, 0)
+    with db.get_engine().connect() as conn:
+        assert conn.execute(db.sa.select(db.uploads.c.id).where(db.uploads.c.filename == "f.csv")).all() == []
+
 
 def test_suggest_applies_reviewer_decisions():
     tables = automap.synthetic()

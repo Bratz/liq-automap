@@ -103,3 +103,12 @@ def test_save_review_and_retrain(monkeypatch):
     assert client.post("/api/v1/train").status_code == 401
     assert client.post("/api/v1/train", headers=auth).status_code == 200
     assert status("votes", "zz") > 0.8 and status("name", "flag_cd") == 1.0
+
+    # delete: admin only, permanent, and the stored file goes with its last mapping
+    left = client.get("/api/v1/mappings", headers=auth).json()
+    ids = [m["id"] for m in left if m["source_file"] == "loans.csv"]
+    assert ids and client.post("/api/v1/mappings/delete", json={"ids": ids}).status_code == 401
+    assert client.post("/api/v1/mappings/delete", json={"ids": ids}, headers=auth).json() == {"deleted": len(ids), "uploads_deleted": 1}
+    assert not [m for m in client.get("/api/v1/mappings", headers=auth).json() if m["source_file"] == "loans.csv"]
+    rows = {r["source_column"]: r for r in _predict().json()}
+    assert rows["flag_cd"]["basis"] == "model"   # the approval no longer applies as a rule

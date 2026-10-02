@@ -122,6 +122,10 @@ class BulkStatusUpdate(StatusUpdate):
     ids: list[int]
 
 
+class Ids(BaseModel):
+    ids: list[int]
+
+
 @app.get("/api/v1/health")
 def health():
     return {"status": "ok", "tables": len(get_mappers()), "writes": ALLOW_WRITES, "admin": bool(ADMIN_PASSWORD)}
@@ -189,6 +193,14 @@ def set_status_bulk(req: BulkStatusUpdate):
     """The same decision for many mappings, in one transaction."""
     db.set_status(pd.DataFrame({"id": req.ids, "status": req.status}))
     return {"updated": len(req.ids), "status": req.status}
+
+
+@app.post("/api/v1/mappings/delete", dependencies=[Depends(require_admin)])
+def delete_mappings(req: Ids):
+    """Permanent. A stored upload goes too once none of its mappings are left. An approved mapping
+    that was already trained on stays in the model until the next retrain."""
+    deleted, uploads = db.delete_mappings(req.ids)
+    return {"deleted": deleted, "uploads_deleted": uploads}
 
 
 @app.post("/api/v1/train", dependencies=[Depends(require_admin)])

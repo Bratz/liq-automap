@@ -82,6 +82,19 @@ def set_status(changes):
         conn.execute(stmt, [{"row_id": int(i), "new_status": s} for i, s in zip(changes.id, changes.status)])
 
 
+def delete_mappings(ids):
+    """Delete mappings for good, together with any stored upload that no remaining mapping came
+    from. Returns (mappings deleted, uploads deleted)."""
+    ids = [int(i) for i in ids]
+    if not ids:
+        return 0, 0
+    with get_engine().begin() as conn:
+        n = conn.execute(sa.delete(mappings).where(mappings.c.id.in_(ids))).rowcount
+        still_used = sa.select(mappings.c.upload_id).where(mappings.c.upload_id.is_not(None))
+        u = conn.execute(sa.delete(uploads).where(uploads.c.id.not_in(still_used))).rowcount
+    return n, u
+
+
 def approved_samples():
     """(source_column, target, values) for every approved mapping, read back from the stored
     uploads: what retraining learns from."""
