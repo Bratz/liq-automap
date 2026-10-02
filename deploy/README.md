@@ -1,11 +1,16 @@
 # Deploying the LIQ automapper (OCI VM + Vercel)
 
-**Status (2026-10-02): the page is live at https://liq-automap.vercel.app; the API is not deployed
-yet**, so the page reports that it cannot reach the API. Same shape as uc05-liquidity-demo.
+**Status: live since 2026-10-02** — https://liq-automap.vercel.app, API at
+https://liq.161-33-9-182.sslip.io. It serves the synthetic demo schema (no target data mounted),
+with saving off and admin sign-in disabled. Same shape as uc05-liquidity-demo. Pushes to `main`
+redeploy the API; the page redeploys by itself only once Vercel's GitHub app has access to this
+repository (until then: `npx vercel@latest --prod` from the repo root).
 
-The VM cannot be reached over SSH from the development machine, so the one-time VM steps below are
-also available as a hand-run workflow, `.github/workflows/bootstrap-oci.yml`, which runs them from
-a GitHub runner once the `VM_HOST`, `VM_USER` and `VM_SSH_KEY` secrets are set.
+The VM cannot be reached over SSH from the development machine, so the one-time VM steps below were
+run from GitHub runners instead: `bootstrap-oci.yml` (deploy key, clone, `.env`, first build) and
+`caddy-oci.yml` (make Caddy pick up the site block after vam-portal's deploy has pulled it). Both
+are hand-run and safe to re-run. The VM is ARM (Ampere A1), which is why `api/requirements.txt`
+picks the TensorFlow package by CPU type.
 
 ```
 Browser ─▶ Vercel (React, web/)   ── rewrite /api/* ─▶ https://liq.161-33-9-182.sslip.io
