@@ -33,11 +33,13 @@ from automap import SYNTHETIC_DATATYPES, _clean, _name
 TRAIN_VALUES = 500    # values taken from each target column for training
 PREDICT_VALUES = 300  # article: predict on the first/random 100~500 records of a column
 EPOCHS = 30
-# Weight of the header-name model when the file has headers. Hand-set. At 0.3 an exact header match
-# could not settle lookalike columns (outstanding_amount lost to principal_amount on the demo schema);
-# 0.5 does. Simulated sources favour higher still (top-1 0.90 / 0.93 / 0.99 at 0.3 / 0.5 / 0.7), but
-# their headers are derived from the true names, so that overstates what headers are worth.
-W_HEADER = 0.5
+# Most the header-name model can count for. Its actual weight for a column is this times the best
+# similarity that column's header has to any known name: an exact header match gets the full weight
+# and settles lookalike columns (outstanding_amount vs principal_amount), while a cryptic header
+# counts for almost nothing, so the vote share alone sets the confidence. Hand-set; measured on
+# simulated sources of the demo schema (top-1 0.96-0.97), whose headers derive from the true
+# names, so real sources will get less from headers than that.
+W_HEADER = 0.7
 
 
 def encode(values, m):
@@ -123,7 +125,8 @@ class ArticleMapper:
             v = list(v.sample(min(len(v), PREDICT_VALUES), random_state=0))
             votes = self.name_model.votes(v)
             name = self._header_scores(col) if use_headers else np.zeros(len(classes))
-            score = (1 - W_HEADER) * votes + W_HEADER * name if use_headers else votes
+            w = W_HEADER * name.max()  # 0 without headers: name is all zeros
+            score = (1 - w) * votes + w * name
             type_votes = self.type_model.votes(v)
             dtype = self.type_model.encoder.classes_[type_votes.argmax()] if v else "empty"
             for rank, j in enumerate(np.argsort(-score)[:k], 1):
