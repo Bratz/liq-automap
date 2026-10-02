@@ -74,3 +74,14 @@ def test_declared_datatypes_are_required(tmp_path):
     (tmp_path / "codes.csv").write_text("code_name,code_value,description\nd_Status,4,Active\nd_Status,5,Repaid\n")
     assert automap.load_codes(tmp_path) == ({"loan.status": "d_Status"}, {"d_Status": {"4": "Active", "5": "Repaid"}})
     assert list(automap.load_tables(tmp_path)) == ["loan"]   # nor is codes.csv
+
+
+def test_header_similarity():
+    sim = lambda a, b: automap.header_similarity(automap._name(a), automap._name(b))
+    assert sim("loan_id", "loan_id") == 1.0 and sim("loanId", "loan_id") == 1.0
+    assert sim("mat_dt", "maturity_date") > 0.7 > 0.4 > sim("mat_dt", "start_date")       # abbreviations of both words
+    assert sim("ccy", "currency") > 0.6 and sim("ccy", "customer_id") == 0.0
+    assert sim("commit_amt", "commitment_amount") > 0.7 > 0.4 > sim("commit_amt", "commitment_fee_bps")
+    assert sim("frst_nm", "first_name") > 0.6                                             # vowels dropped
+    assert sim("drawn_amt", "utilized_amount") < 0.4                                      # a synonym is not an abbreviation
+    assert sim("FIELD_7", "status") == 0.0
