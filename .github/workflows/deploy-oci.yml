@@ -60,6 +60,11 @@ jobs:
             cd deploy/oci
             test -f .env || { echo "deploy/oci/.env missing: do the one-time setup first"; exit 1; }
             mkdir -p target
+            # The disk is shared with vam-portal and uc05 and has been filled before: refuse to build
+            # into the last few GB rather than wedge every project on the VM.
+            free_gb=$(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9)
+            echo "free disk for docker: ${free_gb}G"
+            [ "$free_gb" -ge 10 ] || { echo "less than 10G free: not building"; exit 1; }
             # Prune BEFORE the build too: a post-build prune never runs when the build fails,
             # so a full disk would stay full and wedge every later deploy (vam-portal's lesson).
             sudo docker builder prune -af --filter until=48h

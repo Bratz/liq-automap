@@ -65,6 +65,9 @@ jobs:
             mkdir -p target  # empty = the synthetic demo schema
 
             # 4. The image carries TensorFlow; this disk has been filled before (vam-portal's lesson).
+            df -h /var/lib/docker
+            sudo docker system df
+            sudo docker images --format '{{.Repository}}:{{.Tag}}  {{.Size}}' | sort
             free_gb=$(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9)
             echo "free disk for docker: ${free_gb}G"
             [ "$free_gb" -ge 10 ] || { echo "less than 10G free: not building"; exit 1; }

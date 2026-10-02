@@ -6,7 +6,8 @@ pydantic==2.12.5
 pandas==2.3.3
 numpy==2.2.6
 scikit-learn==1.7.2
-tensorflow==2.21.0
+# CPU-only build: the Linux wheel is 261 MB against 546 MB for `tensorflow`, on a VM whose disk is shared
+tensorflow-cpu==2.21.0
 SQLAlchemy==2.0.48
 psycopg2-binary==2.9.11
 python-dotenv==1.2.2
