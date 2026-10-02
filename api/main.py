@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Literal
 
 import pandas as pd
-from fastapi import Depends, FastAPI, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, Form, Header, HTTPException, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 import article_model
 import automap
+import codemap
 import db
 
 TARGET_DIR = os.environ.get("LIQ_TARGET_DIR", "target")
@@ -43,9 +44,11 @@ def _train():
     tables = automap.load_tables(TARGET_DIR)
     if tables:
         datatypes = automap.load_datatypes(TARGET_DIR, tables)
+        code_links, codes = automap.load_codes(TARGET_DIR)
     else:
         tables, datatypes = automap.synthetic(), automap.SYNTHETIC_DATATYPES
-    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples())
+        code_links, codes = automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES
+    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes)
     article_model.save_tables(mappers, MODEL_DIR)
     return mappers
 
@@ -114,6 +117,12 @@ class Pair(BaseModel):
     target: str
 
 
+class ValuePair(BaseModel):
+    source_column: str
+    source_value: str
+    target_value: str
+
+
 class StatusUpdate(BaseModel):
     status: Literal["pending", "approved", "rejected"]
 
@@ -135,8 +144,42 @@ def health():
 def tables():
     """The target tables a source file can be mapped to, with each table's columns and model accuracy."""
     return [{"table": t, "targets": m.targets,
-             "value_accuracy": {"column": round(m.name_model.accuracy, 3), "datatype": round(m.type_model.accuracy, 3)}}
+             "value_accuracy": {"column": round(m.name_model.accuracy, 3), "datatype": round(m.type_model.accuracy, 3)},
+             # coded target columns and the code lists they use, for the code-value step
+             "coded": m.code_of,
+             "code_lists": {n: [{"value": v, "description": d} for v, d in entries.items()] for n, entries in m.codes.items()}}
             for t, m in get_mappers().items()]
+
+
+def _parse(model, text, what):
+    try:
+        return TypeAdapter(list[model]).validate_json(text)
+    except ValidationError:
+        raise HTTPException(422, f"{what} is not valid")
+
+
+def _checked_pairs(mapper, table, src, mappings):
+    """The column mappings of a request, refused unless every one names a real source column and a
+    column of the chosen target table."""
+    pairs = _parse(Pair, mappings, "mappings")
+    known = set(mapper.targets)
+    bad = [p.target for p in pairs if p.target not in known] + [p.source_column for p in pairs if p.source_column not in src.columns]
+    if bad:
+        raise HTTPException(422, f"not a column of the source file or of target table {table}: {bad[:5]}")
+    return pairs
+
+
+def _checked_values(mapper, pairs, value_mappings):
+    """The code-value choices of a request as [(source_column, code_name, source_value, target_value)],
+    refused unless each belongs to a coded target column and names a code of its list."""
+    target_of = {p.source_column: p.target for p in pairs}
+    out = []
+    for v in _parse(ValuePair, value_mappings, "value_mappings"):
+        code_name = mapper.code_of.get(target_of.get(v.source_column))
+        if code_name is None or v.target_value not in mapper.codes[code_name]:
+            raise HTTPException(422, f"{v.source_column}: {v.target_value!r} is not a code of its target column's list")
+        out.append((v.source_column, code_name, v.source_value.strip(), v.target_value))
+    return out
 
 
 @app.post("/api/v1/predict")
@@ -148,25 +191,72 @@ def predict(file: UploadFile, table: str, header: bool = True):
     return _records(automap.suggest(mapper, src, db.load_log(), use_headers=header))
 
 
+@app.post("/api/v1/value-suggestions")
+def value_suggestions(file: UploadFile, table: str = Form(...), mappings: str = Form(...), header: bool = Form(True),
+                      source_system: str = Form("")):
+    """For every source column mapped to a coded target column: its distinct values with the target
+    code each one most likely means. Nothing is stored."""
+    mapper = get_mapper(table)
+    src, _ = _read_csv(file, header)
+    approved = db.approved_values(source_system.strip()) if source_system.strip() else {}
+    out = []
+    for p in _checked_pairs(mapper, table, src, mappings):
+        code_name = mapper.code_of.get(p.target)
+        if code_name is None:
+            continue
+        values = automap._clean(src[p.source_column])
+        too_many = values.nunique() > codemap.MAX_DISTINCT  # not a coded column after all
+        known = {codemap.norm(k): v for k, v in approved.get(code_name, {}).items()}
+        out.append({"source_column": p.source_column, "target": p.target, "code_name": code_name,
+                    "distinct": int(values.nunique()), "too_many": bool(too_many),
+                    "values": [] if too_many else codemap.suggest_values(values, mapper.codes[code_name], known)})
+    return out
+
+
+@app.post("/api/v1/export")
+def export(file: UploadFile, table: str = Form(...), mappings: str = Form(...), header: bool = Form(True),
+           value_mappings: str = Form("[]")):
+    """The uploaded file with target column names as headers and, in coded columns, each source
+    value replaced by the target code chosen for it. A value with no chosen code is left as it is.
+    Nothing is stored."""
+    mapper = get_mapper(table)
+    src, _ = _read_csv(file, header)
+    pairs = _checked_pairs(mapper, table, src, mappings)
+    translate = {}
+    for column, _, source_value, target_value in _checked_values(mapper, pairs, value_mappings):
+        translate.setdefault(column, {})[source_value] = target_value
+    out = src.copy()
+    for column, lookup in translate.items():
+        stripped = out[column].str.strip()
+        out[column] = stripped.map(lookup).where(stripped.isin(list(lookup)), out[column])
+    out = out.rename(columns={p.source_column: p.target.split(".", 1)[1] for p in pairs})
+    return Response(out.to_csv(index=False), media_type="text/csv")
+
+
 @app.post("/api/v1/mappings")
-def save_mappings(file: UploadFile, table: str = Form(...), mappings: str = Form(...), header: bool = Form(True)):
-    """The user's confirmed mappings, stored as pending together with the uploaded file."""
+def save_mappings(file: UploadFile, table: str = Form(...), mappings: str = Form(...), header: bool = Form(True),
+                  source_system: str = Form(""), value_mappings: str = Form("[]")):
+    """The user's confirmed column mappings, stored as pending together with the uploaded file, and
+    their code-value choices, stored as pending crosswalks for the named source system."""
     if not ALLOW_WRITES:
         raise HTTPException(403, "saving is switched off on this deployment (LIQ_API_ALLOW_WRITES)")
-    known = set(get_mapper(table).targets)
-    try:
-        pairs = TypeAdapter(list[Pair]).validate_json(mappings)
-    except ValidationError:
-        raise HTTPException(422, "mappings must be a JSON list of {source_column, target}")
+    mapper = get_mapper(table)
     src, raw = _read_csv(file, header)
-    bad = [p.target for p in pairs if p.target not in known] + [p.source_column for p in pairs if p.source_column not in src.columns]
-    if bad:
-        raise HTTPException(422, f"not a column of the source file or of target table {table}: {bad[:5]}")
-    if not pairs:
-        return {"added": 0}
-    filename = file.filename or "upload.csv"
-    rows = pd.DataFrame([p.model_dump() for p in pairs]).assign(source_file=filename)
-    return {"added": db.add_mappings(rows, upload=(filename, raw, header))}
+    pairs = _checked_pairs(mapper, table, src, mappings)
+    values = _checked_values(mapper, pairs, value_mappings)
+    system = source_system.strip()
+    if values and not system:
+        raise HTTPException(422, "code values are mapped per source system: name the source system")
+    added = values_added = 0
+    if pairs:
+        filename = file.filename or "upload.csv"
+        rows = pd.DataFrame([p.model_dump() for p in pairs]).assign(source_file=filename)
+        added = db.add_mappings(rows, upload=(filename, raw, header))
+    if values:
+        rows = pd.DataFrame([(system, name, sv, tv) for _, name, sv, tv in values],
+                            columns=["source_system", "code_name", "source_value", "target_value"])
+        values_added = db.add_value_mappings(rows)
+    return {"added": added, "values_added": values_added}
 
 
 @app.post("/api/v1/login")
@@ -201,6 +291,22 @@ def delete_mappings(req: Ids):
     that was already trained on stays in the model until the next retrain."""
     deleted, uploads = db.delete_mappings(req.ids)
     return {"deleted": deleted, "uploads_deleted": uploads}
+
+
+@app.get("/api/v1/value-mappings", dependencies=[Depends(require_admin)])
+def list_value_mappings():
+    return _records(db.load_value_log())
+
+
+@app.post("/api/v1/value-mappings/status", dependencies=[Depends(require_admin)])
+def set_value_status(req: BulkStatusUpdate):
+    db.set_value_status(req.ids, req.status)
+    return {"updated": len(req.ids), "status": req.status}
+
+
+@app.post("/api/v1/value-mappings/delete", dependencies=[Depends(require_admin)])
+def delete_value_mappings(req: Ids):
+    return {"deleted": db.delete_value_mappings(req.ids)}
 
 
 @app.post("/api/v1/train", dependencies=[Depends(require_admin)])

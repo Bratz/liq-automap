@@ -38,6 +38,22 @@ mappings = sa.Table(
 )
 
 
+# code-value crosswalks: in one source system, this value of a coded column means this target code
+value_mappings = sa.Table(
+    "value_mappings", metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("source_system", sa.Text, nullable=False),
+    sa.Column("code_name", sa.Text, nullable=False),
+    sa.Column("source_value", sa.Text, nullable=False),
+    sa.Column("target_value", sa.Text, nullable=False),
+    sa.Column("status", sa.Text, nullable=False, server_default="pending"),
+    sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+    sa.UniqueConstraint("source_system", "code_name", "source_value"),
+    sa.CheckConstraint("status in ('pending', 'approved', 'rejected')"),
+)
+VALUE_COLS = ["id", "source_system", "code_name", "source_value", "target_value", "status"]
+
+
 @cache
 def get_engine():
     engine = sa.create_engine(os.environ["DATABASE_URL"])
@@ -107,4 +123,49 @@ def approved_samples():
                 files[upload_id] = automap.read_source(content, has_header)
             if column in files[upload_id]:
                 out.append((column, target, list(automap._clean(files[upload_id][column]))))
+    return out
+
+
+# ---- code-value crosswalks ---------------------------------------------------------------
+
+def load_value_log():
+    with get_engine().connect() as conn:
+        return pd.read_sql(sa.select(*[value_mappings.c[c] for c in VALUE_COLS]).order_by(value_mappings.c.id), conn)
+
+
+def add_value_mappings(rows):
+    """rows: DataFrame with source_system, code_name, source_value, target_value. One row per
+    (source system, code list, source value): an entry already stored keeps its target and status.
+    Returns how many were new."""
+    keys = ["source_system", "code_name", "source_value"]
+    with get_engine().begin() as conn:
+        seen = set(conn.execute(sa.select(*[value_mappings.c[k] for k in keys])).tuples())
+        new = [r for r in rows[keys + ["target_value"]].drop_duplicates(keys).to_dict("records")
+               if tuple(r[k] for k in keys) not in seen]
+        if new:
+            conn.execute(sa.insert(value_mappings), new)
+    return len(new)
+
+
+def set_value_status(ids, status):
+    if ids:
+        with get_engine().begin() as conn:
+            conn.execute(sa.update(value_mappings).where(value_mappings.c.id.in_([int(i) for i in ids])).values(status=status))
+
+
+def delete_value_mappings(ids):
+    if not ids:
+        return 0
+    with get_engine().begin() as conn:
+        return conn.execute(sa.delete(value_mappings).where(value_mappings.c.id.in_([int(i) for i in ids]))).rowcount
+
+
+def approved_values(source_system):
+    """{code_name: {source value: target value}} of the approved crosswalks for one source system."""
+    q = (sa.select(value_mappings.c.code_name, value_mappings.c.source_value, value_mappings.c.target_value)
+         .where(value_mappings.c.source_system == source_system, value_mappings.c.status == "approved"))
+    out = {}
+    with get_engine().connect() as conn:
+        for name, source, target in conn.execute(q).tuples():
+            out.setdefault(name, {})[source] = target
     return out

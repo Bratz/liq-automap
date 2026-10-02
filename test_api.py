@@ -45,7 +45,7 @@ def test_health_and_predict():
     assert _predict(table="nope").status_code == 404
     # without headers the value model alone still places the column
     blind = _predict(LOAN.to_csv(index=False, header=False).encode(), header=False).json()
-    assert blind[3]["source_column"] == "col_3" and blind[3]["target"] == "loan.currency"
+    assert blind[0]["source_column"] == "col_0" and blind[0]["target"] == "loan.loan_id"
 
 
 def test_bad_uploads_are_refused():
@@ -64,7 +64,7 @@ def test_save_review_and_retrain(monkeypatch):
     assert _save([{"source_column": "strt_dt", "target": "payment.payment_date"}]).status_code == 422  # not the chosen table
     assert _save(pair, table="nope").status_code == 404
     assert _save([{"source_column": "not_in_file", "target": "loan.status"}]).status_code == 422
-    assert _save(pair).json() == {"added": 1}
+    assert _save(pair).json() == {"added": 1, "values_added": 0}
 
     # review needs the admin to sign in
     assert client.get("/api/v1/mappings").status_code == 401
@@ -112,3 +112,68 @@ def test_save_review_and_retrain(monkeypatch):
     assert not [m for m in client.get("/api/v1/mappings", headers=auth).json() if m["source_file"] == "loans.csv"]
     rows = {r["source_column"]: r for r in _predict().json()}
     assert rows["flag_cd"]["basis"] == "model"   # the approval no longer applies as a rule
+
+
+def test_code_values(monkeypatch):
+    monkeypatch.setattr(main, "ALLOW_WRITES", True)
+    monkeypatch.setattr(main, "ADMIN_PASSWORD", "test-admin-pw")
+    auth = {"Authorization": "Bearer " + client.post("/api/v1/login", json={"password": "test-admin-pw"}).json()["token"]}
+
+    # the target tells the page which columns are coded and what the codes mean
+    loan = next(t for t in client.get("/api/v1/tables").json() if t["table"] == "loan")
+    assert loan["coded"]["loan.status"] == "d_LoanStatus" and "loan.loan_id" not in loan["coded"]
+    assert {"value": "4", "description": "Active"} in loan["code_lists"]["d_LoanStatus"]
+
+    # a source system that holds labels where the target holds numbers
+    labels = automap.synthetic(coded=False)["loan"].head(100)[["loan_id", "status", "currency"]]
+    labels.columns = ["ref", "state", "ccy"]
+    file = {"file": ("sysa.csv", labels.to_csv(index=False).encode(), "text/csv")}
+    rows = {r["source_column"]: r for r in client.post("/api/v1/predict", files=file, params={"table": "loan"}).json()}
+    assert rows["state"]["target"] == "loan.status" and rows["ccy"]["target"] == "loan.currency"   # placed by their code lists
+    pairs = json.dumps([{"source_column": c, "target": rows[c]["target"]} for c in labels.columns])
+
+    def suggestions(system, f=file, p=pairs):
+        r = client.post("/api/v1/value-suggestions", files=f, data={"table": "loan", "mappings": p, "source_system": system})
+        return {s["source_column"]: {v["source_value"]: v for v in s["values"]} for s in r.json()}
+    got = suggestions("SYS-A")
+    assert set(got) == {"state", "ccy"}                                   # only columns mapped to coded targets
+    assert got["state"]["ACTIVE"]["target_value"] == "4" and got["state"]["WRITTENOFF"]["target_value"] == "9"
+    assert got["ccy"]["USD"]["target_value"] == "840" and got["state"]["ACTIVE"]["count"] == int((labels.state == "ACTIVE").sum())
+
+    # the same data from a system that uses its own numbers: nothing to go on until a crosswalk is approved
+    numbers = labels.assign(state=labels.state.map({"ACTIVE": "10", "REPAID": "20", "PENDING": "30", "DEFAULTED": "40", "WRITTENOFF": "50"}))
+    nfile = {"file": ("sysb.csv", numbers.to_csv(index=False).encode(), "text/csv")}
+    assert suggestions("SYS-B", nfile)["state"]["10"]["target_value"] is None
+
+    def save(system, values):
+        return client.post("/api/v1/mappings", files=nfile, data={"table": "loan", "mappings": pairs, "source_system": system,
+                                                                   "value_mappings": json.dumps(values)})
+    crosswalk = [{"source_column": "state", "source_value": "10", "target_value": "4"},
+                 {"source_column": "state", "source_value": "20", "target_value": "5"}]
+    assert save("", crosswalk).status_code == 422                          # crosswalks belong to a source system
+    assert save("SYS-B", [{"source_column": "state", "source_value": "10", "target_value": "3"}]).status_code == 422  # 3 is not a loan status
+    assert save("SYS-B", [{"source_column": "ref", "source_value": "x", "target_value": "4"}]).status_code == 422    # ref is not coded
+    assert save("SYS-B", crosswalk).json()["values_added"] == 2 and save("SYS-B", crosswalk).json()["values_added"] == 0
+    assert suggestions("SYS-B", nfile)["state"]["10"]["target_value"] is None   # pending: not applied yet
+
+    assert client.get("/api/v1/value-mappings").status_code == 401
+    stored = [m for m in client.get("/api/v1/value-mappings", headers=auth).json() if m["source_system"] == "SYS-B"]
+    assert {(m["code_name"], m["source_value"], m["target_value"], m["status"]) for m in stored} == {
+        ("d_LoanStatus", "10", "4", "pending"), ("d_LoanStatus", "20", "5", "pending")}
+    ids = [m["id"] for m in stored]
+    assert client.post("/api/v1/value-mappings/status", json={"ids": ids, "status": "approved"}).status_code == 401
+    assert client.post("/api/v1/value-mappings/status", json={"ids": ids, "status": "approved"}, headers=auth).status_code == 200
+    after = suggestions("SYS-B", nfile)["state"]
+    assert after["10"]["target_value"] == "4" and after["10"]["basis"] == "approved earlier" and after["30"]["target_value"] is None
+    assert suggestions("SYS-C", nfile)["state"]["10"]["target_value"] is None  # another system's 10 may mean something else
+
+    # export: target headers, chosen codes in place of source values, anything unmapped left alone
+    r = client.post("/api/v1/export", files=nfile, data={"table": "loan", "mappings": pairs, "value_mappings": json.dumps(crosswalk)})
+    out = pd.read_csv(__import__("io").StringIO(r.text), dtype=str)
+    assert r.status_code == 200 and list(out.columns) == ["loan_id", "status", "currency"]
+    assert set(out.status[numbers.state.to_numpy() == "10"]) == {"4"} and set(out.status[numbers.state.to_numpy() == "30"]) == {"30"}
+    assert out.loan_id.tolist() == numbers.ref.tolist()
+
+    assert client.post("/api/v1/value-mappings/delete", json={"ids": ids}).status_code == 401
+    assert client.post("/api/v1/value-mappings/delete", json={"ids": ids}, headers=auth).json() == {"deleted": 2}
+    assert suggestions("SYS-B", nfile)["state"]["10"]["target_value"] is None

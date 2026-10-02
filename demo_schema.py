@@ -1,10 +1,13 @@
 """Built-in demo target schema: an invented corporate loan-servicing database with synthetic data.
 
 Ten tables, 117 columns, keys that join, and the usual lookalikes (several amount, date, rate and
-code columns per table). It is NOT a real system's schema: the code lists, ID formats and value
-ranges are plausible inventions. Seeded, so the same seed gives identical tables.
+code columns per table). 34 columns are coded: they hold a number of up to three digits from one of
+23 code lists (d_LoanStatus: 4 = Active ...), several of which are shared between columns.
+It is NOT a real system's schema: the code lists, ID formats and value ranges are plausible
+inventions. Seeded, so the same seed gives identical tables.
 
-  python demo_schema.py OUT_DIR    write one CSV per table plus datatypes.csv, the layout LIQ_TARGET_DIR expects
+  python demo_schema.py OUT_DIR    write one CSV per table, datatypes.csv (with each coded column's
+                                   code_name) and codes.csv: the layout LIQ_TARGET_DIR expects
 """
 import random
 import sys
@@ -75,7 +78,73 @@ SCHEMA = {
         ("narrative", "VARCHAR(140)"), ("batch_id", "CHAR(12)"),
     ],
 }
+# code_name -> {label the generator (and a typical source system) uses: (code value, description)}
+CODES = {
+    "d_Currency": {"USD": (840, "USD - US Dollar"), "EUR": (978, "EUR - Euro"), "GBP": (826, "GBP - Pound Sterling"),
+                   "JPY": (392, "JPY - Japanese Yen"), "CHF": (756, "CHF - Swiss Franc"), "SGD": (702, "SGD - Singapore Dollar"),
+                   "AUD": (36, "AUD - Australian Dollar"), "CAD": (124, "CAD - Canadian Dollar"), "HKD": (344, "HKD - Hong Kong Dollar")},
+    "d_Country": {"US": (840, "US - United States"), "GB": (826, "GB - United Kingdom"), "DE": (276, "DE - Germany"),
+                  "FR": (250, "FR - France"), "NL": (528, "NL - Netherlands"), "CH": (756, "CH - Switzerland"),
+                  "SG": (702, "SG - Singapore"), "JP": (392, "JP - Japan"), "AU": (36, "AU - Australia"),
+                  "CA": (124, "CA - Canada"), "HK": (344, "HK - Hong Kong"), "IN": (356, "IN - India"),
+                  "BR": (76, "BR - Brazil"), "ES": (724, "ES - Spain"), "IT": (380, "IT - Italy"), "SE": (752, "SE - Sweden")},
+    "d_YesNo": {"Y": (1, "Yes"), "N": (0, "No")},
+    "d_CustomerType": {"COR": (1, "Corporate"), "SME": (2, "Small and Medium Enterprise"), "FIN": (3, "Financial Institution"),
+                       "SOV": (4, "Sovereign"), "PSE": (5, "Public Sector Entity")},
+    "d_KycStatus": {"PASSED": (1, "Passed"), "PENDING": (2, "Pending"), "EXPIRED": (3, "Expired"), "FAILED": (4, "Failed")},
+    "d_FacilityType": {"RCF": (10, "Revolving Credit Facility"), "TLA": (20, "Term Loan A"), "TLB": (21, "Term Loan B"),
+                       "LC": (30, "Letter of Credit"), "BRDG": (40, "Bridge Loan"), "SWNG": (50, "Swingline")},
+    "d_Purpose": {"WCP": (1, "Working Capital"), "CPX": (2, "Capital Expenditure"), "ACQ": (3, "Acquisition"),
+                  "RFN": (4, "Refinancing"), "GEN": (5, "General Corporate Purposes"), "PRJ": (6, "Project Finance")},
+    "d_FacilityStatus": {"PENDING": (2, "Pending"), "ACTIVE": (4, "Active"), "MATURED": (6, "Matured"), "CANCELLED": (8, "Cancelled")},
+    "d_LoanStatus": {"PENDING": (2, "Pending"), "ACTIVE": (4, "Active"), "REPAID": (5, "Repaid"), "DEFAULTED": (7, "Defaulted"),
+                     "WRITTENOFF": (9, "Written Off")},
+    "d_RateType": {"FIXED": (1, "Fixed"), "FLOAT": (2, "Floating")},
+    "d_BaseRate": {"SOFR": (1, "SOFR"), "EURIBOR": (2, "EURIBOR"), "SONIA": (3, "SONIA"), "TONAR": (4, "TONAR"),
+                   "SARON": (5, "SARON"), "SORA": (6, "SORA"), "BBSW": (7, "BBSW"), "CORRA": (8, "CORRA"),
+                   "HIBOR": (9, "HIBOR"), "FIXED": (99, "Fixed rate, no index")},
+    "d_InterestBasis": {"ACT/360": (1, "Actual/360"), "ACT/365": (2, "Actual/365"), "30/360": (3, "30/360")},
+    "d_Frequency": {"M": (1, "Monthly"), "Q": (3, "Quarterly"), "S": (6, "Semi-annual"), "A": (12, "Annual"),
+                    "B": (99, "Bullet at maturity")},
+    "d_PaymentType": {"PRIN": (1, "Principal"), "INT": (2, "Interest"), "FEE": (3, "Fee"), "PEN": (4, "Penalty")},
+    "d_PaymentMethod": {"WIRE": (1, "Wire transfer"), "ACH": (2, "ACH"), "SWIFT": (3, "SWIFT"), "CHEQUE": (4, "Cheque"),
+                        "INTRNL": (5, "Internal transfer")},
+    "d_PaymentStatus": {"SETTLED": (1, "Settled"), "PENDING": (2, "Pending"), "FAILED": (3, "Failed"), "REVERSED": (4, "Reversed")},
+    "d_CollateralType": {"RE": (1, "Real Estate"), "CASH": (2, "Cash"), "SEC": (3, "Securities"), "EQP": (4, "Equipment"),
+                         "INV": (5, "Inventory"), "GUA": (6, "Guarantee")},
+    "d_FeeType": {"ARR": (1, "Arrangement fee"), "CMT": (2, "Commitment fee"), "UTL": (3, "Utilisation fee"),
+                  "AGY": (4, "Agency fee"), "AMD": (5, "Amendment fee")},
+    "d_CovenantType": {"LEV": (1, "Leverage ratio"), "ICR": (2, "Interest cover ratio"), "DSCR": (3, "Debt service cover ratio"),
+                       "CAPEX": (4, "Capital expenditure limit"), "NW": (5, "Net worth")},
+    "d_ComplianceStatus": {"COMPLIED": (1, "Complied"), "BREACHED": (2, "Breached"), "WAIVED": (3, "Waived")},
+    "d_LenderRole": {"AGENT": (1, "Agent"), "MLA": (2, "Mandated Lead Arranger"), "BOOK": (3, "Bookrunner"), "PART": (4, "Participant")},
+    "d_DebitCredit": {"D": (1, "Debit"), "C": (2, "Credit")},
+    "d_EntryType": {"ACCR": (1, "Accrual"), "DISB": (2, "Disbursement"), "REPY": (3, "Repayment"), "FEE": (4, "Fee"),
+                    "WOFF": (5, "Write-off")},
+}
+# which target column uses which code list (what a data dictionary records per column)
+SYNTHETIC_CODE_LINKS = {
+    "customer.customer_type": "d_CustomerType", "customer.country_code": "d_Country", "customer.kyc_status": "d_KycStatus",
+    "customer.active_flag": "d_YesNo",
+    "facility.facility_type": "d_FacilityType", "facility.currency": "d_Currency", "facility.syndicated_flag": "d_YesNo",
+    "facility.purpose_code": "d_Purpose", "facility.status": "d_FacilityStatus",
+    "loan.currency": "d_Currency", "loan.rate_type": "d_RateType", "loan.base_rate_code": "d_BaseRate",
+    "loan.interest_basis": "d_InterestBasis", "loan.repayment_frequency": "d_Frequency", "loan.status": "d_LoanStatus",
+    "payment.currency": "d_Currency", "payment.payment_type": "d_PaymentType", "payment.method": "d_PaymentMethod",
+    "payment.status": "d_PaymentStatus",
+    "rate_fixing.base_rate_code": "d_BaseRate",
+    "collateral.collateral_type": "d_CollateralType", "collateral.currency": "d_Currency", "collateral.insured_flag": "d_YesNo",
+    "collateral.location_country": "d_Country",
+    "fee.fee_type": "d_FeeType", "fee.currency": "d_Currency", "fee.paid_flag": "d_YesNo",
+    "covenant.covenant_type": "d_CovenantType", "covenant.test_frequency": "d_Frequency",
+    "covenant.compliance_status": "d_ComplianceStatus",
+    "participation.lender_role": "d_LenderRole",
+    "gl_entry.debit_credit": "d_DebitCredit", "gl_entry.currency": "d_Currency", "gl_entry.entry_type": "d_EntryType",
+}
+# a coded column stores the number, whatever width its label had
+SCHEMA = {t: [(c, "SMALLINT" if f"{t}.{c}" in SYNTHETIC_CODE_LINKS else d) for c, d in cols] for t, cols in SCHEMA.items()}
 SYNTHETIC_DATATYPES = {f"{t}.{c}": d for t, cols in SCHEMA.items() for c, d in cols}
+SYNTHETIC_CODES = {name: {str(value): desc for value, desc in entries.values()} for name, entries in CODES.items()}
 
 CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CHF", "SGD", "AUD", "CAD", "HKD"]
 COUNTRIES = ["US", "GB", "DE", "FR", "NL", "CH", "SG", "JP", "AU", "CA", "HK", "IN", "BR", "ES", "IT", "SE"]
@@ -99,8 +168,10 @@ ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
-def synthetic(n=400, seed=0):
-    """{table: DataFrame of strings}, n rows per table, columns exactly as in SCHEMA."""
+def synthetic(n=400, seed=0, coded=True):
+    """{table: DataFrame of strings}, n rows per table, columns exactly as in SCHEMA.
+    coded=False keeps the labels (ACTIVE, USD, Y) in coded columns instead of the code numbers:
+    the same data as a source system that uses mnemonics would hold it."""
     r = random.Random(seed)
     day = lambda a, b: date.fromordinal(r.randint(date(a, 1, 1).toordinal(), date(b, 12, 31).toordinal()))
     after = lambda d, lo, hi: d + timedelta(days=r.randint(lo, hi))
@@ -267,7 +338,12 @@ def synthetic(n=400, seed=0):
 
     rows = {"customer": cust, "facility": fac, "loan": loans, "payment": pay, "rate_fixing": fix, "collateral": col,
             "fee": fees, "covenant": cov, "participation": part, "gl_entry": gl}
-    return {t: pd.DataFrame(rows[t], columns=[c for c, _ in cols], dtype=str) for t, cols in SCHEMA.items()}
+    tables = {t: pd.DataFrame(rows[t], columns=[c for c, _ in cols], dtype=str) for t, cols in SCHEMA.items()}
+    if coded:
+        for target, code_name in SYNTHETIC_CODE_LINKS.items():
+            t, c = target.split(".")
+            tables[t][c] = tables[t][c].map(lambda label: str(CODES[code_name][label][0]) if label else "")
+    return tables
 
 
 def write(out_dir, n=1000, seed=0):
@@ -275,8 +351,10 @@ def write(out_dir, n=1000, seed=0):
     out.mkdir(parents=True, exist_ok=True)
     for t, df in synthetic(n, seed).items():
         df.to_csv(out / f"{t}.csv", index=False)
-    pd.DataFrame([(t, c, d) for t, cols in SCHEMA.items() for c, d in cols],
-                 columns=["table", "column", "datatype"]).to_csv(out / "datatypes.csv", index=False)
+    pd.DataFrame([(t, c, d, SYNTHETIC_CODE_LINKS.get(f"{t}.{c}", "")) for t, cols in SCHEMA.items() for c, d in cols],
+                 columns=["table", "column", "datatype", "code_name"]).to_csv(out / "datatypes.csv", index=False)
+    pd.DataFrame([(name, value, desc) for name, entries in SYNTHETIC_CODES.items() for value, desc in entries.items()],
+                 columns=["code_name", "code_value", "description"]).to_csv(out / "codes.csv", index=False)
 
 
 def demo():
@@ -289,7 +367,15 @@ def demo():
     assert set(tables["payment"].loan_id) <= set(tables["loan"].loan_id)
     f = tables["facility"].iloc[0]
     assert abs(float(f.commitment_amount) - float(f.utilized_amount) - float(f.available_amount)) < 0.01
-    print(f"{len(tables)} tables, {len(SYNTHETIC_DATATYPES)} columns")
+    # coded columns hold numbers of up to three digits from their list; the label version does not
+    assert set(SYNTHETIC_CODE_LINKS) <= set(SYNTHETIC_DATATYPES) and set(SYNTHETIC_CODE_LINKS.values()) == set(CODES)
+    for target, code_name in SYNTHETIC_CODE_LINKS.items():
+        t, c = target.split(".")
+        assert set(tables[t][c]) - {""} <= set(SYNTHETIC_CODES[code_name]), target
+        assert all(len(v) <= 3 for v in SYNTHETIC_CODES[code_name])
+    labels = synthetic(coded=False)
+    assert set(labels["loan"].status) <= set(CODES["d_LoanStatus"]) and labels["loan"].loan_id.equals(tables["loan"].loan_id)
+    print(f"{len(tables)} tables, {len(SYNTHETIC_DATATYPES)} columns, {len(SYNTHETIC_CODE_LINKS)} coded from {len(CODES)} code lists")
     for t, df in tables.items():
         print(f"  {t}: {df.shape[1]} columns   e.g. " + " | ".join(df.iloc[0].astype(str).head(5)))
     print("ok")
@@ -298,6 +384,6 @@ def demo():
 if __name__ == "__main__":
     if len(sys.argv) == 2:
         write(sys.argv[1])
-        print(f"wrote {len(SCHEMA)} tables and datatypes.csv to {sys.argv[1]}")
+        print(f"wrote {len(SCHEMA)} tables, datatypes.csv and codes.csv to {sys.argv[1]}")
     else:
         demo()

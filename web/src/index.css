@@ -117,3 +117,10 @@ details summary { cursor: pointer; }
   .fields { flex-direction: column; align-items: stretch; }
   input[type="file"] { max-width: 100%; }
 }
+
+/* code-value step */
+h2.step { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.codes { margin: 12px 0 20px; }
+.codes h3 { font-size: 15px; margin: 0 0 6px; }
+.codes h3 .muted { font-weight: 400; margin-left: 6px; }
+input[type="text"] { font: inherit; color: inherit; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); min-height: 34px; }

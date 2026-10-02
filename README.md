@@ -12,8 +12,9 @@ approved mappings, with their columns from the stored uploaded files, go back in
 |---|---|
 | `article_model.py` | The article's model: character-code networks for column name and datatype, majority vote, header model |
 | `demo_schema.py` | The built-in demo target: an invented loan-servicing schema (10 tables, 117 columns) with seeded synthetic data |
+| `codemap.py` | Code-value mapping: matches a source column's values to a target code list's descriptions |
 | `automap.py` | Shared helpers, evaluation on simulated sources, and the earlier similarity matcher kept as a baseline to compare against (the app does not use it) |
-| `db.py` | Mapping store (`column_mappings`) and the saved uploaded files (`uploads`), `DATABASE_URL` from `.env` |
+| `db.py` | Column mappings (`column_mappings`), code-value crosswalks per source system (`value_mappings`) and the saved uploaded files (`uploads`); `DATABASE_URL` from `.env` |
 | `api/main.py` | FastAPI over the same code — deployed to the OCI VM |
 | `web/` | React page (Vite + TypeScript) that calls the API — deployed to Vercel |
 | `deploy/` | Compose file, Caddy block and the deployment guide |
@@ -36,7 +37,10 @@ python -m pytest -q                       # tests (SQLite, no Postgres needed)
 ```
 
 Target data is one CSV per table, plus `datatypes.csv` (columns `table,column,datatype`) giving the
-declared datatype of every target column; the datatype network is trained on those labels. The API reads it from `./target` (`LIQ_TARGET_DIR`); with none
+declared datatype of every target column; the datatype network is trained on those labels. Coded
+columns are optional: add a `code_name` column to `datatypes.csv` naming the code list a column uses,
+and a `codes.csv` (`code_name,code_value,description`) with the lists. Source values are then mapped
+to target codes per source system, and the mapped file can be downloaded with the codes translated. The API reads it from `./target` (`LIQ_TARGET_DIR`); with none
 there it uses the built-in demo schema (`python demo_schema.py OUT_DIR` writes it out in that same layout). The first start trains one model per table and saves them to `./model`
 (`LIQ_MODEL_DIR`); later starts load it. After changing the target data, retrain from the Admin
 page or delete `./model`.

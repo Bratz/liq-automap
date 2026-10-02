@@ -150,6 +150,7 @@ def suggest(mapper, src, log, k=3, **match_kw):
 
 
 DATATYPES_FILE = "datatypes.csv"
+CODES_FILE = "codes.csv"
 
 
 def read_source(raw, header=True):
@@ -160,7 +161,8 @@ def read_source(raw, header=True):
 
 
 def load_tables(target_dir):
-    return {p.stem: pd.read_csv(p, dtype=str) for p in sorted(Path(target_dir).glob("*.csv")) if p.name != DATATYPES_FILE}
+    return {p.stem: pd.read_csv(p, dtype=str) for p in sorted(Path(target_dir).glob("*.csv"))
+            if p.name not in (DATATYPES_FILE, CODES_FILE)}
 
 
 def load_datatypes(target_dir, tables):
@@ -175,6 +177,25 @@ def load_datatypes(target_dir, tables):
     if missing:
         raise ValueError(f"{path} has no datatype for {len(missing)} target columns, e.g. {missing[:5]}")
     return datatypes
+
+
+def load_codes(target_dir):
+    """Code lists of a target folder, both optional:
+    datatypes.csv may carry a code_name column naming the code list a column uses, and codes.csv
+    lists code_name,code_value,description. Returns ({"table.column": code_name}, {code_name: {value: description}})."""
+    d = pd.read_csv(Path(target_dir) / DATATYPES_FILE, dtype=str).fillna("")
+    links = {}
+    if "code_name" in d:
+        links = {f"{t.strip()}.{c.strip()}": n.strip() for t, c, n in zip(d["table"], d["column"], d["code_name"]) if n.strip()}
+    path = Path(target_dir) / CODES_FILE
+    codes = {}
+    if path.exists():
+        for name, value, desc in pd.read_csv(path, dtype=str).fillna("")[["code_name", "code_value", "description"]].itertuples(index=False):
+            codes.setdefault(name.strip(), {})[value.strip()] = desc.strip()
+    missing = sorted(set(links.values()) - set(codes))
+    if missing:
+        raise ValueError(f"{path} has no values for code lists named in {DATATYPES_FILE}: {missing[:5]}")
+    return links, codes
 
 
 # ---- evaluation on simulated sources -------------------------------------------------
@@ -241,7 +262,7 @@ def evaluate(tables, k=3, seed=0, make=Mapper, **fit_kw):
 
 # ---- built-in demo schema (demo_schema.py) and the baseline's self-check ----------------------
 
-from demo_schema import SYNTHETIC_DATATYPES, synthetic  # noqa: E402,F401  (re-exported for callers)
+from demo_schema import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, synthetic  # noqa: E402,F401  (re-exported)
 
 
 def demo():
@@ -253,7 +274,7 @@ def demo():
     assert res["top3"] >= 0.6, res
 
     # datatype by parsing, on columns whose type is unambiguous
-    src = tables["loan"][["start_date", "principal_amount", "spread_bps", "booking_branch"]]
+    src = tables["loan"][["start_date", "principal_amount", "spread_bps", "booking_branch"]]  # none of these is coded
     out = Mapper().fit(tables).match(src, k=1)
     assert dict(zip(out.source_column, out.inferred_dtype)) == {
         "start_date": "date", "principal_amount": "decimal", "spread_bps": "integer", "booking_branch": "string"}

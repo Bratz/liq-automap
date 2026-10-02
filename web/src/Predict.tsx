@@ -1,46 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { predict, saveMappings, type Suggestion, type TargetTable } from "./api";
-
-/** Split one CSV record into fields, honouring quotes. */
-function splitCsvLine(line: string): string[] {
-  const out: string[] = [];
-  let field = "";
-  let quoted = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quoted) {
-      if (c === '"' && line[i + 1] === '"') field += line[i++];
-      else if (c === '"') quoted = false;
-      else field += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ",") {
-      out.push(field);
-      field = "";
-    } else field += c;
-  }
-  return [...out, field];
-}
-
-const quote = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-
-/** Replace header i with targets[i]. By position, so duplicate headers are safe.
- *  ponytail: assumes the header record has no line break inside a quoted name. */
-function renameHeaders(text: string, targets: string[]): string {
-  const nl = text.indexOf("\n");
-  const head = (nl < 0 ? text : text.slice(0, nl)).replace(/\r$/, "");
-  const renamed = splitCsvLine(head).map((h, i) => targets[i] ?? h);
-  return renamed.map(quote).join(",") + (nl < 0 ? "" : text.slice(nl));
-}
+import { exportFile, predict, saveMappings, valueSuggestions } from "./api";
+import type { ColumnValues, Suggestion, TargetTable, ValuePair, ValueRow } from "./api";
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 // ponytail: hand-set bands for the label shown to reviewers; tune once real sources show where mistakes sit
 type Level = "approved" | "high" | "medium" | "low";
 const LEVEL_LABEL: Record<Level, string> = { approved: "Approved rule", high: "High", medium: "Medium", low: "Low — check" };
-const levelOf = (r: Suggestion): Level =>
-  r.basis === "approved earlier" ? "approved" : r.confidence >= 0.8 ? "high" : r.confidence >= 0.5 ? "medium" : "low";
+const band = (approved: boolean, confidence: number): Level =>
+  approved ? "approved" : confidence >= 0.8 ? "high" : confidence >= 0.5 ? "medium" : "low";
+const levelOf = (r: Suggestion) => band(r.basis === "approved earlier", r.confidence);
 
 type Row = Suggestion & { suggested: string }; // suggested = what the model proposed, before any edit
+type CodeRow = ValueRow & { chosen: string }; // chosen = the target code picked for this source value; "" = leave as is
+type CodeColumn = Omit<ColumnValues, "values"> & { values: CodeRow[] };
 type Status = { kind: "" | "ok" | "error"; text: string };
 // A change the user asked for while they had unsaved edits, held until they confirm or cancel.
 type Pending = { table: string } | { file: File | null } | { rerun: true };
@@ -48,20 +21,23 @@ type Pending = { table: string } | { file: File | null } | { rerun: true };
 export default function Predict({ tables, writes }: { tables: TargetTable[]; writes: boolean }) {
   const [file, setFile] = useState<File | null>(null);
   const [table, setTable] = useState("");
+  const [system, setSystem] = useState("");
   const [header, setHeader] = useState(true);
   const [rows, setRows] = useState<Row[]>([]);
+  const [codes, setCodes] = useState<CodeColumn[] | null>(null); // null = not asked for yet (or stale)
   const [usedTable, setUsedTable] = useState(""); // the table the rows on screen were predicted for
   const [hadHeader, setHadHeader] = useState(true);
   const [onlyCheck, setOnlyCheck] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
-  const [kept, setKept] = useState(""); // the targets as last saved or downloaded
+  const [kept, setKept] = useState(""); // the choices as last saved or downloaded
   const [pending, setPending] = useState<Pending | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const chosen = tables.find((t) => t.table === table);
   const used = tables.find((t) => t.table === usedTable);
   const column = (target: string) => target.slice(usedTable.length + 1); // "loan.status" -> "status"
+  const codeListOf = (target: string) => used?.coded?.[target];
 
   const run = async (action: () => Promise<string>) => {
     setBusy(true);
@@ -79,11 +55,12 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
     run(async () => {
       const got = await predict(f, t, header);
       setRows(got.map((r) => ({ ...r, suggested: r.target })));
+      setCodes(null);
       setUsedTable(t);
       setHadHeader(header);
       setOnlyCheck(false);
       setKept("");
-      return `Suggestions ready for ${got.length} columns. Review them below, then save or download.`;
+      return `Suggestions ready for ${got.length} columns. Review them below.`;
     });
 
   const submit = (e: FormEvent) => {
@@ -100,6 +77,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
     if ("table" in change) setTable(change.table);
     else setFile(change.file);
     setRows([]);
+    setCodes(null);
     setStatus({ kind: "", text: "" });
   };
   const request = (change: Pending) => (dirty ? setPending(change) : apply(change));
@@ -113,12 +91,29 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
     setPending(null);
   };
 
-  const setTarget = (i: number, target: string) => setRows(rows.map((x, j) => (j === i ? { ...x, target } : x)));
+  const setTarget = (i: number, target: string) => {
+    setRows(rows.map((x, j) => (j === i ? { ...x, target } : x)));
+    setCodes(null); // code values were suggested for the old column mapping
+  };
 
   const edited = (r: Row) => r.target !== r.suggested;
-  const targetsKey = rows.map((r) => r.target).join("|");
+  const needsCheck = (r: Row) => !edited(r) && ["medium", "low"].includes(levelOf(r));
+  const sharedWith = (r: Row) => rows.filter((x) => x !== r && x.target === r.target).map((x) => x.source_column);
+  const toCheck = rows.filter(needsCheck).length;
+  const clashes = rows.filter((r) => sharedWith(r).length > 0).length;
+  const shown = rows.map((r, i) => ({ r, i })).filter(({ r }) => !onlyCheck || needsCheck(r) || sharedWith(r).length > 0);
+  const codedRows = rows.filter((r) => codeListOf(r.target));
+
+  const pairs = rows.map(({ source_column, target }) => ({ source_column, target }));
+  const valuePairs: ValuePair[] = (codes ?? []).flatMap((c) =>
+    c.values.filter((v) => v.chosen).map((v) => ({ source_column: c.source_column, source_value: v.source_value, target_value: v.chosen })),
+  );
+  const unmapped = (codes ?? []).reduce((n, c) => n + c.values.filter((v) => !v.chosen).length, 0);
+  const valuesEdited = (codes ?? []).some((c) => c.values.some((v) => v.chosen !== (v.target_value ?? "")));
+  const choiceKey = JSON.stringify([pairs.map((p) => p.target), valuePairs]);
   const editedCount = rows.filter(edited).length;
-  const dirty = editedCount > 0 && targetsKey !== kept; // edits that were neither saved nor downloaded
+  const dirty = (editedCount > 0 || valuesEdited) && choiceKey !== kept; // edits that were neither saved nor downloaded
+  const job = () => ({ file: file!, table: usedTable, header: hadHeader, pairs });
 
   useEffect(() => {
     if (!dirty) return;
@@ -126,31 +121,41 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
-  const needsCheck = (r: Row) => !edited(r) && ["medium", "low"].includes(levelOf(r));
-  const sharedWith = (r: Row) => rows.filter((x) => x !== r && x.target === r.target).map((x) => x.source_column);
-  const toCheck = rows.filter(needsCheck).length;
-  const clashes = rows.filter((r) => sharedWith(r).length > 0).length;
-  const shown = rows.map((r, i) => ({ r, i })).filter(({ r }) => !onlyCheck || needsCheck(r) || sharedWith(r).length > 0);
 
-  const save = () =>
+  const suggestCodes = () =>
     run(async () => {
-      const pairs = rows.map(({ source_column, target }) => ({ source_column, target }));
-      const { added } = await saveMappings(file!, usedTable, hadHeader, pairs);
-      const already = pairs.length - added;
-      setKept(targetsKey);
-      return `Saved ${added} mapping${added === 1 ? "" : "s"} for an admin to review${already ? ` (${already} were already saved)` : ""}.`;
+      const got = await valueSuggestions(job(), system.trim());
+      setCodes(got.map((c) => ({ ...c, values: c.values.map((v) => ({ ...v, chosen: v.target_value ?? "" })) })));
+      const missing = got.reduce((n, c) => n + c.values.filter((v) => v.target_value === null).length, 0);
+      return `Code values suggested for ${got.length} column${got.length === 1 ? "" : "s"}${missing ? `; ${missing} values need you to pick a code` : ""}.`;
     });
 
-  const download = async () => {
-    const text = renameHeaders(await file!.text(), rows.map((r) => column(r.target)));
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
-    a.download = `mapped_${file!.name}`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-    setKept(targetsKey);
-    setStatus({ kind: "ok", text: `Downloaded mapped_${file!.name} with the target column names as headers.` });
+  const setCode = (ci: number, vi: number, value: string) =>
+    setCodes(codes!.map((c, i) => (i !== ci ? c : { ...c, values: c.values.map((v, j) => (j === vi ? { ...v, chosen: value } : v)) })));
+
+  const save = () => {
+    if (valuePairs.length > 0 && !system.trim())
+      return setStatus({ kind: "error", text: "Name the source system in step 1: code values are saved per source system." });
+    run(async () => {
+      const { added, values_added } = await saveMappings(job(), system.trim(), valuePairs);
+      setKept(choiceKey);
+      const parts = [`${added} new column mapping${added === 1 ? "" : "s"}`];
+      if (valuePairs.length > 0) parts.push(`${values_added} new code-value mapping${values_added === 1 ? "" : "s"}`);
+      return `Saved for an admin to review: ${parts.join(" and ")}. Anything already saved earlier was left as it was.`;
+    });
   };
+
+  const download = () =>
+    run(async () => {
+      const blob = await exportFile(job(), valuePairs);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `mapped_${file!.name}`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      setKept(choiceKey);
+      return `Downloaded mapped_${file!.name}: target column names as headers${valuePairs.length ? ", code values translated" : ""}.`;
+    });
 
   return (
     <>
@@ -173,6 +178,10 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
             Source file <small>CSV, up to 5 MB</small>
             <input ref={fileInput} type="file" accept=".csv" required onChange={(e) => request({ file: e.target.files?.[0] ?? null })} />
           </label>
+          <label className="field">
+            Source system <small>needed to save code values</small>
+            <input type="text" value={system} maxLength={60} placeholder="e.g. CORE-BANK-A" onChange={(e) => setSystem(e.target.value)} />
+          </label>
           <label className="check">
             <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> First row contains column names
           </label>
@@ -182,9 +191,9 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
         </div>
         {pending && (
           <div className="banner warn" role="alertdialog" aria-label="Unsaved changes" style={{ marginTop: 12, marginBottom: 0 }}>
-            You changed {editedCount} target{editedCount === 1 ? "" : "s"} and haven't saved or downloaded the result.{" "}
-            {"rerun" in pending ? "Asking for suggestions again" : "table" in pending ? "Switching table" : "Choosing another file"} will discard{" "}
-            {editedCount === 1 ? "that change" : "those changes"}.
+            You have changes that you haven't saved or downloaded.{" "}
+            {"rerun" in pending ? "Asking for suggestions again" : "table" in pending ? "Switching table" : "Choosing another file"} will discard
+            them.
             <div className="actions" style={{ marginTop: 8 }}>
               <button type="button" className="small danger" onClick={() => apply(pending)}>
                 Discard changes
@@ -213,7 +222,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
 
       {rows.length > 0 && used && (
         <section className="card">
-          <h2>2. Review the suggestions</h2>
+          <h2>2. Review the column suggestions</h2>
           <p>Change any target that is wrong. Low-confidence suggestions deserve a second look.</p>
           <div className="toolbar">
             <span>
@@ -245,6 +254,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
                 {shown.map(({ r, i }) => {
                   const level = levelOf(r);
                   const shared = sharedWith(r);
+                  const others = r.candidates.filter((c) => c.target !== r.target && c.score > 0);
                   return (
                     <tr key={r.source_column} className={needsCheck(r) || shared.length ? "flag" : undefined}>
                       <td data-label="Source column">
@@ -259,6 +269,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
                             </option>
                           ))}
                         </select>
+                        {codeListOf(r.target) && <div className="muted">Coded: {codeListOf(r.target)}</div>}
                         {shared.length > 0 && <div className="note">Also chosen for: {shared.join(", ")}</div>}
                       </td>
                       <td data-label="Confidence">
@@ -279,14 +290,12 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
                       <td data-label="Datatype">{r.datatype}</td>
                       <td data-label="Other likely targets">
                         <div className="chips">
-                          {r.candidates.filter((c) => c.target !== r.target && c.score > 0).length === 0 && <span>—</span>}
-                          {r.candidates
-                            .filter((c) => c.target !== r.target && c.score > 0)
-                            .map((c) => (
-                              <button type="button" key={c.target} title={`Use ${column(c.target)} instead`} onClick={() => setTarget(i, c.target)}>
-                                {column(c.target)} <span>{pct(c.score)}</span>
-                              </button>
-                            ))}
+                          {others.length === 0 && <span>—</span>}
+                          {others.map((c) => (
+                            <button type="button" key={c.target} title={`Use ${column(c.target)} instead`} onClick={() => setTarget(i, c.target)}>
+                              {column(c.target)} <span>{pct(c.score)}</span>
+                            </button>
+                          ))}
                         </div>
                       </td>
                     </tr>
@@ -303,18 +312,108 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
             </table>
           </div>
 
-          <h2 style={{ marginTop: 20 }}>3. Finish</h2>
+          <h2 className="step">3. Map the code values</h2>
+          {codedRows.length === 0 ? (
+            <p>None of the chosen target columns uses a code list, so there is nothing to translate.</p>
+          ) : (
+            <>
+              <p>
+                {codedRows.length} of the chosen target columns hold codes, not text. For each, pick the target code that every source value
+                stands for.
+              </p>
+              {codes === null ? (
+                <button onClick={suggestCodes} disabled={busy}>
+                  Suggest code values for {codedRows.length} column{codedRows.length === 1 ? "" : "s"}
+                </button>
+              ) : (
+                codes.map((c, ci) => (
+                  <div key={c.source_column} className="codes">
+                    <h3>
+                      {c.source_column} → {column(c.target)} <span className="muted">code list {c.code_name}</span>
+                    </h3>
+                    {c.too_many ? (
+                      <p className="banner warn">
+                        This column has {c.distinct} different values, too many for a code list. Check that it is mapped to the right target
+                        column.
+                      </p>
+                    ) : (
+                      <div className="wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th scope="col">Source value</th>
+                              <th scope="col">Rows</th>
+                              <th scope="col">Target code</th>
+                              <th scope="col">Suggestion</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {c.values.map((v, vi) => {
+                              const changed = v.chosen !== (v.target_value ?? "");
+                              const level = band(v.basis === "approved earlier", v.confidence);
+                              return (
+                                <tr key={v.source_value} className={!v.chosen || (!changed && level !== "high" && level !== "approved") ? "flag" : undefined}>
+                                  <td data-label="Source value" className="name">
+                                    {v.source_value}
+                                  </td>
+                                  <td data-label="Rows">{v.count}</td>
+                                  <td data-label="Target code">
+                                    <select
+                                      aria-label={`Target code for ${c.source_column} value ${v.source_value}`}
+                                      value={v.chosen}
+                                      onChange={(e) => setCode(ci, vi, e.target.value)}
+                                    >
+                                      <option value="">(leave as it is)</option>
+                                      {(used.code_lists?.[c.code_name] ?? []).map((o) => (
+                                        <option key={o.value} value={o.value}>
+                                          {o.value} – {o.description}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td data-label="Suggestion">
+                                    {changed ? (
+                                      <span className="badge">Changed by you</span>
+                                    ) : v.target_value === null ? (
+                                      <span className="badge low">No suggestion — pick one</span>
+                                    ) : (
+                                      <>
+                                        <span className={`badge ${level}`}>{LEVEL_LABEL[level]}</span>
+                                        {level !== "approved" && <span className="pct">{v.basis}</span>}
+                                      </>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </>
+          )}
+
+          <h2 className="step">4. Finish</h2>
           <div className="actions">
             <button className="primary" onClick={save} disabled={busy || !writes}>
               Save for admin review
             </button>
-            {/* renaming needs a header line to replace */}
-            <button onClick={download} disabled={!hadHeader}>
-              Download file with target headers
+            <button onClick={download} disabled={busy}>
+              Download mapped file
             </button>
           </div>
-          {!writes && <p className="muted">Saving is switched off on this site, so mappings can't be sent for review here. You can still download the renamed file.</p>}
-          {!hadHeader && <p className="muted">Download needs a file whose first row contains column names.</p>}
+          {!writes && <p className="muted">Saving is switched off on this site, so mappings can't be sent for review here. You can still download the file.</p>}
+          {codedRows.length > 0 && codes === null && (
+            <p className="muted">Code values are not translated in the download until you map them in step 3.</p>
+          )}
+          {unmapped > 0 && (
+            <p className="muted">
+              {unmapped} source value{unmapped === 1 ? " has" : "s have"} no target code chosen and will be left unchanged in the download.
+            </p>
+          )}
         </section>
       )}
     </>

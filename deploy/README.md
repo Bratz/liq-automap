@@ -39,7 +39,7 @@ gh repo create liq-automap --private --source . --push
 ```bash
 cd ~/liq-automap/deploy/oci
 cp .env.example .env            # fill LIQ_DB_PASSWORD and LIQ_ADMIN_PASSWORD
-mkdir -p target                 # optional: the target tables, one CSV per table, plus datatypes.csv
+mkdir -p target                 # optional: the target tables, one CSV per table, plus datatypes.csv (and codes.csv)
 docker builder prune -f         # before the build: a failed build must not leave the disk full
 sudo docker compose up -d --build   # db -> api (creates its one table, then trains the model before answering)
 docker builder prune -f

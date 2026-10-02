@@ -1,0 +1,103 @@
+"""Code-value mapping: which target code does a source value mean?
+
+A target code list is {code value: description}, e.g. d_LoanStatus = {"4": "Active", "5": "Repaid"}.
+A source column holds its own labels ("ACTIVE") or its own numbers ("10"). Labels are matched to the
+descriptions; a number carries no meaning, so it only gets a suggestion from a crosswalk someone
+approved earlier, or a low-confidence one when it happens to be a valid target code.
+No trained model: a coded column has a handful of values, and every suggestion here can be explained.
+"""
+import re
+from collections import Counter
+from difflib import SequenceMatcher
+
+MIN_SCORE = 0.7       # below this a label gets no suggestion (0.6 let LIVE match Active by letters alone)
+MAX_DISTINCT = 50     # a column with more distinct values than this is not treated as a coded column
+_SMALL_WORDS = {"and", "of", "the", "at", "no", "to"}
+
+
+def norm(value):
+    return re.sub(r"[^a-z0-9]+", "", str(value).lower())
+
+
+def label_score(value, description):
+    """How well a source label fits a target description, 0..1."""
+    v, d = norm(value), norm(description)
+    if not v:
+        return 0.0
+    if v == d:
+        return 1.0                                            # ACTIVE = Active, WRITTENOFF = Written Off
+    tokens = [t for t in re.split(r"[^a-z0-9]+", description.lower()) if t]
+    if v in tokens:
+        return 0.95                                           # USD in "USD - US Dollar"
+    if len(v) > 1 and v == "".join(t[0] for t in tokens if t not in _SMALL_WORDS):
+        return 0.85                                           # RCF = Revolving Credit Facility
+    score = max(SequenceMatcher(None, v, t).ratio() for t in tokens + [d])
+    if any(t.startswith(v) for t in tokens):
+        score = max(score, 0.8 if len(v) > 1 else 0.7)        # FIN -> Financial..., Y -> Yes
+    return score
+
+
+def best_label(value, code_list):
+    """(code value, score) of the description this label fits best; (None, score) if nothing fits
+    well enough or two codes fit equally."""
+    scored = sorted(((label_score(value, desc), code) for code, desc in code_list.items()), reverse=True)
+    if not scored or scored[0][0] < MIN_SCORE or (len(scored) > 1 and scored[1][0] == scored[0][0]):
+        return None, scored[0][0] if scored else 0.0
+    return scored[0][1], scored[0][0]
+
+
+def coverage(values, code_list):
+    """Share of a column's values that are labels of this code list: evidence that the column
+    belongs to a target using it. Numbers never count: 1, 2, 3 are valid codes of every list."""
+    counts = Counter(str(v).strip() for v in values)
+    if not counts or len(counts) > MAX_DISTINCT:
+        return 0.0
+    hit = sum(n for v, n in counts.items() if not norm(v).isdigit() and best_label(v, code_list)[0] is not None)
+    return hit / sum(counts.values())
+
+
+def suggest_values(values, code_list, approved=None):
+    """One row per distinct source value, most frequent first:
+    {source_value, count, target_value, confidence, basis}. approved: {norm(source value): code}
+    from crosswalks an admin approved for this source system and code list."""
+    approved = approved or {}
+    rows = []
+    for value, count in Counter(str(v).strip() for v in values).most_common():
+        if norm(value) in approved and approved[norm(value)] in code_list:
+            target, conf, basis = approved[norm(value)], 1.0, "approved earlier"
+        else:
+            target, conf = (None, 0.0) if norm(value).isdigit() else best_label(value, code_list)
+            if target is not None:
+                basis = "matches the description"
+            elif value in code_list:
+                # ponytail: the same number may mean something else in the source; flagged for a person
+                target, conf, basis = value, 0.5, "same number as a target code"
+            else:
+                conf, basis = 0.0, "no suggestion"
+        rows.append({"source_value": value, "count": count, "target_value": target,
+                     "confidence": round(conf, 2), "basis": basis})
+    return rows
+
+
+def demo():
+    status = {"2": "Pending", "4": "Active", "5": "Repaid", "7": "Defaulted", "9": "Written Off"}
+    facility = {"10": "Revolving Credit Facility", "20": "Term Loan A", "21": "Term Loan B", "40": "Bridge Loan"}
+    assert best_label("ACTIVE", status) == ("4", 1.0) and best_label("written-off", status)[0] == "9"
+    assert best_label("RCF", facility)[0] == "10" and best_label("TLB", facility)[0] == "21" and best_label("BRDG", facility)[0] == "40"
+    assert best_label("USD", {"840": "USD - US Dollar", "978": "EUR - Euro"})[0] == "840"
+    assert best_label("Y", {"1": "Yes", "0": "No"})[0] == "1" and best_label("zzz", status)[0] is None
+    assert best_label("T", {"1": "Term", "2": "Trade"})[0] is None                     # a tie is not a suggestion
+
+    got = {r["source_value"]: r for r in suggest_values(["ACTIVE"] * 3 + ["10", "4", "LIVE"], status, {"10": "4"})}
+    assert got["ACTIVE"]["target_value"] == "4" and got["ACTIVE"]["count"] == 3
+    assert got["10"]["basis"] == "approved earlier" and got["10"]["target_value"] == "4"   # a number needs a crosswalk
+    assert got["4"]["basis"] == "same number as a target code" and got["4"]["confidence"] == 0.5
+    assert got["LIVE"]["target_value"] is None
+
+    assert coverage(["ACTIVE", "REPAID", "active", "PENDING"], status) == 1.0
+    assert coverage(["4", "5", "4"], status) == 0.0 and coverage([f"x{i}" for i in range(60)], status) == 0.0
+    print("ok")
+
+
+if __name__ == "__main__":
+    demo()

@@ -65,3 +65,12 @@ def test_declared_datatypes_are_required(tmp_path):
     (tmp_path / "datatypes.csv").write_text("table,column,datatype\nloan,loan_id,VARCHAR(20)\nloan,status,CHAR(1)\n")
     assert automap.load_datatypes(tmp_path, tables) == {"loan.loan_id": "VARCHAR(20)", "loan.status": "CHAR(1)"}
     assert list(automap.load_tables(tmp_path)) == ["loan"]   # datatypes.csv is not mistaken for a table
+
+    # code lists are optional; when a column names one, codes.csv must define it
+    assert automap.load_codes(tmp_path) == ({}, {})
+    (tmp_path / "datatypes.csv").write_text("table,column,datatype,code_name\nloan,loan_id,VARCHAR(20),\nloan,status,SMALLINT,d_Status\n")
+    with pytest.raises(ValueError, match="d_Status"):
+        automap.load_codes(tmp_path)
+    (tmp_path / "codes.csv").write_text("code_name,code_value,description\nd_Status,4,Active\nd_Status,5,Repaid\n")
+    assert automap.load_codes(tmp_path) == ({"loan.status": "d_Status"}, {"d_Status": {"4": "Active", "5": "Repaid"}})
+    assert list(automap.load_tables(tmp_path)) == ["loan"]   # nor is codes.csv
