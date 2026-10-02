@@ -47,7 +47,7 @@ docker network inspect oci_default   # both caddy and liq-api must be listed
 sudo docker compose exec -T liq-api python -c "import urllib.request as u; print(u.urlopen('http://localhost:8070/api/v1/health').read().decode())"
 ```
 `tables` in the health reply says which schema was loaded: an empty `target/` gives the
-synthetic demo schema (3 tables). One model per table is trained on first start and kept in the `liq_model`
+built-in demo schema (10 tables). One model per table is trained on first start and kept in the `liq_model`
 volume; after changing the target files, retrain from the Admin page (or
 `sudo docker volume rm liq_liq_model` with the stack down). The image carries TensorFlow, so it is
 large (well over 1 GB) — check the VM's free disk before the first build.

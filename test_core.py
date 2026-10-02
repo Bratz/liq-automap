@@ -38,18 +38,19 @@ def test_mapping_store():
 
 def test_suggest_applies_reviewer_decisions():
     tables = automap.synthetic()
-    mapper = ArticleMapper().fit(tables, automap.SYNTHETIC_DATATYPES)
-    src = pd.DataFrame({"frst_nm": tables["customer"]["first_name"], "dob": tables["customer"]["date_of_birth"]})
+    mapper = ArticleMapper().fit({"customer": tables["customer"]}, automap.SYNTHETIC_DATATYPES)
+    src = pd.DataFrame({"lgl_nm": tables["customer"]["legal_name"], "onboard_dt": tables["customer"]["onboarding_date"]})
     target = lambda log: dict(zip(*[automap.suggest(mapper, src, log)[c] for c in ("source_column", "target")]))
 
     cols = ["source_file", "source_column", "target", "status"]
-    assert target(pd.DataFrame(columns=cols)) == {"frst_nm": "customer.first_name", "dob": "customer.date_of_birth"}
+    assert target(pd.DataFrame(columns=cols)) == {"lgl_nm": "customer.legal_name", "onboard_dt": "customer.onboarding_date"}
 
-    log = pd.DataFrame([["f.csv", "DOB", "loan.start_date", "approved"],
-                        ["f.csv", "frst_nm", "customer.first_name", "rejected"]], columns=cols)
+    log = pd.DataFrame([["f.csv", "ONBOARD_DT", "customer.kyc_status", "approved"],
+                        ["f.csv", "lgl_nm", "customer.legal_name", "rejected"],
+                        ["f.csv", "lgl_nm", "loan.status", "approved"]], columns=cols)   # another table: ignored
     got = target(log)
-    assert got["dob"] == "loan.start_date"           # approved pair wins, header matched case-insensitively
-    assert got["frst_nm"] != "customer.first_name"   # rejected pair is never suggested
+    assert got["onboard_dt"] == "customer.kyc_status"   # approved pair wins, header matched case-insensitively
+    assert got["lgl_nm"] not in ("customer.legal_name", "loan.status")   # rejected pair is never suggested
 
 
 def test_declared_datatypes_are_required(tmp_path):

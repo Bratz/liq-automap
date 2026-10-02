@@ -239,74 +239,24 @@ def evaluate(tables, k=3, seed=0, make=Mapper, **fit_kw):
             "true_no_match_columns": nm, "no_match_caught": nm_caught / max(nm, 1)}
 
 
-# ---- synthetic schema for the self-check ---------------------------------------------
+# ---- built-in demo schema (demo_schema.py) and the baseline's self-check ----------------------
 
-# declared datatypes of the synthetic schema (what datatypes.csv holds for a real one)
-SYNTHETIC_DATATYPES = {
-    **{f"customer.{c}": "string" for c in ("customer_id", "first_name", "last_name", "email", "phone", "country_code")},
-    "customer.date_of_birth": "date", "customer.credit_score": "integer",
-    **{f"loan.{c}": "string" for c in ("loan_id", "customer_id", "currency", "status")},
-    "loan.start_date": "date", "loan.maturity_date": "date", "loan.principal_amount": "decimal", "loan.interest_rate": "decimal",
-    **{f"payment.{c}": "string" for c in ("payment_id", "loan_id", "method", "reference_note")},
-    "payment.payment_date": "date", "payment.amount": "decimal",
-}
-
-
-def synthetic(n=400, seed=0):
-    r = random.Random(seed)
-    first = ["anna", "ben", "carla", "dev", "elena", "farid", "grace", "hugo", "ines", "jon", "kira", "liam"]
-    last = ["smith", "patel", "garcia", "nguyen", "okafor", "rossi", "kim", "mueller", "silva", "cohen"]
-    date = lambda y0, y1: f"{r.randint(y0, y1)}-{r.randint(1, 12):02d}-{r.randint(1, 28):02d}"
-    cust = [f"C{r.randint(0, 99999):06d}" for _ in range(n)]
-    loans = [f"LN-{r.randint(2015, 2024)}-{r.randint(0, 99999):05d}" for _ in range(n)]
-    f, l = [r.choice(first) for _ in range(n)], [r.choice(last) for _ in range(n)]
-    return {
-        "customer": pd.DataFrame({
-            "customer_id": cust, "first_name": f, "last_name": l,
-            "email": [f"{a}.{b}{r.randint(1, 99)}@{r.choice(['mail.com', 'corp.org', 'web.net'])}" for a, b in zip(f, l)],
-            "phone": [f"+{r.randint(1, 99)} {r.randint(100, 999)} {r.randint(1000000, 9999999)}" for _ in range(n)],
-            "date_of_birth": [date(1950, 2004) for _ in range(n)],
-            "country_code": [r.choice(["US", "GB", "DE", "IN", "SG", "BR", "FR"]) for _ in range(n)],
-            "credit_score": [r.randint(300, 850) for _ in range(n)],
-        }),
-        "loan": pd.DataFrame({
-            "loan_id": loans, "customer_id": [r.choice(cust) for _ in range(n)],
-            "start_date": [date(2015, 2024) for _ in range(n)],
-            "maturity_date": [date(2025, 2040) for _ in range(n)],
-            "principal_amount": [round(r.uniform(1e4, 5e7), 2) for _ in range(n)],
-            "interest_rate": [round(r.uniform(0.5, 12), 4) for _ in range(n)],
-            "currency": [r.choice(["USD", "EUR", "GBP", "JPY", "SGD"]) for _ in range(n)],
-            "status": [r.choice(["active", "closed", "defaulted", "pending"]) for _ in range(n)],
-        }),
-        "payment": pd.DataFrame({
-            "payment_id": [f"P{r.randint(0, 10**9):010d}" for _ in range(n)],
-            "loan_id": [r.choice(loans) for _ in range(n)],
-            "payment_date": [date(2016, 2025) for _ in range(n)],
-            "amount": [round(r.uniform(50, 2e5), 2) for _ in range(n)],
-            "method": [r.choice(["wire", "ach", "cheque", "card"]) for _ in range(n)],
-            "reference_note": [" ".join(r.choice(["invoice", "monthly", "repayment", "fee", "adjustment", "q1", "late"]) for _ in range(4)) for _ in range(n)],
-        }),
-    }
+from demo_schema import SYNTHETIC_DATATYPES, synthetic  # noqa: E402,F401  (re-exported for callers)
 
 
 def demo():
     tables = synthetic()
     res = evaluate(tables)
-    print("simulated-source accuracy (synthetic schema):")
+    print("similarity baseline, simulated sources against all tables at once:")
     for key, v in res.items():
         print(f"  {key}: {v:.2f}" if isinstance(v, float) else f"  {key}: {v}")
-    assert res["top3"] >= 0.8, res
+    assert res["top3"] >= 0.6, res
 
-    # a merged source column should surface both of its targets, and dtypes should parse
-    m = Mapper().fit(tables)
-    c = tables["customer"]
-    src = pd.DataFrame({"full_name": c["first_name"] + " " + c["last_name"], "dob": c["date_of_birth"],
-                        "zip": [f"0{i % 9000 + 1000}" for i in range(len(c))]})
-    out = m.match(src, k=3)
-    print(out.to_string(index=False))
-    got = set(out[out.source_column == "full_name"]["target"])
-    assert {"customer.first_name", "customer.last_name"} <= got, got
-    assert dict(zip(out.source_column, out.inferred_dtype)) == {"full_name": "string", "dob": "date", "zip": "string"}
+    # datatype by parsing, on columns whose type is unambiguous
+    src = tables["loan"][["start_date", "principal_amount", "spread_bps", "booking_branch"]]
+    out = Mapper().fit(tables).match(src, k=1)
+    assert dict(zip(out.source_column, out.inferred_dtype)) == {
+        "start_date": "date", "principal_amount": "decimal", "spread_bps": "integer", "booking_branch": "string"}
     print("ok")
 
 

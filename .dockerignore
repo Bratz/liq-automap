@@ -4,5 +4,6 @@
 !api/main.py
 !automap.py
 !article_model.py
+!demo_schema.py
 !db.py
 **/__pycache__

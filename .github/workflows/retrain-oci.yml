@@ -1,0 +1,55 @@
+# ============================================================================
+# Retrain the live models, run by hand (Actions → Retrain live models → Run workflow).
+# Does what "Retrain now" on the admin screen does, but from inside the VM, so it is not limited by
+# how long a web request may take: the models are rebuilt from the target data (or the built-in demo
+# schema) plus the approved mappings, then swapped in. The site keeps answering while it trains.
+# Needed after the target data or the built-in schema changes, because saved models are otherwise
+# reused. Uses the admin password already in the container; nothing is printed but the result.
+# ============================================================================
+name: Retrain live models
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  retrain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: SSH into VM and retrain
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          command_timeout: 55m
+          script: |
+            set -e
+            cd ~/liq-automap/deploy/oci
+            sudo docker compose exec -T liq-api python - <<'PY'
+            import json, os, sys, urllib.request as u
+            base = "http://localhost:8070/api/v1"
+            def call(path, body=None, token=None, timeout=60):
+                headers = {"Content-Type": "application/json"}
+                if token:
+                    headers["Authorization"] = "Bearer " + token
+                data = None if body is None else json.dumps(body).encode()
+                method = "GET" if body is None and path != "/train" else "POST"
+                req = u.Request(base + path, data=data, headers=headers, method=method)
+                return json.load(u.urlopen(req, timeout=timeout))
+            before = [t["table"] for t in call("/tables")]
+            password = os.environ.get("LIQ_ADMIN_PASSWORD", "")
+            if not password:
+                sys.exit("LIQ_ADMIN_PASSWORD is not set in the container: run 'Configure live site' first")
+            token = call("/login", {"password": password})["token"]
+            after = call("/train", token=token, timeout=3000)
+            print("tables before:", ", ".join(before))
+            print("tables after: ", ", ".join(t["table"] for t in after))
+            for t in after:
+                acc = t["value_accuracy"]
+                print(f"  {t['table']}: {len(t['targets'])} columns, single-value accuracy {acc['column']:.2f} column / {acc['datatype']:.2f} datatype")
+            PY

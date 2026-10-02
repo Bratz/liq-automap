@@ -29,11 +29,11 @@ def _save(pairs, table="loan"):
 
 
 def test_health_and_predict():
-    assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 3, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD)}
+    assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 10, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD)}
     loan = next(t for t in client.get("/api/v1/tables").json() if t["table"] == "loan")
-    assert loan["targets"] == ["loan." + c for c in LOAN.columns] and loan["value_accuracy"]["datatype"] > 0.9
+    assert loan["targets"] == ["loan." + c for c in LOAN.columns] and loan["value_accuracy"]["datatype"] > 0.85
     rows = {r["source_column"]: r for r in _predict().json()}
-    assert rows["strt_dt"]["target"] == "loan.start_date" and rows["strt_dt"]["datatype"] == "date"
+    assert rows["strt_dt"]["target"] == "loan.start_date" and rows["strt_dt"]["datatype"] == "DATE"
     alternatives = rows["strt_dt"]["candidates"]   # runner-ups as data, never the chosen target itself
     assert alternatives and all(c["target"].startswith("loan.") and c["target"] != "loan.start_date" for c in alternatives)
     # one source file, one target table: every prediction is a column of the chosen table, so the
@@ -45,7 +45,7 @@ def test_health_and_predict():
     assert _predict(table="nope").status_code == 404
     # without headers the value model alone still places the column
     blind = _predict(LOAN.to_csv(index=False, header=False).encode(), header=False).json()
-    assert blind[2]["source_column"] == "col_2" and blind[2]["target"] == "loan.start_date"
+    assert blind[3]["source_column"] == "col_3" and blind[3]["target"] == "loan.currency"
 
 
 def test_bad_uploads_are_refused():

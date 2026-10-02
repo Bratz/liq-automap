@@ -11,6 +11,7 @@ approved mappings, with their columns from the stored uploaded files, go back in
 | File | What it is |
 |---|---|
 | `article_model.py` | The article's model: character-code networks for column name and datatype, majority vote, header model |
+| `demo_schema.py` | The built-in demo target: an invented loan-servicing schema (10 tables, 117 columns) with seeded synthetic data |
 | `automap.py` | Shared helpers, evaluation on simulated sources, and the earlier similarity matcher kept as a baseline to compare against (the app does not use it) |
 | `db.py` | Mapping store (`column_mappings`) and the saved uploaded files (`uploads`), `DATABASE_URL` from `.env` |
 | `api/main.py` | FastAPI over the same code — deployed to the OCI VM |
@@ -36,7 +37,7 @@ python -m pytest -q                       # tests (SQLite, no Postgres needed)
 
 Target data is one CSV per table, plus `datatypes.csv` (columns `table,column,datatype`) giving the
 declared datatype of every target column; the datatype network is trained on those labels. The API reads it from `./target` (`LIQ_TARGET_DIR`); with none
-there it uses the synthetic demo schema. The first start trains one model per table and saves them to `./model`
+there it uses the built-in demo schema (`python demo_schema.py OUT_DIR` writes it out in that same layout). The first start trains one model per table and saves them to `./model`
 (`LIQ_MODEL_DIR`); later starts load it. After changing the target data, retrain from the Admin
 page or delete `./model`.
 
