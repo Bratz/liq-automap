@@ -1,0 +1,57 @@
+# ============================================================================
+# Make Caddy on the VM pick up the liq site block, run by hand after the block has been committed
+# to vam-portal's Caddyfile and vam-portal's own deploy has pulled it onto the VM.
+# It changes nothing in vam-portal's files: it validates the Caddyfile that is already there,
+# reloads Caddy (or restarts it, a few seconds of downtime, only if the running container still
+# sees the old file), then checks the API through its public HTTPS name.
+# ============================================================================
+name: Apply Caddy block on OCI VM
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  caddy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: SSH into VM and reload Caddy
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          command_timeout: 10m
+          script: |
+            set -e
+            HOST=liq.161-33-9-182.sslip.io
+            cd ~/VAM/deploy/oci
+            grep -q "$HOST" Caddyfile || { echo "the $HOST block is not in ~/VAM/deploy/oci/Caddyfile yet: has vam-portal's deploy pulled it?"; exit 1; }
+            sudo docker ps --format '{{.Names}}' | grep -q liq-api || { echo "liq-api is not running: not adding a site with no upstream"; exit 1; }
+            # Validate in a throwaway container first: a broken Caddyfile must never reach the live one.
+            sudo docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+            COMPOSE="sudo docker compose --profile mcp --profile defectfix --profile fileingest"
+            # The Caddyfile is bind-mounted as a single file; git replaces the file on pull, so the
+            # running container can still be looking at the old one.
+            if $COMPOSE exec -T caddy grep -q "$HOST" /etc/caddy/Caddyfile; then
+              $COMPOSE exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+              echo "caddy reloaded"
+            else
+              $COMPOSE restart caddy
+              echo "caddy restarted (the container still had the old file)"
+            fi
+            # First request makes Caddy fetch a certificate; give it time.
+            for i in $(seq 30); do
+              if out=$(curl -fsS -m 10 "https://$HOST/api/v1/health"); then
+                echo "public health: $out"
+                curl -fsS -m 10 -o /dev/null -w "uc05 still answers: %{http_code}\n" https://uc05.161-33-9-182.sslip.io/api/v1/health
+                exit 0
+              fi
+              sleep 4
+            done
+            $COMPOSE logs --tail 40 caddy
+            exit 1
