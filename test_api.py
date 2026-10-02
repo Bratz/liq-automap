@@ -482,6 +482,9 @@ def test_record_types_and_repeating_groups(monkeypatch):
     assert plan["rows"] == 40                                               # a table is planned from its own rows only...
     assert set(plan["offered"]) == {"id", "loan_ref", "amount", "ccy", "date", "state"}   # ...and from every column they fill, but not the router
     assert set(_plan(rec, "loan", "REC", spec).json()["offered"]) == {"id", "cust", "fac", "amount", "ccy", "date", "state"}
+    # "date" names payment_date and value_date equally and their values look the same: the mandatory one is filled
+    filled = {a["target"]: a["sources"] for a in plan["assignments"]}
+    assert filled.get("payment.payment_date") == ["date"] and "payment.payment_date" not in plan["mandatory_unfilled"]
     report = send("check").json()
     assert report["unused"] == [] and [(t["rows"], t["written"]) for t in report["tables"]] == [(30, 30), (40, 40)]   # rec_type is used: it routes
     files = _zip(send("export"))

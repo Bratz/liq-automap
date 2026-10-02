@@ -31,9 +31,10 @@ SPLIT_MARGIN = 0.05  # and the pieces together must beat the whole column's best
 PIECE_HINT = 0.3
 POSITION = {"first_word": "first", "middle_words": "middle", "last_word": "last"}
 MAX_PARTS = 5
-# Two targets that fit a column about equally (payment_date / value_date for "date"): the one the
-# target insists on is tried first, since the reviewer has to fill it anyway. For choosing only.
-MANDATORY_FIRST = 0.02
+# Lookalike targets: when a column's name fits two targets equally well and they have the same
+# declared datatype (payment_date and value_date for "date"), only the value network is left to tell
+# them apart, and between lookalikes its vote is noise. The mandatory one is then taken first: it
+# has to be filled anyway. For choosing only; the confidence shown stays the pair's own score.
 
 
 def profile(series):
@@ -234,9 +235,20 @@ def plan(mapper, src, log, source_system=""):
     if len(copies):
         no = copies[(copies.source_system == source_system) & (copies.status == "rejected")]
         rejected = {(by_name.get(_name(c)), t) for c, t in zip(no.source_column, no.target)}
-    must = set(getattr(mapper, "mandatory", []))
+    must, kinds = set(getattr(mapper, "mandatory", [])), getattr(mapper, "datatypes", {})
+    pick = dict(score)
+    for c in rest:
+        alike = {}
+        for t in targets:
+            if pair[(c, t)]["name"] >= automap.HEADER_SUPPORTS:  # the name has to say something for a tie to mean anything
+                alike.setdefault((pair[(c, t)]["name"], kinds.get(t)), []).append(t)
+        for group in alike.values():
+            best = max(score[(c, t)] for t in group)
+            for t in group:
+                if len(group) > 1 and t in must:
+                    pick[(c, t)] = best + 0.001 * score[(c, t)]  # ahead of its optional lookalikes; the vote still orders mandatory ones
     pairs = sorted(((score[(c, t)], c, t) for c in rest if c not in used for t in targets if t not in filled and (c, t) not in rejected),
-                   key=lambda x: -(x[0] + MANDATORY_FIRST * (x[2] in must)))
+                   key=lambda x: -pick[(x[1], x[2])])
     for s, c, t in pairs:
         if c not in used and t not in filled:
             add(t, "copy", [c], {}, s, _basis(pair[(c, t)]))
