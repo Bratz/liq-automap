@@ -12,18 +12,20 @@ export type TargetTable = {
   targets: string[];
   value_accuracy: { column: number; datatype: number };
   auto_approve?: number | null; // confidence from which an unchanged suggestion is approved on save; null = never
+  mandatory?: string[]; // target columns that must be filled before a mapping can be saved
   coded?: Record<string, string>; // target column -> the code list it uses
   code_lists?: Record<string, Code[]>;
 };
 
 export type Params = Record<string, string | number>;
-/** How one target column is filled: a rule over one or more source columns. */
+/** How one target column is filled: a rule over one or more source columns, or a constant over none. */
 export type Assignment = { target: string; rule: string; sources: string[]; params: Params };
 export type Outcome = { sample: string[]; misfits: { count: number; rows: number; examples: string[] } };
 export type Planned = Assignment & Outcome & { confidence: number; basis: string; note: string };
 export type Plan = {
   assignments: Planned[];
   unfilled: string[];
+  mandatory_unfilled: string[];
   unused: string[];
   ranking: Record<string, { source: string; score: number }[]>; // per target: every source column, best first
   sources: { name: string; sample: string }[];
@@ -97,6 +99,10 @@ export const saveMappings = (j: Job, sourceSystem: string, values: ValuePair[]) 
 /** The file in the target's shape, each column produced by its rule, codes translated. */
 export const exportFile = async (j: Job, values: ValuePair[]) =>
   (await request("/export", job(j, { value_mappings: JSON.stringify(values) }))).blob();
+
+/** The mapping as one INSERT ... SELECT in generic ANSI SQL, reading from the named staging table. */
+export const sqlFile = async (j: Job, sourceSystem: string, stagingTable: string, values: ValuePair[]) =>
+  (await request("/sql", job(j, { source_system: sourceSystem, staging_table: stagingTable, value_mappings: JSON.stringify(values) }))).blob();
 
 // Read-only lookup of what a source system has saved
 export type SourceSystem = { source_system: string; mappings: number; code_values: number };

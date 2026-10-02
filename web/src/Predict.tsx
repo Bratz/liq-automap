@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { exportFile, getPlan, preview, saveMappings, valueSuggestions } from "./api";
+import { exportFile, getPlan, preview, saveMappings, sqlFile, valueSuggestions } from "./api";
 import type { Assignment, ColumnValues, Outcome, Params, Plan, Planned, RuleCatalogue, TargetTable, ValuePair, ValueRow } from "./api";
 import MappingDiagram, { type DiagramLink, type Tone } from "./MappingDiagram";
 import { DEFAULT_PARAMS, describe, keyOf, RULE_GROUPS, SHORT } from "./ruleText";
@@ -48,6 +48,7 @@ export default function Predict({ tables, rules, writes }: Props) {
   const [busy, setBusy] = useState(false);
   const [kept, setKept] = useState(""); // the choices as last saved or downloaded
   const [pending, setPending] = useState<Pending | null>(null);
+  const [staging, setStaging] = useState(""); // the staging table the SQL reads from; blank = stg_<table>
   const fileInput = useRef<HTMLInputElement>(null);
 
   const chosen = tables.find((t) => t.table === table);
@@ -130,11 +131,19 @@ export default function Predict({ tables, rules, writes }: Props) {
     void refresh(next);
   };
   const edit = (r: Row, change: Partial<Assignment>) => put({ ...r, ...change, error: undefined });
-  const setRule = (r: Row, rule: string) =>
-    edit(r, { rule, params: DEFAULT_PARAMS[rule] ?? {}, sources: arity(rule) === 1 ? r.sources.slice(0, 1) : r.sources });
+  const setRule = (r: Row, rule: string) => {
+    // a constant reads no column; coming back from one, start with a column nothing uses yet
+    const from = r.sources.length ? r.sources : [(unused[0] ?? plan!.sources[0]).name];
+    edit(r, { rule, params: DEFAULT_PARAMS[rule] ?? {}, sources: arity(rule) === 0 ? [] : arity(rule) === 1 ? from.slice(0, 1) : from });
+  };
   const setParam = (r: Row, name: string, value: string | number) => edit(r, { params: { ...r.params, [name]: value } });
-  const fill = (target: string, source: string) =>
-    put({ target, rule: "copy", sources: [source], params: {}, confidence: 0, basis: "", note: "", sample: [], misfits: { count: 0, rows: 0, examples: [] } });
+  const blankRow = { confidence: 0, basis: "", note: "", sample: [], misfits: { count: 0, rows: 0, examples: [] } };
+  const fill = (target: string, source: string) => put({ target, rule: "copy", sources: [source], params: {}, ...blankRow });
+  // nothing to ask the server until a value is typed, so the row starts out asking for one
+  const fillConstant = (target: string) => {
+    setRows((all) => [...all, { target, rule: "constant", sources: [], params: { value: "" }, ...blankRow, error: "type the value to put on every row" }]);
+    setCodes(null);
+  };
   const useSource = (target: string, source: string) => {
     const row = rows.find((r) => r.target === target);
     return row ? edit(row, { rule: "copy", sources: [source], params: {} }) : fill(target, source);
@@ -153,7 +162,9 @@ export default function Predict({ tables, rules, writes }: Props) {
   const usedSources = new Set(rows.flatMap((r) => r.sources));
   const unused = (plan?.sources ?? []).filter((s) => !usedSources.has(s.name));
   const targets = used?.targets ?? [];
-  const shownTargets = targets.filter((t) => !onlyCheck || (byTarget.has(t) && needsCheck(byTarget.get(t)!)));
+  const mandatory = new Set(used?.mandatory ?? []);
+  const required = targets.filter((t) => mandatory.has(t) && !byTarget.has(t)); // must be filled, and are not
+  const shownTargets = targets.filter((t) => !onlyCheck || (byTarget.has(t) ? needsCheck(byTarget.get(t)!) : mandatory.has(t)));
   const toCheck = rows.filter(needsCheck).length;
   // the picture: one line per source a target is filled from, coloured by how sure it is
   const toneOf = (r: Row): Tone => {
@@ -214,16 +225,25 @@ export default function Predict({ tables, rules, writes }: Props) {
       return `Saved: ${parts.join(", ")}.${earlier ? ` ${earlier} had been saved before and were left as they were.` : ""}`;
     });
 
+  const hand = (blob: Blob, name: string) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    setKept(choiceKey);
+  };
   const download = () =>
     run(async () => {
-      const blob = await exportFile(job(), valuePairs);
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `mapped_${file!.name}`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-      setKept(choiceKey);
+      hand(await exportFile(job(), valuePairs), `mapped_${file!.name}`);
       return `Downloaded mapped_${file!.name}: one column per filled target column${valuePairs.length ? ", code values translated" : ""}.`;
+    });
+  const stagingTable = staging.trim() || `stg_${usedTable}`;
+  const downloadSql = () =>
+    run(async () => {
+      const name = `${usedTable}_from_${file!.name.replace(/\.csv$/i, "")}.sql`;
+      hand(await sqlFile(job(), system.trim(), stagingTable, valuePairs), name);
+      return `Downloaded ${name}: one INSERT … SELECT reading from ${stagingTable}. It has not been run anywhere; its review notes say what to check.`;
     });
 
   const sourceSelect = (r: Row, i: number) => (
@@ -277,6 +297,8 @@ export default function Predict({ tables, rules, writes }: Props) {
         return pick("format", "source writes dates as", rules?.date_formats ?? []);
       case "number":
         return pick("style", "source writes numbers as", rules?.number_styles ?? []);
+      case "constant":
+        return text("value", "value on every row", 16);
       default:
         return null;
     }
@@ -462,6 +484,12 @@ export default function Predict({ tables, rules, writes }: Props) {
 The picture shows which source columns fill which columns of {usedTable}; the table is where a rule, its source column and
             its settings are changed. Both show the same plan.
           </p>
+          {required.length > 0 && (
+            <p className="banner warn" role="status">
+              <strong>Required and not filled:</strong> {required.map(column).join(", ")}. The target insists on these, so saving waits
+              until each is filled: from a source column, or with a constant if the file has nothing for it.
+            </p>
+          )}
           {unused.length > 0 && (
             <p className="banner warn" role="status">
               <strong>Not used yet:</strong> {unused.map((s) => s.name).join(", ")}. Every source column has to be used somewhere before
@@ -471,6 +499,12 @@ The picture shows which source columns fill which columns of {usedTable}; the ta
           <div className="toolbar">
             <span>
               <strong>{rows.length}</strong> of {targets.length} target columns filled · <strong>{toCheck}</strong> to check
+              {required.length > 0 && (
+                <>
+                  {" "}
+                  · <strong>{required.length}</strong> required column{required.length === 1 ? "" : "s"} not filled
+                </>
+              )}
               {unused.length > 0 && (
                 <>
                   {" "}
@@ -491,7 +525,10 @@ The picture shows which source columns fill which columns of {usedTable}; the ta
           {view === "picture" && (
             <MappingDiagram
               sources={plan.sources.map((s) => ({ name: s.name, used: usedSources.has(s.name) }))}
-              targets={targets.map((t) => ({ id: t, label: column(t), filled: byTarget.has(t), coded: !!codeListOf(t) }))}
+              targets={targets.map((t) => ({
+                id: t, label: column(t), filled: byTarget.has(t), coded: !!codeListOf(t),
+                mandatory: mandatory.has(t), constant: byTarget.get(t)?.rule === "constant",
+              }))}
               links={links}
               onLink={(source, target) => useSource(target, source)}
               onOpen={openInTable}
@@ -518,9 +555,9 @@ The picture shows which source columns fill which columns of {usedTable}; the ta
                   const r = byTarget.get(t);
                   if (!r)
                     return (
-                      <tr key={t} id={`row-${t}`}>
+                      <tr key={t} id={`row-${t}`} className={mandatory.has(t) ? "flag" : undefined}>
                         <td data-label="Target column" className="name">
-                          {column(t)}
+                          {column(t)} {mandatory.has(t) && <span className="tag bad">required</span>}
                         </td>
                         <td data-label="Filled from" colSpan={3}>
                           <span className="muted">Not filled. </span>
@@ -529,7 +566,10 @@ The picture shows which source columns fill which columns of {usedTable}; the ta
                             {plan.sources.map((s) => (
                               <option key={s.name}>{s.name}</option>
                             ))}
-                          </select>
+                          </select>{" "}
+                          <button type="button" className="small" aria-label={`Fill ${column(t)} with a constant`} onClick={() => fillConstant(t)}>
+                            Use a constant
+                          </button>
                         </td>
                         <td data-label="Other source columns">{otherSources(t, [])}</td>
                       </tr>
@@ -537,7 +577,7 @@ The picture shows which source columns fill which columns of {usedTable}; the ta
                   return (
                     <tr key={t} id={`row-${t}`} className={needsCheck(r) ? "flag" : undefined}>
                       <td data-label="Target column" className="name">
-                        {column(t)}
+                        {column(t)} {mandatory.has(t) && <span className="tag">required</span>}
                       </td>
                       <td data-label="Filled from">{fromCell(r)}</td>
                       <td data-label="Result">{resultCell(r)}</td>
@@ -655,15 +695,30 @@ The picture shows which source columns fill which columns of {usedTable}; the ta
             )}
           </p>
           <div className="actions">
-            <button className="primary" onClick={save} disabled={busy || !writes || unused.length > 0 || broken > 0 || rows.length === 0}>
+            <button className="primary" onClick={save}
+                    disabled={busy || !writes || unused.length > 0 || required.length > 0 || broken > 0 || rows.length === 0}>
               Save mappings
             </button>
             <button onClick={download} disabled={busy || broken > 0 || rows.length === 0}>
               Download mapped file
             </button>
           </div>
+          <div className="actions" style={{ marginTop: 12 }}>
+            <label className="param">
+              SQL for the ETL team, reading from staging table{" "}
+              <input type="text" size={22} maxLength={120} value={staging} placeholder={`stg_${usedTable}`} onChange={(e) => setStaging(e.target.value)} />
+            </label>
+            <button onClick={downloadSql} disabled={busy || broken > 0 || rows.length === 0}>
+              Download SQL
+            </button>
+          </div>
+          <p className="muted">
+            The SQL is one INSERT … SELECT in generic ANSI SQL, with the same rules as the mapped file. It is a specification to review
+            and adapt to your database, not something this site runs; the staging table is expected to hold the file as loaded.
+          </p>
           {!writes && <p className="muted">Saving is switched off on this site, so mappings can't be sent for review here. You can still download the file.</p>}
           {writes && unused.length > 0 && <p className="muted">Saving waits until every source column is used. The download leaves unused columns out.</p>}
+          {writes && required.length > 0 && <p className="muted">Saving waits until every required target column is filled. The downloads leave them out.</p>}
           {broken > 0 && <p className="muted">{broken} rule{broken === 1 ? "" : "s"} cannot run as set; fix or undo them first.</p>}
           {codedRows.length > 0 && codes === null && <p className="muted">Code values are not translated in the download until you map them in step 3.</p>}
           {unmapped > 0 && (

@@ -16,6 +16,7 @@ export const RULE_GROUPS: { label: string; rules: [string, string][] }[] = [
   },
   { label: "Join", rules: [["join", "Join columns"]] },
   { label: "Format", rules: [["date", "Date format"], ["number", "Number format"]] },
+  { label: "No source column", rules: [["constant", "Constant value"]] },
 ];
 const LABEL = Object.fromEntries(RULE_GROUPS.flatMap((g) => g.rules));
 
@@ -27,6 +28,7 @@ export const DEFAULT_PARAMS: Record<string, Params> = {
   join: { separator: " " },
   date: { format: "DD/MM/YYYY" },
   number: { style: "1,234.56" },
+  constant: { value: "" },
 };
 
 /** A few words for a line in the picture; nothing for a plain copy. */
@@ -44,6 +46,8 @@ export function describe(a: Pick<Assignment, "rule" | "sources" | "params">): st
   switch (a.rule) {
     case "copy":
       return from;
+    case "constant":
+      return `the constant ${quote(p.value ?? "")} on every row`;
     case "join":
       return `${from}, joined with ${quote(p.separator ?? " ")}`;
     case "split_part":

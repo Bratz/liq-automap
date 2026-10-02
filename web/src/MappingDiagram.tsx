@@ -4,7 +4,7 @@ export type Tone = "good" | "warn" | "bad" | "info";
 export type DiagramLink = { source: string; target: string; tone: Tone; label: string };
 type Props = {
   sources: { name: string; used: boolean }[];
-  targets: { id: string; label: string; filled: boolean; coded: boolean }[];
+  targets: { id: string; label: string; filled: boolean; coded: boolean; mandatory?: boolean; constant?: boolean }[];
   links: DiagramLink[];
   onLink?: (source: string, target: string) => void; // absent = a read-only picture
   onOpen?: (target: string) => void; // a target was chosen with nothing picked up: show its details
@@ -115,7 +115,7 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
                 type="button"
                 data-target={t.id}
                 className={`box target${t.filled ? "" : " loose"}${drag?.over === t.id ? " over" : ""}`}
-                title={t.filled ? t.label : `${t.label}: not filled`}
+                title={t.filled ? t.label : `${t.label}: ${t.mandatory ? "must be filled before saving" : "not filled"}`}
                 onClick={() => (picked ? link(picked, t.id) : onOpen?.(t.id))}
                 onMouseEnter={() => setHot(`t:${t.id}`)}
                 onMouseLeave={() => setHot("")}
@@ -124,7 +124,8 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
               >
                 <span className="text">{t.label}</span>
                 {t.coded && <span className="tag">code</span>}
-                {!t.filled && <span className="tag muted-tag">not filled</span>}
+                {t.constant && <span className="tag">constant</span>}
+                {!t.filled && (t.mandatory ? <span className="tag bad">required</span> : <span className="tag muted-tag">not filled</span>)}
               </button>
             </li>
           ))}
