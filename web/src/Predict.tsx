@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Download, FileSpreadsheet, Save, Search, Table2, Upload, Wand2 } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { check, exportFile, getPlan, saveMappings, sqlFile, suggestTables } from "./api";
 import type { Check, Group, Numbered, RuleCatalogue, Structure, Suggestion, TableJob, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
@@ -8,17 +10,14 @@ import {
 } from "./planState";
 import { describe, keyOf, SHORT } from "./ruleText";
 import TableReview from "./TableReview";
+import { Alert, Badge, Button, cn, Help } from "./ui";
 
 type Status = { kind: "" | "ok" | "error"; text: string };
 // A change the reviewer asked for while they had unsaved edits, held until they confirm or cancel.
 type Pending = { what: string; apply: () => void; file?: boolean };
-type Props = { tables: TargetTable[]; rules: RuleCatalogue | null; writes: boolean };
+type Props = { tables: TargetTable[]; rules: RuleCatalogue | null; writes: boolean; rail: HTMLElement | null };
 
-const WHY: Record<string, string> = {
-  "column names": "columns of its own are named in the file",
-  "record type": "a record-type column names it",
-  "approved earlier": "approved for this source system",
-};
+const WHY: Record<string, string> = { "column names": "by column names", "record type": "by record type", "approved earlier": "approved" };
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 /** The repeating group made of the ticked numbered columns: one member per number they all have. */
@@ -28,7 +27,15 @@ function groupOf(chosen: Numbered[]): Group | null {
   return numbers.length >= 2 ? { members: numbers.map((n) => chosen.map((t) => t.columns[n])) } : null;
 }
 
-export default function Predict({ tables, rules, writes }: Props) {
+const Empty = ({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) => (
+  <div className="card-base mx-auto mt-10 flex max-w-lg flex-col items-center px-8 py-12 text-center">
+    <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-lg bg-surface-muted text-neutral-500 dark:text-neutral-300">{icon}</span>
+    <h2 className="section-title">{title}</h2>
+    <p className="caption mt-1.5 max-w-sm text-body-sm">{children}</p>
+  </div>
+);
+
+export default function Predict({ tables, rules, writes, rail }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [system, setSystem] = useState("");
   const [found, setFound] = useState<Suggestion | null>(null); // what the file seems to feed
@@ -71,6 +78,7 @@ export default function Predict({ tables, rules, writes }: Props) {
   const required = all.flatMap(requiredOf);
   const conflicts = (report?.tables ?? []).filter((t) => t.conflicts > 0).map((t) => t.table);
   const reportOf = (table: string) => report?.tables.find((t) => t.table === table);
+  const blocking = (s: TableState) => requiredOf(s).length + (reportOf(s.table)?.conflicts ?? 0);
 
   const choiceKey = JSON.stringify(all.map((s) => [s.table, s.structure, s.rows.map(keyOf).sort(), valuePairs(s)]));
   const dirty = all.some((s) => s.rows.some(edited) || valuesEdited(s)) && choiceKey !== kept; // edits neither saved nor downloaded
@@ -99,7 +107,7 @@ export default function Predict({ tables, rules, writes }: Props) {
     };
   }, [jobsKey, file]);
 
-  // ---- step 1: the file ----
+  // ---- the file ----
   const reset = () => {
     setFound(null);
     setPicked({});
@@ -112,7 +120,7 @@ export default function Predict({ tables, rules, writes }: Props) {
     setPending(null);
   };
   const keepEditing = () => {
-    // the file picker already shows the new file; put the one being edited back
+    // the file picker already holds the new file; put the one being edited back
     if (pending?.file && fileInput.current && file) {
       const dt = new DataTransfer();
       dt.items.add(file);
@@ -127,16 +135,14 @@ export default function Predict({ tables, rules, writes }: Props) {
       setPicked(Object.fromEntries(got.tables.filter((t) => t.suggested).map((t) => [t.table, { filter: t.filter, group: t.group }])));
       setStates(null);
       const n = got.tables.filter((t) => t.suggested).length;
-      return n
-        ? `The file has ${plural(got.rows, "row")} and ${plural(got.columns.length, "column")}. It looks like it feeds ${plural(n, "table")}; check the choice below.`
-        : "No target table could be told from the column names. Choose the tables below.";
+      return n ? `${plural(n, "target table")} suggested. Confirm them, then suggest mappings.` : "No table could be told from the column names. Add the tables this file fills.";
     });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (file && system.trim()) request({ what: "Looking for the target tables again", apply: () => void find(file) });
   };
 
-  // ---- step 2: the tables, and which rows feed each ----
+  // ---- the tables, and which rows feed each ----
   const names = Object.keys(picked);
   const choose = (next: Record<string, Structure>) =>
     request({
@@ -157,6 +163,7 @@ export default function Predict({ tables, rules, writes }: Props) {
     const now = found!.numbered.filter((t) => (t === n ? !ticked(table, t) : ticked(table, t)));
     setStructure(table, { group: groupOf(now) });
   };
+  const incomplete = names.filter((t) => picked[t].filter && picked[t].filter!.values.length === 0);
   const suggest = () =>
     run(async () => {
       const order = found!.tables.map((t) => t.table).filter((t) => t in picked);
@@ -173,22 +180,19 @@ export default function Predict({ tables, rules, writes }: Props) {
       const n = next.reduce((sum, s) => sum + s.rows.length, 0);
       const placed = new Set(next.flatMap((s) => [...usedColumns(s)]));
       const left = found!.columns.filter((c) => !placed.has(c)).length;
-      return `Suggestions ready: ${plural(n, "target column")} filled in ${plural(next.length, "table")}.${
-        left ? ` ${plural(left, "source column")} could not be placed by name; place ${left === 1 ? "it" : "them"} by hand.` : ""
-      }`;
+      return `${plural(n, "target column")} filled in ${plural(next.length, "table")}.${left ? ` ${plural(left, "source column")} to place by hand.` : ""}`;
     });
 
-  // ---- step 3: the overview across all tables ----
+  // ---- the overview across all tables ----
   const overviewTargets = all.flatMap((s) => {
     const t = info(s.table);
     const mandatory = new Set(t.mandatory ?? []);
     const by = new Map(s.rows.map((r) => [r.target, r]));
-    // every filled column, and the required ones still empty; optional empty columns are shown in the table's own view
+    // every filled column, and the required ones still empty; optional empty columns are in the table's own view
     return t.targets
       .filter((id) => by.has(id) || mandatory.has(id))
       .map((id) => ({
-        id, label: all.length > 1 ? id.replace(".", " · ") : id.slice(s.table.length + 1), filled: by.has(id), coded: !!t.coded?.[id],
-        mandatory: mandatory.has(id), constant: by.get(id)?.rule === "constant",
+        id, label: id, filled: by.has(id), coded: !!t.coded?.[id], mandatory: mandatory.has(id), constant: by.get(id)?.rule === "constant",
       }));
   });
   const overviewLinks: DiagramLink[] = all.flatMap((s) =>
@@ -207,7 +211,7 @@ export default function Predict({ tables, rules, writes }: Props) {
     setOpen({ table, target });
   };
 
-  // ---- step 4: finish ----
+  // ---- save and downloads ----
   const willAutoApprove = (s: TableState, r: Row) => {
     const threshold = info(s.table).auto_approve ?? null;
     return !edited(r) && ![APPROVED, ...ONE_SIDED].includes(r.basis) && threshold !== null && r.confidence >= threshold;
@@ -228,11 +232,11 @@ export default function Predict({ tables, rules, writes }: Props) {
         for (const k of Object.keys(total) as (keyof typeof total)[]) total[k] += r[k];
       }
       setKept(choiceKey);
-      const parts = [`${plural(total.auto_approved, "column mapping")} approved straight away`, `${total.pending} waiting for an admin`];
-      if (total.values_added) parts.push(`${plural(total.values_added, "code-value mapping")} waiting for an admin`);
-      if (total.structure_added) parts.push(`the rows feeding ${plural(total.structure_added, "table")} waiting for an admin`);
+      const parts = [`${total.auto_approved} approved straight away`, `${total.pending} waiting for an admin`];
+      if (total.values_added) parts.push(`${plural(total.values_added, "code value")} waiting`);
+      if (total.structure_added) parts.push(`${plural(total.structure_added, "table choice")} waiting`);
       const earlier = filled - total.added;
-      return `Saved: ${parts.join(", ")}.${earlier ? ` ${earlier} had been saved before and were left as they were.` : ""}`;
+      return `Saved: ${parts.join(", ")}.${earlier ? ` ${earlier} were already saved.` : ""}`;
     });
   const hand = (blob: Blob, name: string) => {
     const a = document.createElement("a");
@@ -246,246 +250,277 @@ export default function Predict({ tables, rules, writes }: Props) {
     run(async () => {
       const name = which.length > 1 ? `mapped_${base}.zip` : all.length > 1 ? `${which[0].table}_from_${base}.csv` : `mapped_${file!.name}`;
       hand(await exportFile(file!, which), name);
-      return which.length > 1
-        ? `Downloaded ${name}: one CSV per target table, one row per key.`
-        : `Downloaded ${name}: one column per filled column of ${which[0].table}.`;
+      return `Downloaded ${name}.`;
     });
   const downloadSql = (which: TableJob[]) =>
     run(async () => {
       const name = `${which.length > 1 ? "mapping" : which[0].table}_from_${base}.sql`;
       hand(await sqlFile(file!, which, system.trim(), stagingTable), name);
-      return `Downloaded ${name}: ${which.length > 1 ? `${which.length} INSERT … SELECT statements` : "one INSERT … SELECT"} reading from ${stagingTable}. It has not been run anywhere; its review notes say what to check.`;
+      return `Downloaded ${name}, reading from ${stagingTable}. It has not been run anywhere.`;
     });
 
+  // ---- the side rail: the file, and the tables it feeds ----
+  const field = "flex items-center gap-1.5 text-caption text-neutral-600 dark:text-neutral-300";
   const structureControls = (table: string) => {
     const s = picked[table];
     const routes = Object.keys(found!.filter_values);
+    if (!routes.length && !found!.numbered.length) return null;
     return (
-      <div className="structure">
+      <div className="mt-2 space-y-2 border-t border-edge-subtle pt-2">
         {routes.length > 0 && (
-          <div className="editor">
-            <label className="param">
-              Rows that feed it{" "}
-              <select
-                aria-label={`Rows that feed ${table}`}
-                value={s.filter?.column ?? ""}
-                onChange={(e) => setStructure(table, { filter: e.target.value ? { column: e.target.value, values: [] } : null })}
-              >
-                <option value="">every row</option>
-                {routes.map((c) => (
-                  <option key={c} value={c}>
-                    only where {c} is…
-                  </option>
-                ))}
-              </select>
-            </label>
-            {s.filter &&
-              found!.filter_values[s.filter.column].map((v) => (
-                <label key={v} className="param">
-                  <input
-                    type="checkbox"
-                    checked={s.filter!.values.includes(v)}
-                    onChange={(e) =>
-                      setStructure(table, {
-                        filter: { column: s.filter!.column, values: e.target.checked ? [...s.filter!.values, v] : s.filter!.values.filter((x) => x !== v) },
-                      })
-                    }
-                  />
-                  {v}
-                </label>
+          <>
+            <select
+              className="control-sm w-full" aria-label={`Rows that feed ${table}`} value={s.filter?.column ?? ""}
+              onChange={(e) => setStructure(table, { filter: e.target.value ? { column: e.target.value, values: [] } : null })}
+            >
+              <option value="">Every row</option>
+              {routes.map((c) => (
+                <option key={c} value={c}>
+                  Rows where {c} is…
+                </option>
               ))}
-            {s.filter && s.filter.values.length === 0 && <span className="note">Tick at least one value.</span>}
-          </div>
+            </select>
+            {s.filter && (
+              <div className="flex flex-wrap gap-x-3 gap-y-1">
+                {found!.filter_values[s.filter.column].map((v) => (
+                  <label key={v} className={field}>
+                    <input
+                      type="checkbox" checked={s.filter!.values.includes(v)}
+                      onChange={(e) =>
+                        setStructure(table, {
+                          filter: { column: s.filter!.column, values: e.target.checked ? [...s.filter!.values, v] : s.filter!.values.filter((x) => x !== v) },
+                        })
+                      }
+                    />
+                    <span className="font-mono">{v}</span>
+                  </label>
+                ))}
+                {s.filter.values.length === 0 && <span className="text-caption text-warning-700 dark:text-warning-300">Tick at least one value.</span>}
+              </div>
+            )}
+          </>
         )}
         {found!.numbered.length > 0 && (
-          <div className="editor">
-            <span className="param">One row for each numbered set of</span>
-            {found!.numbered.map((n) => (
-              <label key={n.template} className="param" title={Object.values(n.columns).join(", ")}>
-                <input type="checkbox" checked={ticked(table, n)} onChange={() => toggleNumbered(table, n)} />
-                {n.template}
-              </label>
-            ))}
+          <div>
+            <div className="caption mb-1">One row per numbered set of</div>
+            <div className="flex flex-wrap gap-x-3 gap-y-1">
+              {found!.numbered.map((n) => (
+                <label key={n.template} className={field} title={Object.values(n.columns).join(", ")}>
+                  <input type="checkbox" checked={ticked(table, n)} onChange={() => toggleNumbered(table, n)} />
+                  <span className="font-mono">{n.template}</span>
+                </label>
+              ))}
+            </div>
           </div>
         )}
       </div>
     );
   };
-  const incomplete = names.filter((t) => picked[t].filter && picked[t].filter!.values.length === 0);
 
-  return (
-    <>
-      <form className="card" onSubmit={submit}>
-        <h2>1. Choose the source file</h2>
-        <p>One file can fill several target tables. Every column of the file has to end up in at least one of them.</p>
-        <div className="fields">
-          <label className="field">
-            Source file <small>CSV with column names in the first row, up to 5 MB</small>
-            <input
-              ref={fileInput} type="file" accept=".csv" required
-              onChange={(e) => {
-                const next = e.target.files?.[0] ?? null;
-                request({ what: "Choosing another file", file: true, apply: () => { setFile(next); reset(); } });
-              }}
-            />
-          </label>
-          <label className="field">
-            Source system <small>suggestions and approvals are kept per system</small>
-            <input
-              type="text" required value={system} maxLength={60} placeholder="e.g. CORE-BANK-A"
-              onChange={(e) => {
-                const next = e.target.value;
-                if (found) request({ what: "Changing the source system", apply: () => { setSystem(next); reset(); } });
-                else setSystem(next);
-              }}
-            />
-          </label>
-          <button className="primary" disabled={busy || !file || !system.trim() || pending !== null}>
-            Find target tables
-          </button>
+  const railContent = (
+    <div className="space-y-6 p-4">
+      <form onSubmit={submit} className="space-y-2.5">
+        <div className="flex items-center gap-1.5">
+          <span className="label">Source</span>
+          <Help label="About the source file">
+            A CSV with column names in its first row, up to 5 MB. Suggestions and approvals are kept per source system, so name the
+            system the file comes from.
+          </Help>
         </div>
-        {pending && (
-          <div className="banner warn" role="alertdialog" aria-label="Unsaved changes" style={{ marginTop: 12, marginBottom: 0 }}>
-            You have changes that you haven't saved or downloaded. {pending.what} will discard them.
-            <div className="actions" style={{ marginTop: 8 }}>
-              <button type="button" className="small danger" onClick={confirm}>
-                Discard changes
-              </button>
-              <button type="button" className="small" onClick={keepEditing}>
-                Keep editing
-              </button>
-            </div>
-          </div>
-        )}
+        <label className={cn("control flex h-auto min-h-[2.75rem] cursor-pointer items-center gap-2.5 py-2", !file && "border-dashed")}>
+          <FileSpreadsheet className="h-4 w-4 shrink-0 text-neutral-400" aria-hidden />
+          <span className={cn("min-w-0 flex-1 truncate", !file && "text-neutral-500 dark:text-neutral-400")}>{file ? file.name : "Choose a CSV file"}</span>
+          {found && <span className="caption shrink-0 tabular-nums">{found.rows} × {found.columns.length}</span>}
+          <input
+            ref={fileInput} type="file" accept=".csv" className="sr-only" aria-label="Source file"
+            onChange={(e) => {
+              const next = e.target.files?.[0] ?? null;
+              request({ what: "Choosing another file", file: true, apply: () => { setFile(next); reset(); } });
+            }}
+          />
+        </label>
+        <input
+          type="text" className="control w-full" value={system} maxLength={60} placeholder="Source system, e.g. CORE-BANK-A" aria-label="Source system"
+          onChange={(e) => {
+            const next = e.target.value;
+            if (found) request({ what: "Changing the source system", apply: () => { setSystem(next); reset(); } });
+            else setSystem(next);
+          }}
+        />
+        <Button type="submit" variant={found ? "outline" : "accent"} className="w-full" icon={<Search className="h-4 w-4" aria-hidden />}
+                disabled={busy || !file || !system.trim() || pending !== null}>
+          Find target tables
+        </Button>
       </form>
 
-      {status.text && (
-        <p className={`banner ${status.kind}`} role={status.kind === "error" ? "alert" : "status"}>
-          {status.text}
-        </p>
+      {pending && (
+        <Alert tone="warning" role="alertdialog">
+          Unsaved changes. {pending.what} will discard them.
+          <div className="mt-2 flex gap-2">
+            <Button size="xs" variant="danger" onClick={confirm}>
+              Discard
+            </Button>
+            <Button size="xs" onClick={keepEditing}>
+              Keep editing
+            </Button>
+          </div>
+        </Alert>
       )}
 
       {found && (
-        <section className="card">
-          <h2>2. Choose the target tables</h2>
-          <p>
-            Tick every table this file fills. Tables are suggested from the column names; a table that takes only some of the rows, or
-            several rows from one, says so underneath.
-          </p>
-          <div className="wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Target table</th>
-                  <th scope="col">Why</th>
-                  <th scope="col">Rows</th>
-                </tr>
-              </thead>
-              <tbody>
-                {found.tables
-                  .filter((t) => t.suggested || t.table in picked)
-                  .map((t) => (
-                    <tr key={t.table}>
-                      <td data-label="Target table" className="name">
-                        <label className="check" style={{ paddingBottom: 0 }}>
-                          <input type="checkbox" checked={t.table in picked} onChange={() => toggle(t.table)} /> {t.table}
-                        </label>
-                      </td>
-                      <td data-label="Why" className="muted">
-                        {t.suggested ? `Suggested: ${WHY[t.basis] ?? t.basis}` : "Chosen by you"}
-                        {t.own.length > 0 && <> ({t.own.slice(0, 4).join(", ")}{t.own.length > 4 ? "…" : ""})</>}
-                      </td>
-                      <td data-label="Rows">{t.table in picked ? structureControls(t.table) : <span className="muted">not chosen</span>}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+        <section className="space-y-2.5">
+          <div className="flex items-center gap-1.5">
+            <span className="label">Target tables</span>
+            <Help label="About target tables">
+              Tick every table this file fills. A table can take every row, only the rows a column selects (record types), or one row
+              for each numbered set of columns. The choice is saved with the mapping and waits for an admin.
+            </Help>
           </div>
-          <details>
-            <summary>Other tables ({found.tables.filter((t) => !t.suggested && !(t.table in picked)).length})</summary>
-            <div className="chips" style={{ marginTop: 6 }}>
-              {found.tables
-                .filter((t) => !t.suggested && !(t.table in picked))
-                .map((t) => (
-                  <button type="button" key={t.table} title={`${t.matched} of its columns are named in the file`} onClick={() => toggle(t.table)}>
-                    + {t.table} <span>{t.matched}</span>
-                  </button>
-                ))}
-            </div>
-          </details>
-          <div className="actions">
-            <button className="primary" onClick={suggest} disabled={busy || names.length === 0 || incomplete.length > 0 || pending !== null}>
-              Suggest mappings for {plural(names.length, "table")}
-            </button>
-            {states && <span className="muted">Changing the tables or their rows works the suggestions out again.</span>}
-          </div>
+          <ul className="m-0 list-none space-y-1.5 p-0">
+            {found.tables
+              .filter((t) => t.suggested || t.table in picked)
+              .map((t) => {
+                const s = all.find((x) => x.table === t.table);
+                return (
+                  <li key={t.table} className={cn("rounded-lg border p-2.5 transition-colors", tab === t.table && s ? "border-accent-500 bg-accent-50/50 dark:bg-accent-500/10" : "border-edge")}>
+                    <div className="flex items-center gap-2">
+                      <input type="checkbox" aria-label={`${t.table} is a target of this file`} checked={t.table in picked} onChange={() => toggle(t.table)} />
+                      {s ? (
+                        <button type="button" className="ident min-w-0 flex-1 truncate text-left font-medium hover:text-accent-700 dark:hover:text-accent-300" onClick={() => setTab(t.table)}>
+                          {t.table}
+                        </button>
+                      ) : (
+                        <span className="ident min-w-0 flex-1 truncate font-medium">{t.table}</span>
+                      )}
+                      {s ? (
+                        blocking(s) > 0 ? <Badge tone="error" dot>{blocking(s)} blocking</Badge>
+                          : s.rows.filter(needsCheck).length > 0 ? <Badge tone="warning" dot>{s.rows.filter(needsCheck).length} to check</Badge>
+                            : <Badge tone="success" dot>ready</Badge>
+                      ) : (
+                        <span className="caption">{t.suggested ? WHY[t.basis] ?? t.basis : "added"}</span>
+                      )}
+                    </div>
+                    {t.table in picked && structureControls(t.table)}
+                  </li>
+                );
+              })}
+          </ul>
+          <select className="control w-full" aria-label="Add a target table" value="" onChange={(e) => e.target.value && toggle(e.target.value)}>
+            <option value="">Add a table…</option>
+            {found.tables
+              .filter((t) => !t.suggested && !(t.table in picked))
+              .map((t) => (
+                <option key={t.table} value={t.table}>
+                  {t.table} ({t.matched} columns named)
+                </option>
+              ))}
+          </select>
+          <Button variant={states ? "outline" : "accent"} className="w-full" icon={<Wand2 className="h-4 w-4" aria-hidden />} onClick={suggest}
+                  disabled={busy || names.length === 0 || incomplete.length > 0 || pending !== null}>
+            {states ? "Suggest again" : `Suggest mappings for ${plural(names.length, "table")}`}
+          </Button>
         </section>
+      )}
+    </div>
+  );
+
+  // ---- the action bar ----
+  const blockers: { text: string; detail: string }[] = [];
+  if (loose.size > 0) blockers.push({ text: `${plural(loose.size, "column")} unused`, detail: `Not used by any table: ${[...loose].join(", ")}` });
+  if (required.length > 0) blockers.push({ text: `${required.length} required not filled`, detail: required.join(", ") });
+  if (conflicts.length > 0) blockers.push({ text: `rows disagree in ${conflicts.join(", ")}`, detail: "Rows with the same key differ. Change the mapping or correct the file." });
+  if (broken > 0) blockers.push({ text: `${plural(broken, "rule")} cannot run`, detail: "Fix or undo the rules marked in red." });
+  const tabButton = (id: string, label: ReactNode) => (
+    <button
+      type="button" role="tab" key={id} aria-selected={tab === id} onClick={() => setTab(id)}
+      className={cn(
+        "-mb-px flex h-9 shrink-0 items-center gap-2 border-b-2 px-3 text-body-sm font-medium transition-colors",
+        tab === id ? "border-accent-500 text-primary-900 dark:text-neutral-50" : "border-transparent text-neutral-500 hover:text-primary-900 dark:text-neutral-400 dark:hover:text-neutral-50",
+      )}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <>
+      {rail && createPortal(railContent, rail)}
+
+      {status.text && (
+        <Alert tone={status.kind === "error" ? "error" : status.kind === "ok" ? "success" : "info"} role={status.kind === "error" ? "alert" : "status"} className="mb-4">
+          {status.text}
+        </Alert>
+      )}
+
+      {!found && (
+        <Empty icon={<Upload className="h-5 w-5" aria-hidden />} title="Choose a source file">
+          Pick a CSV and name its source system. The tables it fills are suggested from its column names.
+        </Empty>
+      )}
+      {found && !states && (
+        <Empty icon={<Table2 className="h-5 w-5" aria-hidden />} title={names.length ? `${plural(names.length, "target table")} chosen` : "No target table chosen"}>
+          Confirm the tables and the rows that feed each, then suggest mappings.
+        </Empty>
       )}
 
       {states && file && (
-        <section className="card">
-          <h2>3. Review how each target column is filled</h2>
-          <p>
-            {all.length > 1
-              ? "The overview shows every table at once; each table's own view is where a rule, its source column and its settings are changed."
-              : `The picture shows which source columns fill which columns of ${all[0].table}; the table is where a rule, its source column and its settings are changed.`}
-          </p>
+        <div className="pb-24">
           {loose.size > 0 && (
-            <p className="banner warn" role="status">
-              <strong>Not used yet:</strong> {[...loose].join(", ")}. Every source column has to be used by at least one table before you
-              can save: fill a target from it, add it to a join, or add the table it belongs to.
-            </p>
+            <Alert tone="warning" className="mb-4">
+              <strong>Not used by any table:</strong> <span className="font-mono">{[...loose].join(", ")}</span>
+            </Alert>
           )}
           {all.length > 1 && (
-            <div className="pills tabs" role="tablist" aria-label="Target tables">
-              <button type="button" role="tab" aria-selected={tab === "overview"} aria-pressed={tab === "overview"} onClick={() => setTab("overview")}>
-                Overview
-              </button>
-              {all.map((s) => {
-                const toCheck = s.rows.filter(needsCheck).length;
-                const bad = requiredOf(s).length + (reportOf(s.table)?.conflicts ?? 0);
-                return (
-                  <button type="button" role="tab" key={s.table} aria-selected={tab === s.table} aria-pressed={tab === s.table} onClick={() => setTab(s.table)}>
-                    {s.table} {bad > 0 ? <span className="tag bad">{bad} blocking</span> : toCheck > 0 ? <span className="tag">{toCheck} to check</span> : null}
-                  </button>
-                );
-              })}
+            <div role="tablist" aria-label="Target tables" className="mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-edge">
+              {tabButton("overview", "Overview")}
+              {all.map((s) =>
+                tabButton(
+                  s.table,
+                  <>
+                    <span className="font-mono text-[0.8125rem]">{s.table}</span>
+                    {blocking(s) > 0 ? <Badge tone="error">{blocking(s)}</Badge> : s.rows.filter(needsCheck).length > 0 ? <Badge tone="warning">{s.rows.filter(needsCheck).length}</Badge> : null}
+                  </>,
+                ),
+              )}
             </div>
           )}
+
           {all.length > 1 && tab === "overview" && (
-            <>
-              <div className="wrap">
-                <table>
+            <div className="space-y-4">
+              <div className="card-base overflow-x-auto">
+                <table className="data">
                   <thead>
                     <tr>
                       <th scope="col">Target table</th>
-                      <th scope="col">Columns filled</th>
+                      <th scope="col">Filled</th>
                       <th scope="col">To check</th>
                       <th scope="col">Required, not filled</th>
-                      <th scope="col">Rows read</th>
-                      <th scope="col">Rows written</th>
+                      <th scope="col">Rows in</th>
+                      <th scope="col">Rows out</th>
                     </tr>
                   </thead>
                   <tbody>
                     {all.map((s) => {
                       const r = reportOf(s.table);
                       return (
-                        <tr key={s.table} className={requiredOf(s).length || r?.conflicts ? "flag" : undefined}>
-                          <td data-label="Target table" className="name">
-                            <button type="button" className="link" onClick={() => setTab(s.table)}>
+                        <tr key={s.table} className={blocking(s) ? "attention" : undefined}>
+                          <td data-label="Target table">
+                            <button type="button" className="ident font-medium hover:text-accent-700 dark:hover:text-accent-300" onClick={() => setTab(s.table)}>
                               {s.table}
                             </button>
                           </td>
-                          <td data-label="Columns filled">
-                            {s.rows.length} of {info(s.table).targets.length}
+                          <td data-label="Filled" className="tabular-nums">
+                            {s.rows.length} <span className="caption">of {info(s.table).targets.length}</span>
                           </td>
-                          <td data-label="To check">{s.rows.filter(needsCheck).length}</td>
-                          <td data-label="Required, not filled">{requiredOf(s).map((t) => t.slice(s.table.length + 1)).join(", ") || "—"}</td>
-                          <td data-label="Rows read">{r?.rows ?? s.plan.rows}</td>
-                          <td data-label="Rows written">
+                          <td data-label="To check" className="tabular-nums">{s.rows.filter(needsCheck).length}</td>
+                          <td data-label="Required, not filled" className="font-mono text-caption">
+                            {requiredOf(s).map((t) => t.slice(s.table.length + 1)).join(", ") || "—"}
+                          </td>
+                          <td data-label="Rows in" className="tabular-nums">{r?.rows ?? s.plan.rows}</td>
+                          <td data-label="Rows out" className="tabular-nums">
                             {r ? r.written : "…"}
-                            {r && r.conflicts > 0 && <div className="note">{plural(r.conflicts, "key")} with rows that disagree</div>}
-                            {r && r.blank_key > 0 && <div className="muted">{r.blank_key} left out: blank key</div>}
+                            {r && r.conflicts > 0 && <Badge tone="error" className="ml-2">{plural(r.conflicts, "key")} disagree</Badge>}
+                            {r && r.blank_key > 0 && <Badge tone="warning" className="ml-2">{r.blank_key} blank key</Badge>}
                           </td>
                         </tr>
                       );
@@ -493,15 +528,16 @@ export default function Predict({ tables, rules, writes }: Props) {
                   </tbody>
                 </table>
               </div>
-              <MappingDiagram
-                sources={found!.columns.map((c) => ({ name: c, used: used.has(c) }))}
-                targets={overviewTargets}
-                links={overviewLinks}
-                onLink={link}
-                onOpen={openTarget}
-              />
-              <p className="muted">Columns that are optional and not filled are left out of this picture; each table's own view has them.</p>
-            </>
+              <div className="card-base p-4">
+                <MappingDiagram
+                  sources={found!.columns.map((c) => ({ name: c, used: used.has(c) }))}
+                  targets={overviewTargets}
+                  links={overviewLinks}
+                  onLink={link}
+                  onOpen={openTarget}
+                />
+              </div>
+            </div>
           )}
           {all.map((s) => (
             <div key={s.table} hidden={all.length > 1 && tab !== s.table}>
@@ -512,83 +548,56 @@ export default function Predict({ tables, rules, writes }: Props) {
               />
             </div>
           ))}
-
-          <h2 className="step">4. Finish</h2>
-          <p>
-            {all.every((s) => (info(s.table).auto_approve ?? null) === null) ? (
-              <>Automatic approval is off for {all.length > 1 ? "these tables" : all[0].table}: every mapping you save waits for an admin.</>
-            ) : (
-              <>
-                On save, <strong>{autoCount}</strong> of the {filled} mappings are approved straight away: you left them as suggested, they
-                are at or above the level set for their table, and both the column name and the values support them. The other{" "}
-                <strong>{filled - autoCount - knownCount}</strong> wait for an admin
-                {knownCount > 0 && <>; {knownCount} are already approved for this source system</>}. Auto-approved mappings can be reversed
-                by an admin.
-              </>
-            )}{" "}
-            Which tables the file feeds, and which rows feed each, is saved too and always waits for an admin.
-          </p>
-          <div className="actions">
-            <button
-              className="primary" onClick={save}
-              disabled={busy || !writes || loose.size > 0 || required.length > 0 || conflicts.length > 0 || broken > 0 || filled === 0 || !report}
-            >
-              Save mappings
-            </button>
-            <button onClick={() => download(jobs)} disabled={busy || broken > 0 || filled === 0 || conflicts.length > 0}>
-              {all.length > 1 ? "Download mapped files (zip)" : "Download mapped file"}
-            </button>
-          </div>
-          <div className="actions" style={{ marginTop: 12 }}>
-            <label className="param">
-              SQL for the ETL team, reading from staging table{" "}
-              <input type="text" size={22} maxLength={120} value={staging} placeholder={stagingTable} onChange={(e) => setStaging(e.target.value)} />
-            </label>
-            <button onClick={() => downloadSql(jobs)} disabled={busy || broken > 0 || filled === 0}>
-              Download SQL
-            </button>
-          </div>
-          <p className="muted">
-            The SQL is one INSERT … SELECT per target table in generic ANSI SQL, with the same rules as the mapped file{all.length > 1 ? "s" : ""}.
-            It is a specification to review and adapt to your database, not something this site runs; the staging table is expected to hold
-            the file as loaded.
-          </p>
-          {!writes && <p className="muted">Saving is switched off on this site, so mappings can't be sent for review here. You can still download.</p>}
-          {writes && loose.size > 0 && <p className="muted">Saving waits until every source column is used. The downloads leave unused columns out.</p>}
-          {writes && required.length > 0 && <p className="muted">Saving waits until every required target column is filled. The downloads leave them out.</p>}
-          {conflicts.length > 0 && (
-            <p className="muted">
-              Rows with the same key disagree in {conflicts.join(", ")}: neither a save nor a mapped file is possible until that is fixed.
-            </p>
-          )}
-          {broken > 0 && <p className="muted">{plural(broken, "rule")} cannot run as set; fix or undo them first.</p>}
-          {codesWaiting.length > 0 && (
-            <p className="muted">Code values of {codesWaiting.join(", ")} are not translated in the downloads until you map them in the table's view.</p>
-          )}
-          {unmapped > 0 && (
-            <p className="muted">
-              {unmapped} source value{unmapped === 1 ? " has" : "s have"} no target code chosen and will be left unchanged in the downloads.
-            </p>
-          )}
-          <details>
-            <summary>The plan in words</summary>
-            <ul>
-              {all.flatMap((s) =>
-                s.rows.map((r) => (
-                  <li key={r.target}>
-                    {all.length > 1 ? r.target : r.target.slice(s.table.length + 1)} ← {describe(r)}
-                  </li>
-                )),
-              )}
+          <details className="caption mt-4">
+            <summary className="cursor-pointer">The plan in words</summary>
+            <ul className="mt-2 list-disc space-y-0.5 pl-5 font-mono">
+              {all.flatMap((s) => s.rows.map((r) => <li key={r.target}>{r.target} ← {describe(r)}</li>))}
             </ul>
           </details>
-          {all.some((s) => (info(s.table).auto_approve ?? null) !== null) && (
-            <p className="muted">
-              Levels for automatic approval:{" "}
-              {all.map((s) => `${s.table} ${info(s.table).auto_approve == null ? "off" : pct(info(s.table).auto_approve!)}`).join(", ")}.
-            </p>
-          )}
-        </section>
+
+          <div className="fixed inset-x-0 bottom-0 z-30 border-t border-edge bg-surface-card/95 backdrop-blur lg:left-80">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-6 py-3">
+              {blockers.length > 0 ? (
+                blockers.map((b) => (
+                  <span key={b.text} title={b.detail}>
+                    <Badge tone="error" dot>{b.text}</Badge>
+                  </span>
+                ))
+              ) : (
+                <>
+                  <Badge tone={report ? "success" : "neutral"} dot>{report ? "Ready to save" : "Checking…"}</Badge>
+                  <span className="caption hidden 2xl:inline">
+                    {plural(filled, "mapping")} · {autoCount} approved on save · {filled - autoCount - knownCount} wait for an admin
+                  </span>
+                </>
+              )}
+              <Help label="About saving">
+                {plural(filled, "mapping")}: {autoCount} approved on save, {filled - autoCount - knownCount} wait for an admin
+                {knownCount > 0 && `, ${knownCount} already approved`}. A suggestion left unchanged, at or above the level set for its table
+                {all.length ? ` (${all.map((s) => `${s.table} ${info(s.table).auto_approve == null ? "off" : pct(info(s.table).auto_approve!)}`).join(", ")})` : ""}{" "}
+                and supported by both name and values, is approved on save. Everything else, and the table choices, wait for an admin.
+                {codesWaiting.length > 0 && ` Code values of ${codesWaiting.join(", ")} are not translated until you map them.`}
+                {unmapped > 0 && ` ${plural(unmapped, "source value")} without a code will be left unchanged.`}
+                {!writes && " Saving is switched off on this site; downloads still work."}
+              </Help>
+              <span className="flex-1" />
+              <label className="caption flex items-center gap-1.5">
+                <span className="hidden xl:inline">Staging table</span>
+                <input type="text" className="control-sm w-40 font-mono text-caption" aria-label="Staging table the SQL reads from" maxLength={120} value={staging} placeholder={stagingTable} onChange={(e) => setStaging(e.target.value)} />
+              </label>
+              <Button size="sm" icon={<Download className="h-4 w-4" aria-hidden />} onClick={() => downloadSql(jobs)} disabled={busy || broken > 0 || filled === 0}>
+                SQL
+              </Button>
+              <Button size="sm" icon={<Download className="h-4 w-4" aria-hidden />} onClick={() => download(jobs)} disabled={busy || broken > 0 || filled === 0 || conflicts.length > 0}>
+                {all.length > 1 ? "Files (zip)" : "Mapped file"}
+              </Button>
+              <Button size="sm" variant="primary" icon={<Save className="h-4 w-4" aria-hidden />} onClick={save} loading={busy}
+                      disabled={!writes || blockers.length > 0 || filled === 0 || !report}>
+                Save mappings
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

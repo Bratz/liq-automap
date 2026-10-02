@@ -10,8 +10,14 @@ type Props = {
   onOpen?: (target: string) => void; // a target was chosen with nothing picked up: show its details
 };
 
-const ROW = 40; // px from one box to the next; the lines are drawn from these, not measured
+const ROW = 38; // px from one box to the next; the lines are drawn from these, not measured
 const BOX = 32;
+const TAG = "shrink-0 rounded-full px-1.5 text-[0.6875rem] leading-4 font-medium";
+const TAGS = {
+  plain: `${TAG} bg-accent-50 text-accent-700 dark:bg-accent-500/15 dark:text-accent-300`,
+  bad: `${TAG} bg-error-50 text-error-700 dark:bg-error-500/15 dark:text-error-300`,
+  quiet: `${TAG} border border-dashed border-edge-strong text-neutral-500 dark:text-neutral-400`,
+};
 const y = (i: number) => i * ROW + BOX / 2;
 
 /** Source columns on the left, target columns on the right, a line for every source a target is filled from. */
@@ -52,19 +58,18 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
   };
 
   return (
-    <div className="diagram-wrap">
-      {onLink && (
-        <p className="muted">
-          Drag a source column onto a target column to fill the target from it. Or select a source column, then a target column.
-          {picked && (
-            <>
-              {" "}
-              <strong>{picked}</strong> is selected: choose its target.{" "}
-              <button type="button" className="link" onClick={() => setPicked("")}>
-                Cancel
-              </button>
-            </>
-          )}
+    <div>
+      <div className="mb-1.5 grid grid-cols-[minmax(0,1fr)_minmax(72px,20%)_minmax(0,1fr)]">
+        <span className="label">Source columns</span>
+        <span />
+        <span className="label">Target columns</span>
+      </div>
+      {picked && (
+        <p className="caption mb-2">
+          <span className="ident">{picked}</span> is selected: choose its target.{" "}
+          <button type="button" className="text-accent-700 underline dark:text-accent-300" onClick={() => setPicked("")}>
+            Cancel
+          </button>
         </p>
       )}
       <div className="diagram" style={{ minHeight: height }}>
@@ -87,7 +92,7 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
                 onBlur={() => setHot("")}
               >
                 <span className="text">{s.name}</span>
-                {!s.used && <span className="tag bad">not used</span>}
+                {!s.used && <span className={TAGS.bad}>not used</span>}
               </button>
             </li>
           ))}
@@ -123,9 +128,9 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
                 onBlur={() => setHot("")}
               >
                 <span className="text">{t.label}</span>
-                {t.coded && <span className="tag">code</span>}
-                {t.constant && <span className="tag">constant</span>}
-                {!t.filled && (t.mandatory ? <span className="tag bad">required</span> : <span className="tag muted-tag">not filled</span>)}
+                {t.coded && <span className={TAGS.plain}>code</span>}
+                {t.constant && <span className={TAGS.plain}>constant</span>}
+                {!t.filled && (t.mandatory ? <span className={TAGS.bad}>required</span> : <span className={TAGS.quiet}>not filled</span>)}
               </button>
             </li>
           ))}
@@ -136,9 +141,12 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
           <line x1={drag.x0} y1={drag.y0} x2={drag.x} y2={drag.y} />
         </svg>
       )}
-      <p className="legend muted">
-        <span className="key good" /> high confidence or approved <span className="key warn" /> check it <span className="key bad" /> low
-        confidence or cannot run <span className="key info" /> changed by you
+      <p className="caption mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span><span className="key good" /> high or approved</span>
+        <span><span className="key warn" /> check</span>
+        <span><span className="key bad" /> low or cannot run</span>
+        <span><span className="key info" /> changed by you</span>
+        {onLink && <span className="ml-auto">Drag a source onto a target, or select one then the other.</span>}
       </p>
     </div>
   );
