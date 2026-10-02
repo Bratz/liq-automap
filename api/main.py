@@ -125,7 +125,11 @@ class ValuePair(BaseModel):
 
 
 class StatusUpdate(BaseModel):
-    status: Literal["pending", "approved", "rejected"]
+    status: Literal["pending", "approved", "rejected"]  # "auto_approved" is only ever set on save
+
+
+class Threshold(BaseModel):
+    auto_approve: float | None  # None = never approve automatically
 
 
 class BulkStatusUpdate(StatusUpdate):
@@ -141,10 +145,25 @@ def health():
     return {"status": "ok", "tables": len(get_mappers()), "writes": ALLOW_WRITES, "admin": bool(ADMIN_PASSWORD)}
 
 
+def _threshold(table, settings=None):
+    """The confidence from which an unchanged suggestion for this table is approved on save;
+    None = never. A table the admin has not set uses the measured default."""
+    settings = db.thresholds() if settings is None else settings
+    return settings.get(table, db.DEFAULT_THRESHOLD)
+
+
+def _system(source_system):
+    system = source_system.strip()
+    if not system:
+        raise HTTPException(422, "name the source system: suggestions and approvals are kept per source system")
+    return system
+
+
 @app.get("/api/v1/tables")
 def tables():
     """The target tables a source file can be mapped to, with each table's columns and model accuracy."""
-    return [{"table": t, "targets": m.targets,
+    settings = db.thresholds()
+    return [{"table": t, "targets": m.targets, "auto_approve": _threshold(t, settings),
              "value_accuracy": {"column": round(m.name_model.accuracy, 3), "datatype": round(m.type_model.accuracy, 3)},
              # coded target columns and the code lists they use, for the code-value step
              "coded": m.code_of,
@@ -184,16 +203,16 @@ def _checked_values(mapper, pairs, value_mappings):
 
 
 @app.post("/api/v1/predict")
-def predict(file: UploadFile, table: str):
-    """Predict against the one target table the user chose. Nothing is stored here; the file is
-    stored only when the user saves."""
-    mapper = get_mapper(table)
+def predict(file: UploadFile, table: str, source_system: str):
+    """Predict against the one target table the user chose, using what has been approved for this
+    source system. Nothing is stored here; the file is stored only when the user saves."""
+    mapper, system = get_mapper(table), _system(source_system)
     src, _ = _read_csv(file)
-    return _records(automap.suggest(mapper, src, db.load_log()))
+    return _records(automap.suggest(mapper, src, db.load_log(), system))
 
 
 @app.post("/api/v1/value-suggestions")
-def value_suggestions(file: UploadFile, table: str = Form(...), mappings: str = Form(...), source_system: str = Form("")):
+def value_suggestions(file: UploadFile, table: str = Form(...), mappings: str = Form(...), source_system: str = Form("")):  # noqa: E501
     """For every source column mapped to a coded target column: its distinct values with the target
     code each one most likely means. Nothing is stored."""
     mapper = get_mapper(table)
@@ -235,27 +254,36 @@ def export(file: UploadFile, table: str = Form(...), mappings: str = Form(...), 
 @app.post("/api/v1/mappings")
 def save_mappings(file: UploadFile, table: str = Form(...), mappings: str = Form(...),
                   source_system: str = Form(""), value_mappings: str = Form("[]")):
-    """The user's confirmed column mappings, stored as pending together with the uploaded file, and
-    their code-value choices, stored as pending crosswalks for the named source system."""
+    """The user's confirmed column mappings, stored with the uploaded file, and their code-value
+    choices, stored as pending crosswalks. A column mapping the user left as suggested, at or above
+    the table's threshold, is approved on the spot (and listed for the admin as auto-approved);
+    everything else waits for the admin. The suggestions are recomputed here, so what counts as
+    "left as suggested" does not depend on what the page sends."""
     if not ALLOW_WRITES:
         raise HTTPException(403, "saving is switched off on this deployment (LIQ_API_ALLOW_WRITES)")
-    mapper = get_mapper(table)
+    mapper, system = get_mapper(table), _system(source_system)
     src, raw = _read_csv(file)
     pairs = _checked_pairs(mapper, table, src, mappings)
     values = _checked_values(mapper, pairs, value_mappings)
-    system = source_system.strip()
-    if values and not system:
-        raise HTTPException(422, "code values are mapped per source system: name the source system")
-    added = values_added = 0
+    counts = {"added": 0, "auto_approved": 0, "pending": 0, "values_added": 0}
     if pairs:
+        suggested = automap.suggest(mapper, src, db.load_log(), system).set_index("source_column")
+        threshold = _threshold(table)
         filename = file.filename or "upload.csv"
-        rows = pd.DataFrame([p.model_dump() for p in pairs]).assign(source_file=filename)
-        added = db.add_mappings(rows, upload=(filename, raw))
+        rows = []
+        for p in pairs:
+            s = suggested.loc[p.source_column]
+            unchanged = s.target == p.target
+            auto = unchanged and threshold is not None and s.confidence >= threshold and s.basis not in automap.ONE_SIDED
+            rows.append({"source_system": system, "source_file": filename, "source_column": p.source_column, "target": p.target,
+                         "status": "auto_approved" if auto else "pending", "confidence": s.confidence if unchanged else None})
+        new = db.add_mappings(pd.DataFrame(rows), upload=(filename, raw))
+        counts.update(added=len(new), auto_approved=int((new.status == "auto_approved").sum()), pending=int((new.status == "pending").sum()))
     if values:
         rows = pd.DataFrame([(system, name, sv, tv) for _, name, sv, tv in values],
                             columns=["source_system", "code_name", "source_value", "target_value"])
-        values_added = db.add_value_mappings(rows)
-    return {"added": added, "values_added": values_added}
+        counts["values_added"] = db.add_value_mappings(rows)
+    return counts
 
 
 @app.post("/api/v1/login")
@@ -271,16 +299,10 @@ def list_mappings():
     return _records(db.load_log())
 
 
-@app.patch("/api/v1/mappings/{mapping_id}", dependencies=[Depends(require_admin)])
-def set_status(mapping_id: int, req: StatusUpdate):
-    db.set_status(pd.DataFrame({"id": [mapping_id], "status": [req.status]}))
-    return {"id": mapping_id, "status": req.status}
-
-
 @app.post("/api/v1/mappings/status", dependencies=[Depends(require_admin)])
 def set_status_bulk(req: BulkStatusUpdate):
     """The same decision for many mappings, in one transaction."""
-    db.set_status(pd.DataFrame({"id": req.ids, "status": req.status}))
+    db.set_status(req.ids, req.status)
     return {"updated": len(req.ids), "status": req.status}
 
 
@@ -290,6 +312,16 @@ def delete_mappings(req: Ids):
     that was already trained on stays in the model until the next retrain."""
     deleted, uploads = db.delete_mappings(req.ids)
     return {"deleted": deleted, "uploads_deleted": uploads}
+
+
+@app.put("/api/v1/settings/{table}", dependencies=[Depends(require_admin)])
+def set_threshold(table: str, req: Threshold):
+    """The auto-approval threshold of one target table."""
+    get_mapper(table)
+    if req.auto_approve is not None and not 0 <= req.auto_approve <= 1:
+        raise HTTPException(422, "the threshold is a confidence between 0 and 1")
+    db.set_threshold(table, req.auto_approve)
+    return {"table": table, "auto_approve": req.auto_approve}
 
 
 @app.get("/api/v1/value-mappings", dependencies=[Depends(require_admin)])

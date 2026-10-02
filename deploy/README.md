@@ -70,7 +70,9 @@ destination makes Vercel 403 every POST. The page calls the API same-origin thro
 the API needs no CORS setting.
 
 ## Switches (compose `environment:`)
-- `LIQ_API_ALLOW_WRITES=0` — users cannot save mappings (403) and the page says saving is off. As in
+- `LIQ_API_ALLOW_WRITES=0` — users cannot save mappings (403) and the page says saving is off. With
+  it on, a saved suggestion can be approved automatically (see the Admin page's levels), so on a
+  public site anyone with the URL can put a mapping into effect; an admin can reverse it. As in
   the article, users save without signing in and each save stores the whole uploaded file in the
   database for retraining, so a public deployment must stay at 0. Predictions still work.
 - `LIQ_ADMIN_PASSWORD=` — the Admin page's sign-in (review, approve/reject, retrain). Empty disables
@@ -79,6 +81,12 @@ the API needs no CORS setting.
 To change either on the live site without SSH: set the `LIQ_ADMIN_PASSWORD` repository secret, then
 run the hand-run workflow `configure-oci.yml` (tick "allow writes" to turn saving on). It rewrites
 those two lines of the VM's `.env` and restarts the API.
+
+## Database tables
+`db.py` creates any table that is missing on start-up and never alters one. Column mappings moved
+from `column_mappings` to `mapping_rules` on 2026-10-02 (per source system, with room for rules);
+the old table is left in the live database, unused, and can be dropped by hand. There is still no
+migration tool: bring in Alembic, as uc05 does, before changing a table that holds real data.
 
 ## What is public once deployed
 Anyone with the URL can upload a CSV (5 MB cap, processed in memory) and see the target column

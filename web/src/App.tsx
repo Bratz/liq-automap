@@ -50,7 +50,7 @@ export default function App() {
             <Predict tables={tables} writes={health.writes} />
           </div>
           <div hidden={page !== "admin"}>
-            <Review enabled={health.admin} visible={page === "admin"} onRetrained={setTables} />
+            <Review enabled={health.admin} visible={page === "admin"} tables={tables} onTables={setTables} />
           </div>
         </>
       )}

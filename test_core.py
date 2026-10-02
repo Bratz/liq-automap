@@ -5,6 +5,7 @@ import tempfile
 os.environ.setdefault("DATABASE_URL", "sqlite:///" + os.path.join(tempfile.mkdtemp(), "test.db").replace("\\", "/"))
 
 import pandas as pd
+import pytest
 
 import automap
 import db
@@ -12,49 +13,73 @@ from article_model import ArticleMapper
 
 
 def test_mapping_store():
-    rows = pd.DataFrame({"source_file": "f.csv", "source_column": ["a", "b"], "target": ["t.a", "t.b"]})
+    rows = pd.DataFrame({"source_system": "S1", "source_file": "f.csv", "source_column": ["a", "b"], "target": ["t.a", "t.b"],
+                         "status": ["auto_approved", "pending"], "confidence": [0.93, None]})
     upload = ("f.csv", b"a,b,unmapped\n1,x,keep\n2,,me\n")
-    assert db.add_mappings(rows, upload) == 2
+    assert len(db.add_mappings(rows, upload)) == 2
+    assert db.add_mappings(rows, upload).empty                               # re-saving does not duplicate...
+    # ...but the same header-to-target pair from another source system is its own row
+    assert len(db.add_mappings(rows.assign(source_system="S2", status="pending"), upload)) == 2
     log = db.load_log()
-    db.set_status(log[log.source_column == "a"].assign(status="approved"))
-    assert db.add_mappings(rows, upload) == 0              # re-saving does not duplicate...
-    log = db.load_log()
-    log = log[log.source_file == "f.csv"]  # test_api.py shares this database
-    assert dict(zip(log.source_column, log.status)) == {"a": "approved", "b": "pending"}  # ...or reset
-    assert ("a", "t.a", ["1", "2"]) in db.approved_samples()  # only approved rows feed retraining
-    assert not any(c == "b" for c, _, _ in db.approved_samples())
+    mine = log[(log.source_file == "f.csv") & (log.source_system == "S1")]  # test_api.py shares this database
+    assert dict(zip(mine.source_column, mine.status)) == {"a": "auto_approved", "b": "pending"}
+    assert mine.confidence.tolist()[0] == 0.93 and pd.isna(mine.confidence.tolist()[1])
+    # only mappings in effect feed retraining: auto-approved counts, pending does not
+    assert ("a", "t.a", ["1", "2"]) in db.approved_samples() and not any(c == "b" for c, _, _ in db.approved_samples())
     with db.get_engine().connect() as conn:  # the whole file is kept, unmapped columns included, once
         stored = conn.execute(db.sa.select(db.uploads.c.content).where(db.uploads.c.filename == "f.csv")).scalars().all()
     assert stored == [upload[1]]
 
     # deleting: the stored file goes only when its last mapping does
-    ids = dict(zip(log.source_column, log.id))
-    assert db.delete_mappings([ids["a"]]) == (1, 0)
-    assert db.delete_mappings([ids["b"]]) == (1, 1)
-    assert db.delete_mappings([ids["b"]]) == (0, 0) and db.delete_mappings([]) == (0, 0)
+    ids = log[log.source_file == "f.csv"].id.tolist()
+    assert db.delete_mappings(ids[:3]) == (3, 0)
+    assert db.delete_mappings(ids[3:]) == (1, 1)
+    assert db.delete_mappings(ids) == (0, 0) and db.delete_mappings([]) == (0, 0)
     with db.get_engine().connect() as conn:
         assert conn.execute(db.sa.select(db.uploads.c.id).where(db.uploads.c.filename == "f.csv")).all() == []
+
+    # per-table thresholds: unset tables are simply absent, None means never
+    db.set_threshold("t", 0.9)
+    db.set_threshold("t", None)
+    db.set_threshold("u", 0.75)
+    got = db.thresholds()
+    assert got["t"] is None and got["u"] == 0.75 and "never_set" not in got
 
 
 def test_suggest_applies_reviewer_decisions():
     tables = automap.synthetic()
     mapper = ArticleMapper().fit({"customer": tables["customer"]}, automap.SYNTHETIC_DATATYPES)
     src = pd.DataFrame({"lgl_nm": tables["customer"]["legal_name"], "onboard_dt": tables["customer"]["onboarding_date"]})
-    target = lambda log: dict(zip(*[automap.suggest(mapper, src, log)[c] for c in ("source_column", "target")]))
+    cols = ["source_system", "source_column", "target", "status"]
 
-    cols = ["source_file", "source_column", "target", "status"]
-    assert target(pd.DataFrame(columns=cols)) == {"lgl_nm": "customer.legal_name", "onboard_dt": "customer.onboarding_date"}
+    def suggest(log, system="S1"):
+        out = automap.suggest(mapper, src, pd.DataFrame(log, columns=cols), system)
+        return {r.source_column: (r.target, r.basis, r.confidence) for r in out.itertuples()}
 
-    log = pd.DataFrame([["f.csv", "ONBOARD_DT", "customer.kyc_status", "approved"],
-                        ["f.csv", "lgl_nm", "customer.legal_name", "rejected"],
-                        ["f.csv", "lgl_nm", "loan.status", "approved"]], columns=cols)   # another table: ignored
-    got = target(log)
-    assert got["onboard_dt"] == "customer.kyc_status"   # approved pair wins, header matched case-insensitively
-    assert got["lgl_nm"] not in ("customer.legal_name", "loan.status")   # rejected pair is never suggested
+    plain = suggest([])
+    assert {c: t for c, (t, _, _) in plain.items()} == {"lgl_nm": "customer.legal_name", "onboard_dt": "customer.onboarding_date"}
+
+    got = suggest([["S1", "ONBOARD_DT", "customer.kyc_status", "approved"],     # header matched case-insensitively
+                   ["S1", "lgl_nm", "customer.legal_name", "rejected"],
+                   ["S1", "lgl_nm", "loan.status", "approved"]])                # another table: ignored
+    assert got["onboard_dt"] == ("customer.kyc_status", "approved earlier", 1.0)
+    assert got["lgl_nm"][0] not in ("customer.legal_name", "loan.status")       # a rejected pair is never suggested
+    assert suggest([["S1", "onboard_dt", "customer.kyc_status", "auto_approved"]])["onboard_dt"][1] == "approved earlier"
+    assert suggest([["S1", "onboard_dt", "customer.kyc_status", "pending"]])["onboard_dt"] == plain["onboard_dt"]
+
+    # decisions made for another source system: an approval is a hint, a rejection is not carried over
+    assert suggest([["S2", "lgl_nm", "customer.legal_name", "rejected"]])["lgl_nm"][0] == "customer.legal_name"
+    same = suggest([["S2", "lgl_nm", "customer.legal_name", "approved"]])["lgl_nm"]
+    assert same[:2] == ("customer.legal_name", "approved for another source system") and same[2] >= automap.ELSEWHERE_CONFIDENCE
+    # when the model is surer of a different target than the hint is worth, the model's choice stands
+    assert plain["onboard_dt"][2] > automap.ELSEWHERE_CONFIDENCE
+    assert suggest([["S2", "onboard_dt", "customer.kyc_status", "approved"]])["onboard_dt"] == plain["onboard_dt"]
+    # an approval for this system beats one from elsewhere
+    both = suggest([["S2", "lgl_nm", "customer.tax_id", "approved"], ["S1", "lgl_nm", "customer.lei", "approved"]])
+    assert both["lgl_nm"][:2] == ("customer.lei", "approved earlier")
 
 
 def test_declared_datatypes_are_required(tmp_path):
-    import pytest
     tables = {"loan": pd.DataFrame({"loan_id": ["a"], "status": ["b"]})}
     tables["loan"].to_csv(tmp_path / "loan.csv", index=False)
     with pytest.raises(ValueError, match="missing"):

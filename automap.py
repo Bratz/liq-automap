@@ -152,23 +152,40 @@ class Mapper:
 
 NONE = "(no match)"
 VALUES_DISAGREE = 0.1  # share of a column's values below which they are said not to support the chosen target
+HEADER_SUPPORTS = 0.3  # header similarity below which the header is said not to support the chosen target
+ONE_SIDED = ("header only", "values only")  # suggestions resting on one kind of evidence: never approved automatically
 
 
-def suggest(mapper, src, log, k=3, **match_kw):
-    """One row per source column: best candidate after applying reviewer decisions.
-    log: DataFrame with source_column, target, status. Approved (header -> target) pairs win
-    outright; rejected pairs are never suggested."""
+LIVE = ("approved", "auto_approved")  # statuses that take effect
+ELSEWHERE_CONFIDENCE = 0.7  # of a mapping approved for another source system: a strong hint, below High
+
+
+def suggest(mapper, src, log, source_system="", k=3):
+    """One row per source column: the best candidate after applying reviewer decisions.
+    log: DataFrame with source_system, source_column, target, status.
+    - A header approved for THIS source system is used outright ("approved earlier").
+    - A header approved only for other systems is suggested at ELSEWHERE_CONFIDENCE, unless the
+      model itself is surer of a different target.
+    - A pair rejected for this source system is never suggested.
+    candidates: every other target in rank order, for the page's alternatives and full ranking."""
     log = log[log.target.isin(mapper.targets)]  # only decisions about this mapper's target table
-    key = log["source_column"].map(_name)
-    approved = dict(zip(key[log.status == "approved"], log.target[log.status == "approved"]))
-    rejected = set(zip(key[log.status == "rejected"], log.target[log.status == "rejected"]))
+    if "source_system" not in log:
+        log = log.assign(source_system="")
+    key, here, live = log["source_column"].map(_name), log.source_system == source_system, log.status.isin(LIVE)
+    approved = dict(zip(key[live & here], log.target[live & here]))
+    elsewhere = dict(zip(key[live & ~here], log.target[live & ~here]))
+    rejected = set(zip(key[(log.status == "rejected") & here], log.target[(log.status == "rejected") & here]))
     rows = []
-    for col, g in mapper.match(src, k=k + len(rejected), **match_kw).groupby("source_column", sort=False):
+    for col, g in mapper.match(src, k=len(mapper.targets)).groupby("source_column", sort=False):
         name = _name(col)
         dtype = g.inferred_dtype.iloc[0]
-        g = g[[(name, t) not in rejected for t in g.target]].head(k)
+        g = g[[(name, t) not in rejected for t in g.target]]
+        score_of = dict(zip(g.target, g.score))
+        hint = elsewhere.get(name)
         if name in approved:
             target, conf, basis = approved[name], 1.0, "approved earlier"
+        elif hint in score_of and (g.target.iloc[0] == hint or g.score.iloc[0] < ELSEWHERE_CONFIDENCE):
+            target, conf, basis = hint, max(ELSEWHERE_CONFIDENCE, score_of[hint]), "approved for another source system"
         elif g.empty or g.score.iloc[0] < mapper.threshold:
             target, conf, basis = NONE, 0.0 if g.empty else g.score.iloc[0], "below threshold"
         else:
@@ -176,14 +193,18 @@ def suggest(mapper, src, log, k=3, **match_kw):
             # chosen on the strength of the header while hardly any value looks like that target
             if "evidence" in g and g["evidence"].iloc[0] < VALUES_DISAGREE:
                 basis = "header only"
+            # chosen by the value network alone: the header matches nothing and no code list backs it.
+            # The network always picks some column, and is as sure about junk as about real data.
+            elif "name" in g and g["name"].iloc[0] < HEADER_SUPPORTS and g["labels"].iloc[0] < 0.5:
+                basis = "values only"
+        others = [(t, s) for t, s in zip(g.target, g.score) if t != target]
         rows.append({
             "source_column": col,
             "sample": ", ".join(_clean(src[col]).head(3)),
             "datatype": dtype,
             "target": target, "confidence": conf, "basis": basis,
-            "other_candidates": ", ".join(f"{t} ({s})" for t, s in zip(g.target, g.score) if t != target),
-            # the same alternatives as data, for the page to offer as one-click choices
-            "candidates": [{"target": t, "score": float(s)} for t, s in zip(g.target, g.score) if t != target],
+            "other_candidates": ", ".join(f"{t} ({s})" for t, s in others[:k - 1]),
+            "candidates": [{"target": t, "score": float(s)} for t, s in others],
         })
     return pd.DataFrame(rows)
 

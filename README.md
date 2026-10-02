@@ -5,7 +5,9 @@ maps to, following [this article](https://mahimarnab.medium.com/automapping-of-c
 each value becomes a row of character codes, a Keras network predicts the column it came from, and
 the majority over a column's sampled values is the prediction. A header-name model is applied on top
 for files with headers. One source file maps to one target table: the user picks the table, and
-each table has its own model. Users save their mappings; an admin signs in to approve or reject them;
+each table has its own model. Suggestions and approvals are kept per source system: a suggestion the
+user leaves unchanged, at or above the level an admin set for the table and backed by both the column
+name and the values, is approved on save and listed for the admin to spot-check; the rest waits. Users save their mappings; an admin signs in to approve or reject them;
 approved mappings, with their columns from the stored uploaded files, go back into training.
 
 | File | What it is |
@@ -14,7 +16,7 @@ approved mappings, with their columns from the stored uploaded files, go back in
 | `demo_schema.py` | The built-in demo target: an invented loan-servicing schema (10 tables, 117 columns) with seeded synthetic data |
 | `codemap.py` | Code-value mapping: matches a source column's values to a target code list's descriptions |
 | `automap.py` | Shared helpers, evaluation on simulated sources, and the earlier similarity matcher kept as a baseline to compare against (the app does not use it) |
-| `db.py` | Column mappings (`column_mappings`), code-value crosswalks per source system (`value_mappings`) and the saved uploaded files (`uploads`); `DATABASE_URL` from `.env` |
+| `db.py` | Column mappings per source system (`mapping_rules`), code-value crosswalks (`value_mappings`), per-table auto-approval levels (`table_settings`) and the saved uploaded files (`uploads`); `DATABASE_URL` from `.env` |
 | `api/main.py` | FastAPI over the same code — deployed to the OCI VM |
 | `web/` | React page (Vite + TypeScript) that calls the API — deployed to Vercel |
 | `deploy/` | Compose file, Caddy block and the deployment guide |

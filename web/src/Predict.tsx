@@ -11,17 +11,20 @@ const band = (approved: boolean, confidence: number, high: number, medium: numbe
 // Column suggestions. Measured on the demo schema (article_model.confidence_table, 315 simulated
 // columns): 100% right at 0.6 and above, 73% below. On a file with abbreviated headers everything
 // at 0.8 and above was right, with one miss at 0.77. So: High from 0.8, Low below 0.6.
-const levelOf = (r: Suggestion) => band(r.basis === "approved earlier", r.confidence, 0.8, 0.6);
+const levelOf = (r: Suggestion) => band(r.basis === APPROVED, r.confidence, 0.8, 0.6);
 // Code values: the score is how the label matched (1 exact, 0.95 a word, 0.85 initials, 0.8 a prefix, 0.7 one letter).
 const valueLevel = (v: ValueRow) => band(v.basis === "approved earlier", v.confidence, 0.8, 0.5);
 const HEADER_ONLY = "header only"; // chosen from the header while the values do not look like that target
+const VALUES_ONLY = "values only"; // chosen by the value network alone: the header matches nothing
+const APPROVED = "approved earlier"; // already approved for this source system
+const ELSEWHERE = "approved for another source system"; // a hint, not a rule
 
 type Row = Suggestion & { suggested: string }; // suggested = what the model proposed, before any edit
 type CodeRow = ValueRow & { chosen: string }; // chosen = the target code picked for this source value; "" = leave as is
 type CodeColumn = Omit<ColumnValues, "values"> & { values: CodeRow[] };
 type Status = { kind: "" | "ok" | "error"; text: string };
 // A change the user asked for while they had unsaved edits, held until they confirm or cancel.
-type Pending = { table: string } | { file: File | null } | { rerun: true };
+type Pending = { table: string } | { file: File | null } | { system: string } | { rerun: true };
 
 export default function Predict({ tables, writes }: { tables: TargetTable[]; writes: boolean }) {
   const [file, setFile] = useState<File | null>(null);
@@ -31,6 +34,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
   const [codes, setCodes] = useState<CodeColumn[] | null>(null); // null = not asked for yet (or stale)
   const [usedTable, setUsedTable] = useState(""); // the table the rows on screen were predicted for
   const [onlyCheck, setOnlyCheck] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set()); // source columns showing their full ranking
   const [status, setStatus] = useState<Status>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
   const [kept, setKept] = useState(""); // the choices as last saved or downloaded
@@ -56,18 +60,19 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
 
   const suggest = (f: File, t: string) =>
     run(async () => {
-      const got = await predict(f, t);
+      const got = await predict(f, t, system.trim());
       setRows(got.map((r) => ({ ...r, suggested: r.target })));
       setCodes(null);
       setUsedTable(t);
       setOnlyCheck(false);
+      setExpanded(new Set());
       setKept("");
       return `Suggestions ready for ${got.length} columns. Review them below.`;
     });
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!file || !table) return;
+    if (!file || !table || !system.trim()) return;
     if (dirty) setPending({ rerun: true });
     else suggest(file, table);
   };
@@ -77,12 +82,15 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
     setPending(null);
     if ("rerun" in change) return void suggest(file!, table);
     if ("table" in change) setTable(change.table);
+    else if ("system" in change) setSystem(change.system);
     else setFile(change.file);
     setRows([]);
     setCodes(null);
     setStatus({ kind: "", text: "" });
   };
   const request = (change: Pending) => (dirty ? setPending(change) : apply(change));
+  // suggestions and approvals belong to a source system, so renaming it discards what is on screen
+  const changeSystem = (value: string) => (rows.length > 0 ? request({ system: value }) : setSystem(value));
   const keepEditing = () => {
     // the file picker already shows the new file; put the one being edited back
     if (pending && "file" in pending && fileInput.current && file) {
@@ -99,7 +107,14 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
   };
 
   const edited = (r: Row) => r.target !== r.suggested;
-  const needsCheck = (r: Row) => !edited(r) && (["medium", "low"].includes(levelOf(r)) || r.basis === HEADER_ONLY);
+  const needsCheck = (r: Row) => !edited(r) && (["medium", "low"].includes(levelOf(r)) || [HEADER_ONLY, VALUES_ONLY, ELSEWHERE].includes(r.basis));
+  // what the server will do on save: left as suggested, at or above the table's threshold, and backed by both header and values
+  const threshold = used?.auto_approve ?? null;
+  const alreadyApproved = (r: Row) => !edited(r) && r.basis === APPROVED;
+  const willAutoApprove = (r: Row) =>
+    !edited(r) && ![APPROVED, HEADER_ONLY, VALUES_ONLY].includes(r.basis) && threshold !== null && r.confidence >= threshold;
+  const autoCount = rows.filter(willAutoApprove).length;
+  const knownCount = rows.filter(alreadyApproved).length;
   const sharedWith = (r: Row) => rows.filter((x) => x !== r && x.target === r.target).map((x) => x.source_column);
   const toCheck = rows.filter(needsCheck).length;
   const clashes = rows.filter((r) => sharedWith(r).length > 0).length;
@@ -136,14 +151,13 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
     setCodes(codes!.map((c, i) => (i !== ci ? c : { ...c, values: c.values.map((v, j) => (j === vi ? { ...v, chosen: value } : v)) })));
 
   const save = () => {
-    if (valuePairs.length > 0 && !system.trim())
-      return setStatus({ kind: "error", text: "Name the source system in step 1: code values are saved per source system." });
     run(async () => {
-      const { added, values_added } = await saveMappings(job(), system.trim(), valuePairs);
+      const r = await saveMappings(job(), system.trim(), valuePairs);
       setKept(choiceKey);
-      const parts = [`${added} new column mapping${added === 1 ? "" : "s"}`];
-      if (valuePairs.length > 0) parts.push(`${values_added} new code-value mapping${values_added === 1 ? "" : "s"}`);
-      return `Saved for an admin to review: ${parts.join(" and ")}. Anything already saved earlier was left as it was.`;
+      const parts = [`${r.auto_approved} column mapping${r.auto_approved === 1 ? "" : "s"} approved straight away`, `${r.pending} waiting for an admin`];
+      if (valuePairs.length > 0) parts.push(`${r.values_added} code-value mapping${r.values_added === 1 ? "" : "s"} waiting for an admin`);
+      const earlier = pairs.length - r.added;
+      return `Saved: ${parts.join(", ")}.${earlier ? ` ${earlier} had been saved before and were left as they were.` : ""}`;
     });
   };
 
@@ -181,17 +195,24 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
             <input ref={fileInput} type="file" accept=".csv" required onChange={(e) => request({ file: e.target.files?.[0] ?? null })} />
           </label>
           <label className="field">
-            Source system <small>needed to save code values</small>
-            <input type="text" value={system} maxLength={60} placeholder="e.g. CORE-BANK-A" onChange={(e) => setSystem(e.target.value)} />
+            Source system <small>suggestions and approvals are kept per system</small>
+            <input type="text" required value={system} maxLength={60} placeholder="e.g. CORE-BANK-A" onChange={(e) => changeSystem(e.target.value)} />
           </label>
-          <button className="primary" disabled={busy || !file || !table || pending !== null}>
+          <button className="primary" disabled={busy || !file || !table || !system.trim() || pending !== null}>
             Suggest mappings
           </button>
         </div>
         {pending && (
           <div className="banner warn" role="alertdialog" aria-label="Unsaved changes" style={{ marginTop: 12, marginBottom: 0 }}>
             You have changes that you haven't saved or downloaded.{" "}
-            {"rerun" in pending ? "Asking for suggestions again" : "table" in pending ? "Switching table" : "Choosing another file"} will discard
+            {"rerun" in pending
+              ? "Asking for suggestions again"
+              : "table" in pending
+                ? "Switching table"
+                : "system" in pending
+                  ? "Changing the source system"
+                  : "Choosing another file"}{" "}
+            will discard
             them.
             <div className="actions" style={{ marginTop: 8 }}>
               <button type="button" className="small danger" onClick={() => apply(pending)}>
@@ -253,7 +274,9 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
                 {shown.map(({ r, i }) => {
                   const level = levelOf(r);
                   const shared = sharedWith(r);
-                  const others = r.candidates.filter((c) => c.target !== r.target && c.score > 0);
+                  const ranked = r.candidates.filter((c) => c.target !== r.target);
+                  const open = expanded.has(r.source_column);
+                  const others = open ? ranked : ranked.filter((c) => c.score > 0).slice(0, 2);
                   return (
                     <tr key={r.source_column} className={needsCheck(r) || shared.length ? "flag" : undefined}>
                       <td data-label="Source column">
@@ -283,6 +306,8 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
                           <>
                             <span className={`badge ${level}`}>{LEVEL_LABEL[level]}</span>
                             {level !== "approved" && <span className="pct">{pct(r.confidence)}</span>}
+                            {r.basis === ELSEWHERE && <div className="note">Approved for another source system; check it holds for this one.</div>}
+                            {r.basis === VALUES_ONLY && <div className="note">Chosen from the values alone; the column name matches nothing here.</div>}
                             {r.basis === HEADER_ONLY && <div className="note">Chosen from the column name; the values look different.</div>}
                           </>
                         )}
@@ -296,6 +321,22 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
                               {column(c.target)} <span>{pct(c.score)}</span>
                             </button>
                           ))}
+                          {ranked.length > 2 && (
+                            <button
+                              type="button"
+                              className="link"
+                              aria-expanded={open}
+                              onClick={() =>
+                                setExpanded((s) => {
+                                  const next = new Set(s);
+                                  if (!next.delete(r.source_column)) next.add(r.source_column);
+                                  return next;
+                                })
+                              }
+                            >
+                              {open ? "Show fewer" : `Show all ${ranked.length}`}
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -397,9 +438,23 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
           )}
 
           <h2 className="step">4. Finish</h2>
+          <p>
+            {threshold === null ? (
+              <>Automatic approval is off for {usedTable}: every mapping you save waits for an admin.</>
+            ) : (
+              <>
+                On save, <strong>{autoCount}</strong> of the {rows.length} column mappings are approved straight away: you left them as
+                suggested, they are at or above {pct(threshold)} (the level set for {usedTable}), and both the column name and the
+                values support them. The other{" "}
+                <strong>{rows.length - autoCount - knownCount}</strong> wait for an admin
+                {knownCount > 0 && <>; {knownCount} are already approved for this source system</>}. Auto-approved mappings can be reversed
+                by an admin.
+              </>
+            )}
+          </p>
           <div className="actions">
             <button className="primary" onClick={save} disabled={busy || !writes}>
-              Save for admin review
+              Save mappings
             </button>
             <button onClick={download} disabled={busy}>
               Download mapped file

@@ -1,21 +1,24 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  deleteMappings, deleteValueMappings, getMappings, getValueMappings, login, retrain, setStatusBulk, setValueStatus, STATUSES,
+  deleteMappings, deleteValueMappings, getMappings, getValueMappings, login, retrain, setStatusBulk, setThreshold, setValueStatus, STATUSES,
 } from "./api";
-import type { Mapping, Status, TargetTable, ValueMapping } from "./api";
+import type { Mapping, MappingStatus, Status, TargetTable, ValueMapping } from "./api";
 
-type Props = { enabled: boolean; visible: boolean; onRetrained: (t: TargetTable[]) => void };
-type Filter = Status | "all";
+type Props = { enabled: boolean; visible: boolean; tables: TargetTable[]; onTables: (t: TargetTable[]) => void };
+type Filter = MappingStatus | "all";
 type Note = { kind: "" | "ok" | "error"; text: string };
-type Item = { id: number; status: Status };
+type Item = { id: number; status: MappingStatus };
 
-const LABEL: Record<Filter, string> = { pending: "Pending", approved: "Approved", rejected: "Rejected", all: "All" };
+const LABEL: Record<Filter, string> = {
+  pending: "Pending", auto_approved: "Auto-approved", approved: "Approved", rejected: "Rejected", all: "All",
+};
 
 /** One reviewable list: status filters, select-and-decide in bulk, per-row decisions, delete with a confirm step. */
 function ReviewList<T extends Item>(props: {
   title: string;
   intro: string;
   noun: string; // "mapping", "code-value mapping"
+  statuses: readonly MappingStatus[]; // the filters to offer, in order
   rows: T[];
   columns: { label: string; cell: (row: T) => string; strong?: boolean; muted?: boolean }[];
   describe: (row: T) => string; // for button labels read out by screen readers
@@ -54,7 +57,7 @@ function ReviewList<T extends Item>(props: {
       <p>{props.intro}</p>
       <div className="toolbar">
         <div className="pills" role="group" aria-label={`Filter ${noun}s by status`}>
-          {([...STATUSES, "all"] as Filter[]).map((f) => (
+          {([...props.statuses, "all"] as Filter[]).map((f) => (
             <button key={f} aria-pressed={filter === f} onClick={() => { setFilter(f); clear(); }}>
               {LABEL[f]} ({count(f)})
             </button>
@@ -158,7 +161,62 @@ function ReviewList<T extends Item>(props: {
   );
 }
 
-export default function Review({ enabled, visible, onRetrained }: Props) {
+/** Per table: the confidence from which an unchanged suggestion is approved on save. */
+function Thresholds({ tables, busy, onSet }: { tables: TargetTable[]; busy: boolean; onSet: (table: string, value: number | null) => void }) {
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const shown = (t: TargetTable) => draft[t.table] ?? (t.auto_approve == null ? "" : String(Math.round(t.auto_approve * 100)));
+  const parsed = (text: string) => (text.trim() === "" ? null : Number(text) / 100);
+  const valid = (text: string) => text.trim() === "" || (Number.isFinite(Number(text)) && Number(text) >= 0 && Number(text) <= 100);
+  return (
+    <section className="card">
+      <h2>Automatic approval</h2>
+      <p>
+        When a user saves a suggestion unchanged and its confidence is at or above the table's level, it is approved at once and listed
+        above as auto-approved for you to spot-check. Leave a level empty to switch automatic approval off for that table.
+      </p>
+      <div className="wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Target table</th>
+              <th scope="col">Approve automatically from</th>
+              <th scope="col" />
+            </tr>
+          </thead>
+          <tbody>
+            {tables.map((t) => {
+              const text = shown(t);
+              const changed = valid(text) && parsed(text) !== (t.auto_approve ?? null);
+              return (
+                <tr key={t.table}>
+                  <td className="name" data-label="Target table">
+                    {t.table}
+                  </td>
+                  <td data-label="Approve automatically from">
+                    <input
+                      type="number" min={0} max={100} step={5} inputMode="numeric" placeholder="off"
+                      aria-label={`Automatic approval level for ${t.table}, percent`}
+                      value={text}
+                      onChange={(e) => setDraft({ ...draft, [t.table]: e.target.value })}
+                    />{" "}
+                    % {!valid(text) && <span className="note">Enter 0 to 100, or leave empty for off.</span>}
+                  </td>
+                  <td>
+                    <button className="small" disabled={busy || !changed} onClick={() => { onSet(t.table, parsed(text)); setDraft(({ [t.table]: _, ...rest }) => rest); }}>
+                      Save
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+export default function Review({ enabled, visible, tables, onTables }: Props) {
   // ponytail: the token lives in memory only, so a page reload signs the admin out
   const [token, setToken] = useState("");
   const [password, setPassword] = useState("");
@@ -211,7 +269,7 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
     setNote({ kind: "", text: "Retraining… this can take a minute or more. Suggestions keep working meanwhile." });
     act(async () => {
       const t = await retrain(token);
-      onRetrained(t);
+      onTables(t);
       return `Retrained the models for ${t.length} tables. New suggestions now use the approved mappings.`;
     });
   };
@@ -248,7 +306,7 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
       </>
     );
 
-  const approved = rows.filter((r) => r.status === "approved").length;
+  const approved = rows.filter((r) => r.status === "approved" || r.status === "auto_approved").length;
   return (
     <>
       <div className="toolbar">
@@ -260,15 +318,18 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
       {banner}
       <ReviewList
         title="Saved column mappings"
-        intro="Approving a mapping makes it the suggestion whenever that source column name appears again for the same table. Rejecting it stops it being suggested."
+        intro="An approved mapping is used whenever that column name appears again from the same source system for the same table, and is offered as a hint for other systems. Auto-approved ones are already in effect: approve to confirm them, or reject to reverse them. Rejecting stops a mapping being suggested for that system."
         noun="mapping"
+        statuses={["pending", "auto_approved", "approved", "rejected"]}
         rows={rows}
         columns={[
+          { label: "Source system", cell: (m) => m.source_system },
           { label: "Source column", cell: (m) => m.source_column, strong: true },
           { label: "Target column", cell: (m) => m.target },
+          { label: "Confidence", cell: (m) => (m.confidence == null ? "changed by user" : `${Math.round(m.confidence * 100)}%`) },
           { label: "From file", cell: (m) => m.source_file, muted: true },
         ]}
-        describe={(m) => `${m.source_column} to ${m.target}`}
+        describe={(m) => `${m.source_system} ${m.source_column} to ${m.target}`}
         deleteNote="A stored file is removed too once none of its mappings are left. If the model was already retrained on an approved mapping, it keeps that until the next retrain."
         busy={busy}
         onStatus={(ids, status) =>
@@ -290,6 +351,7 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
         title="Saved code-value mappings"
         intro="Each row says what one value means in one source system. Once approved, it is the suggestion for that value in every target column that uses the same code list."
         noun="code-value mapping"
+        statuses={STATUSES}
         rows={values}
         columns={[
           { label: "Source system", cell: (m) => m.source_system },
@@ -316,11 +378,25 @@ export default function Review({ enabled, visible, onRetrained }: Props) {
         }
       />
 
+      <Thresholds
+        tables={tables}
+        busy={busy}
+        onSet={(table, value) =>
+          act(async () => {
+            const r = await setThreshold(token, table, value);
+            onTables(tables.map((t) => (t.table === table ? { ...t, auto_approve: r.auto_approve } : t)));
+            return r.auto_approve === null
+              ? `Automatic approval is now off for ${table}.`
+              : `${table}: unchanged suggestions at ${Math.round(r.auto_approve * 100)}% or above are now approved on save.`;
+          })
+        }
+      />
+
       <section className="card">
         <h2>Retrain the model</h2>
         <p>
           Approved column mappings apply straight away for the same column name. Retraining goes further: the model learns from the data of
-          the {n(approved, "approved column mapping")}, so similar columns under other names are recognised too. Code-value mappings need no
+          the {n(approved, "approved or auto-approved column mapping")}, so similar columns under other names are recognised too. Code-value mappings need no
           retraining.
         </p>
         <button className="primary" onClick={train} disabled={busy || approved === 0}>
