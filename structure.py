@@ -28,6 +28,7 @@ EXCLUSIVE = 0.1       # ...and by this much more than in any other table, to cou
 NAMES_TABLE = 0.75    # ...and from which a record-type value is said to name a table (PEN is not payment)
 LEANS = 0.3           # below MATCHED but from here up, a column still goes to the table its name is closest to
 MAX_FILTER_VALUES = 20  # a column with more distinct values than this is not offered as a row filter
+FILTER_REPEATS = 3      # ...nor one whose values do not each cover this many rows on average
 
 
 def check(spec, src):
@@ -139,12 +140,16 @@ def similarity(mappers, columns):
             for t, m in mappers.items()}
 
 
-def filter_values(src):
-    """{column: its distinct values} for the columns that could route rows: 2 to MAX_FILTER_VALUES values, none blank."""
+def filter_values(src, keep=()):
+    """{column: its distinct values} for the columns that could route rows: 2 to MAX_FILTER_VALUES
+    values, none blank, and each value on FILTER_REPEATS rows on average. Without the last test a
+    ten-row file offers every column, identifiers included, since none of them has many values.
+    keep: columns to include whatever their values (a filter already suggested or approved)."""
     out = {}
     for c in src.columns:
         v = src[c].fillna("").astype(str).str.strip()
-        if 2 <= v.nunique() <= MAX_FILTER_VALUES and (v != "").all():
+        groups = 2 <= v.nunique() <= MAX_FILTER_VALUES and (v != "").all() and v.nunique() * FILTER_REPEATS <= len(v)
+        if groups or c in keep:
             out[c] = sorted(v.unique())
     return out
 
@@ -304,8 +309,10 @@ def demo():
             pass
     found = numbered(["c1_type", "c2_type", "c1_val", "c2_val", "tier1_capital", "addr_line_1", "addr_line_2", "name"])
     assert [t["template"] for t in found] == ["c # type", "c # val", "addr line #"] and found[0]["columns"] == {1: "c1_type", 2: "c2_type"}
-    routes = filter_values(src)
-    assert routes["rec"] == ["A", "B"] and "id" not in routes                           # id has a blank: it cannot route every row
+    many = pd.concat([src] * 2, ignore_index=True)                                     # eight rows
+    routes = filter_values(many)
+    assert routes == {"rec": ["A", "B"]}              # id has a blank; name has three values in eight rows: an attribute, not a router
+    assert filter_values(src) == {} and filter_values(src, keep=["rec"]) == {"rec": ["A", "B"]}   # four rows are too few to tell
     print("ok")
 
 

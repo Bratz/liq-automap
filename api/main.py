@@ -326,9 +326,10 @@ def suggest(file: UploadFile, source_system: str = Form(...)):
     for each, and what the page needs to let the reviewer change them. Nothing is stored."""
     system = _system(source_system)
     src, _ = _read_csv(file)
-    return {"tables": structure.suggest(get_mappers(), src, db.approved_structures(system)),
-            "columns": list(src.columns), "rows": int(len(src)),
-            "filter_values": structure.filter_values(src), "numbered": structure.numbered(src.columns)}
+    found = structure.suggest(get_mappers(), src, db.approved_structures(system))
+    routing = [t["filter"]["column"] for t in found if t["filter"]]  # always offered, so the page can show what is suggested
+    return {"tables": found, "columns": list(src.columns), "rows": int(len(src)),
+            "filter_values": structure.filter_values(src, routing), "numbered": structure.numbered(src.columns)}
 
 
 @app.post("/api/v1/plan")

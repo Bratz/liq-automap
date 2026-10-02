@@ -472,6 +472,7 @@ def test_record_types_and_repeating_groups(monkeypatch):
     routes = {t["table"]: t["filter"] for t in found["tables"] if t["suggested"]}
     assert routes == {"loan": {"column": "rec_type", "values": ["LOAN"]}, "payment": {"column": "rec_type", "values": ["PAYMENT"]}}
     assert found["filter_values"]["rec_type"] == ["LOAN", "PAYMENT"]
+    assert "id" not in found["filter_values"] and "amount" not in found["filter_values"]     # identifiers and amounts route nothing
     spec = _tables(
         ("loan", copy("loan", {"loan_id": "id", "customer_id": "cust", "facility_id": "fac", "principal_amount": "amount",
                                "currency": "ccy", "start_date": "date", "status": "state"}), [], {"filter": routes["loan"]}),
