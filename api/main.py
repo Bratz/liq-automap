@@ -22,6 +22,7 @@ import codemap
 import db
 import planner
 import rules
+import sqlgen
 
 TARGET_DIR = os.environ.get("LIQ_TARGET_DIR", "target")
 MODEL_DIR = os.environ.get("LIQ_MODEL_DIR", "model")
@@ -47,10 +48,11 @@ def _train():
     if tables:
         datatypes = automap.load_datatypes(TARGET_DIR, tables)
         code_links, codes = automap.load_codes(TARGET_DIR)
+        mandatory = automap.load_mandatory(TARGET_DIR)
     else:
         tables, datatypes = automap.synthetic(), automap.SYNTHETIC_DATATYPES
-        code_links, codes = automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES
-    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes)
+        code_links, codes, mandatory = automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES, automap.SYNTHETIC_MANDATORY
+    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory)
     article_model.save_tables(mappers, MODEL_DIR)
     return mappers
 
@@ -119,7 +121,7 @@ class Assignment(BaseModel):
     """How one target column is filled: a rule over one or more source columns."""
     target: str
     rule: str = "copy"
-    sources: list[str]
+    sources: list[str] = []  # empty only for a constant
     params: dict[str, str | int | float] = {}
 
 
@@ -177,7 +179,7 @@ def tables():
     settings = db.thresholds()
     return [{"table": t, "targets": m.targets, "auto_approve": _threshold(t, settings),
              "value_accuracy": {"column": round(m.name_model.accuracy, 3), "datatype": round(m.type_model.accuracy, 3)},
-             # the rules the page can offer, and how each target writes dates and numbers
+             "mandatory": m.mandatory,  # the target columns that must be filled before saving
              # coded target columns and the code lists they use, for the code-value step
              "coded": m.code_of,
              "code_lists": {n: [{"value": v, "description": d} for v, d in entries.items()] for n, entries in m.codes.items()}}
@@ -203,10 +205,16 @@ def _checked_assignments(mapper, table, src, text):
             problem = "is filled more than once"
         elif a.rule not in rules.RULES:
             problem = f"has an unknown rule {a.rule!r}"
-        elif not a.sources or any(c not in src.columns for c in a.sources):
+        elif any(c not in src.columns for c in a.sources):
             problem = "reads a column the source file does not have"
+        elif rules.RULES[a.rule][1] == 0 and a.sources:
+            problem = "is a constant, which reads no source column"
         elif rules.RULES[a.rule][1] == 1 and len(a.sources) != 1:
             problem = f"uses {a.rule}, which reads exactly one source column"
+        elif rules.RULES[a.rule][1] is None and not a.sources:
+            problem = "joins no columns"
+        elif a.rule == "constant" and str(a.params.get("value", "")).strip() == "":
+            problem = "is a constant with no value"
         if problem is None:
             try:
                 planner.apply(a.model_dump(), src.head(5))
@@ -300,6 +308,43 @@ def export(file: UploadFile, table: str = Form(...), assignments: str = Form(...
     return Response(pd.DataFrame(out).to_csv(index=False), media_type="text/csv")
 
 
+@app.post("/api/v1/sql")
+def sql(file: UploadFile, table: str = Form(...), assignments: str = Form(...), staging_table: str = Form(...),
+        value_mappings: str = Form("[]"), source_system: str = Form("")):
+    """The mapping as one INSERT ... SELECT in generic ANSI SQL, for the ETL team to review and adapt.
+    It reads from the named staging table, which is expected to hold the file as loaded. Nothing is
+    stored, and the statement is never run here."""
+    mapper = get_mapper(table)
+    src, _ = _read_csv(file)
+    chosen = sorted(_checked_assignments(mapper, table, src, assignments), key=lambda a: mapper.targets.index(a["target"]))
+    translate = {}
+    for target, _, source_value, target_value in _checked_values(mapper, chosen, value_mappings):
+        translate.setdefault(target, {})[source_value] = target_value
+    filled = {a["target"] for a in chosen}
+    heading = [f"Source system: {source_system.strip() or '(not given)'}   Source file: {file.filename or 'upload.csv'}   Target table: {table}"]
+    for a in chosen:  # what a reviewer of the SQL should know about the data it was built from
+        misfits = planner.describe(a, src)["misfits"]
+        if misfits["count"]:
+            heading.append(f"{a['target'].split('.', 1)[1]}: {misfits['count']} of {misfits['rows']} rows in the file did not fit its rule,"
+                           f" e.g. {', '.join(repr(e) for e in misfits['examples'])}")
+        code_name = mapper.code_of.get(a["target"])
+        if code_name:  # a value that is neither translated nor already a code will not survive the cast
+            values = automap._clean(planner.apply(a, src)[0])
+            loose = sorted(set(values) - set(translate.get(a["target"], {})) - set(mapper.codes[code_name]))
+            if loose:
+                heading.append(f"{a['target'].split('.', 1)[1]}: uses code list {code_name}, and {len(loose)} values in the file have no target code"
+                               f" (e.g. {', '.join(repr(v) for v in loose[:3])}). Map them in the app, or the cast will fail on them.")
+    heading += [f"Not filled (mandatory): {t.split('.', 1)[1]}" for t in mapper.mandatory if t not in filled]
+    unused = _unused(src, chosen)
+    if unused:
+        heading.append(f"Source columns not used: {', '.join(unused)}")
+    try:
+        text = sqlgen.statement(table, chosen, mapper.datatypes, staging_table, translate, heading)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return Response(text, media_type="text/plain; charset=utf-8")
+
+
 @app.post("/api/v1/mappings")
 def save_mappings(file: UploadFile, table: str = Form(...), assignments: str = Form(...),
                   source_system: str = Form(""), value_mappings: str = Form("[]")):
@@ -317,6 +362,10 @@ def save_mappings(file: UploadFile, table: str = Form(...), assignments: str = F
     unused = _unused(src, chosen)
     if unused:
         raise HTTPException(422, f"every source column must be used somewhere; not used: {', '.join(unused[:8])}")
+    filled = {a["target"] for a in chosen}
+    empty = [t for t in mapper.mandatory if t not in filled]
+    if empty:
+        raise HTTPException(422, f"mandatory target columns are not filled: {', '.join(t.split('.', 1)[1] for t in empty[:8])}")
     counts = {"added": 0, "auto_approved": 0, "pending": 0, "values_added": 0}
     if chosen:
         suggested = {planner.key(a): a for a in planner.plan(mapper, src, db.load_log(), system)["assignments"]}

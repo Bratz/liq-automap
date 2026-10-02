@@ -160,7 +160,7 @@ def approved_samples():
             if upload_id not in files:
                 files[upload_id] = automap.read_source(content)
             src = files[upload_id]
-            if all(c in src for c in sources):
+            if sources and all(c in src for c in sources):  # a constant reads no column and teaches nothing
                 values, _ = rules.apply(rule, [src[c] for c in sources], json.loads(params))
                 out.append((sources[0] if rule == "copy" else "", target, list(automap._clean(values))))
     return out

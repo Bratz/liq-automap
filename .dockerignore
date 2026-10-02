@@ -10,3 +10,4 @@
 **/__pycache__
 !planner.py
 !rules.py
+!sqlgen.py

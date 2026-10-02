@@ -150,6 +150,20 @@ SYNTHETIC_CODE_LINKS = {
     "contact.country_code": "d_Country", "contact.primary_flag": "d_YesNo",
     "gl_entry.debit_credit": "d_DebitCredit", "gl_entry.currency": "d_Currency", "gl_entry.entry_type": "d_EntryType",
 }
+# the columns the target insists on (what a data dictionary records as NOT NULL)
+SYNTHETIC_MANDATORY = [f"{t}.{c}" for t, cols in {
+    "customer": ["customer_id", "legal_name", "customer_type", "country_code", "kyc_status"],
+    "facility": ["facility_id", "customer_id", "facility_type", "currency", "commitment_amount", "status"],
+    "loan": ["loan_id", "facility_id", "customer_id", "currency", "principal_amount", "start_date", "status"],
+    "payment": ["payment_id", "loan_id", "payment_date", "amount", "currency", "status"],
+    "rate_fixing": ["fixing_id", "loan_id", "fixing_date", "base_rate"],
+    "collateral": ["collateral_id", "facility_id", "collateral_type"],
+    "fee": ["fee_id", "facility_id", "fee_type", "amount", "currency"],
+    "covenant": ["covenant_id", "facility_id", "covenant_type"],
+    "participation": ["participation_id", "facility_id", "lender_name", "share_pct"],
+    "contact": ["contact_id", "customer_id", "last_name", "country_code", "created_on"],
+    "gl_entry": ["entry_id", "loan_id", "posting_date", "gl_account", "debit_credit", "amount", "currency"],
+}.items() for c in cols]
 # a coded column stores the number, whatever width its label had
 SCHEMA = {t: [(c, "SMALLINT" if f"{t}.{c}" in SYNTHETIC_CODE_LINKS else d) for c, d in cols] for t, cols in SCHEMA.items()}
 SYNTHETIC_DATATYPES = {f"{t}.{c}": d for t, cols in SCHEMA.items() for c, d in cols}
@@ -380,8 +394,9 @@ def write(out_dir, n=1000, seed=0):
     out.mkdir(parents=True, exist_ok=True)
     for t, df in synthetic(n, seed).items():
         df.to_csv(out / f"{t}.csv", index=False)
-    pd.DataFrame([(t, c, d, SYNTHETIC_CODE_LINKS.get(f"{t}.{c}", "")) for t, cols in SCHEMA.items() for c, d in cols],
-                 columns=["table", "column", "datatype", "code_name"]).to_csv(out / "datatypes.csv", index=False)
+    pd.DataFrame([(t, c, d, SYNTHETIC_CODE_LINKS.get(f"{t}.{c}", ""), "Y" if f"{t}.{c}" in SYNTHETIC_MANDATORY else "")
+                  for t, cols in SCHEMA.items() for c, d in cols],
+                 columns=["table", "column", "datatype", "code_name", "mandatory"]).to_csv(out / "datatypes.csv", index=False)
     pd.DataFrame([(name, value, desc) for name, entries in SYNTHETIC_CODES.items() for value, desc in entries.items()],
                  columns=["code_name", "code_value", "description"]).to_csv(out / "codes.csv", index=False)
 
@@ -404,6 +419,10 @@ def demo():
         assert all(len(v) <= 3 for v in SYNTHETIC_CODES[code_name])
     labels = synthetic(coded=False)
     assert set(labels["loan"].status) <= set(CODES["d_LoanStatus"]) and labels["loan"].loan_id.equals(tables["loan"].loan_id)
+    assert set(SYNTHETIC_MANDATORY) <= set(SYNTHETIC_DATATYPES)
+    for target in SYNTHETIC_MANDATORY:  # a mandatory column is never blank in the target data
+        t, c = target.split(".")
+        assert (tables[t][c] != "").all(), target
     print(f"{len(tables)} tables, {len(SYNTHETIC_DATATYPES)} columns, {len(SYNTHETIC_CODE_LINKS)} coded from {len(CODES)} code lists")
     for t, df in tables.items():
         print(f"  {t}: {df.shape[1]} columns   e.g. " + " | ".join(df.iloc[0].astype(str).head(5)))

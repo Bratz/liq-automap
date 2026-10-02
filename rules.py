@@ -1,4 +1,4 @@
-"""Rules that fill one target column from source columns: copy, split, join, reformat, tidy.
+"""Rules that fill one target column: copy, split, join, reformat, tidy, or a constant.
 
 Every rule takes the source columns as string Series (blank = "") and returns the output Series plus
 a boolean Series marking the rows the rule did not fit. A misfit row still gets the rule's best
@@ -36,6 +36,7 @@ RULES = {
     "join": ("join", None, ["separator"]),
     "date": ("format", 1, ["format"]),
     "number": ("format", 1, ["style"]),
+    "constant": ("constant", 0, ["value"]),  # no source column: the same value on every row
 }
 
 
@@ -60,13 +61,20 @@ def _parse_number(value, thousands, decimal):
     return (value.replace(thousands, "") if thousands else value).replace(decimal, ".")
 
 
-def apply(rule, columns, params=None):
+def apply(rule, columns, params=None, index=None):
     """(output Series, misfit Series). columns: the source columns, in order. A blank source value
-    gives a blank output and is never a misfit: emptiness is the data's business, not the rule's."""
+    gives a blank output and is never a misfit: emptiness is the data's business, not the rule's.
+    index: the rows to produce, needed only by a constant, which reads no column."""
     if rule not in RULES:
         raise ValueError(f"unknown rule: {rule}")
     params = params or {}
     cols = [c.fillna("").astype(str) for c in columns]
+    if rule == "constant":
+        if cols:
+            raise ValueError("a constant reads no source column")
+        if index is None:
+            raise ValueError("a constant needs the rows to fill")
+        return pd.Series(str(params.get("value", "")), index=index), pd.Series(False, index=index)
     if rule != "join" and len(cols) != 1:
         raise ValueError(f"{rule} takes exactly one source column")
     if not cols:
@@ -183,7 +191,9 @@ def demo():
     assert detect_number_style(["1,234.56", "12.50"]) == "1,234.56" and detect_number_style(["1.234,56"]) == "1.234,56"
     assert detect_number_style(["1234.56"]) is None and detect_number_style(["abc"]) is None
     assert detect_delimiter(["a, b, c", "d, e, f"]) == (",", 3) and detect_delimiter(["one two"]) is None
-    for rule in RULES:  # every rule runs on blanks without error and never calls a blank a misfit
+    out, misfit = apply("constant", [], {"value": "EUR"}, index=pd.RangeIndex(3))
+    assert out.tolist() == ["EUR"] * 3 and not misfit.any()
+    for rule in set(RULES) - {"constant"}:  # every rule runs on blanks without error and never calls a blank a misfit
         out, misfit = apply(rule, [S("", "")] if rule != "join" else [S("", ""), S("", "")], {"width": 3, "index": 1, "length": 2})
         assert out.tolist() == ["", ""] and not misfit.any(), rule
     print("ok")

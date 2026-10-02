@@ -53,8 +53,9 @@ def test_health_and_plan():
     assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 11, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD)}
     loan = next(t for t in client.get("/api/v1/tables").json() if t["table"] == "loan")
     assert loan["targets"] == ["loan." + c for c in LOAN.columns] and loan["value_accuracy"]["datatype"] > 0.85
+    assert "loan.loan_id" in loan["mandatory"] and "loan.booking_branch" not in loan["mandatory"]
     catalogue = client.get("/api/v1/rules").json()
-    assert {"copy", "first_word", "join", "date"} <= {r["rule"] for r in catalogue["rules"]} and "DD/MM/YYYY" in catalogue["date_formats"]
+    assert {"copy", "first_word", "join", "date", "constant"} <= {r["rule"] for r in catalogue["rules"]} and "DD/MM/YYYY" in catalogue["date_formats"]
 
     assert _plan(system=" ").status_code == 422                 # suggestions are per source system
     assert _plan(table="nope").status_code == 404
@@ -258,9 +259,22 @@ def test_code_values(monkeypatch):
     # a source system that holds labels where the target holds numbers
     labels = automap.synthetic(coded=False)["loan"].head(100)[["loan_id", "status", "currency"]]
     labels.columns = ["ref", "state", "ccy"]
-    plan = _by_target(labels, system="SYS-V")
+    full = _plan(labels, system="SYS-V").json()
+    plan = {a["target"]: a for a in full["assignments"]}
     assert plan["loan.status"]["sources"] == ["state"] and plan["loan.currency"]["sources"] == ["ccy"]   # placed by their code lists
-    assignments = json.dumps(_pick(plan.values()))
+
+    # Three columns cannot fill a loan: the target insists on four more. Saving is refused until
+    # each is given a constant, which reads no source column.
+    assert full["mandatory_unfilled"] == ["loan.facility_id", "loan.customer_id", "loan.principal_amount", "loan.start_date"]
+    short = _save(_pick(plan.values()), frame=labels, system="SYS-V")
+    assert short.status_code == 422 and "mandatory" in short.json()["detail"]
+    constants = [{"target": t, "rule": "constant", "sources": [], "params": {"value": v}} for t, v in
+                 zip(full["mandatory_unfilled"], ["FAC-000001", "C00000001", "0.00", "2024-01-01"])]
+    assert _save(_pick(plan.values()) + [{**constants[0], "params": {"value": " "}}] + constants[1:], frame=labels, system="SYS-V").status_code == 422
+    assert _save(_pick(plan.values()) + [{**constants[0], "sources": ["ref"]}] + constants[1:], frame=labels, system="SYS-V").status_code == 422
+    assignments = json.dumps(_pick(plan.values()) + constants)
+    first = _save(json.loads(assignments), frame=labels, system="SYS-V").json()
+    assert first["added"] == 7 and first["pending"] >= 4                    # what a reviewer typed always waits for the admin
 
     def suggestions(system, frame):
         r = client.post("/api/v1/value-suggestions", files=_csv(frame), data={"table": "loan", "assignments": assignments, "source_system": system})
@@ -299,10 +313,30 @@ def test_code_values(monkeypatch):
     # export: the target's columns in the target's order, chosen codes in place of source values, anything unmapped left alone
     r = client.post("/api/v1/export", files=_csv(numbers), data={"table": "loan", "assignments": assignments, "value_mappings": json.dumps(crosswalk)})
     out = pd.read_csv(io.StringIO(r.text), dtype=str)
-    assert r.status_code == 200 and list(out.columns) == ["loan_id", "currency", "status"]
+    assert r.status_code == 200 and list(out.columns) == ["loan_id", "facility_id", "customer_id", "currency", "principal_amount", "start_date", "status"]
+    assert set(out.facility_id) == {"FAC-000001"} and set(out.start_date) == {"2024-01-01"}       # the constants, on every row
     assert set(out.status[numbers.state.to_numpy() == "10"]) == {"4"} and set(out.status[numbers.state.to_numpy() == "30"]) == {"30"}
     assert out.loan_id.tolist() == numbers.ref.tolist()
 
     assert client.post("/api/v1/value-mappings/delete", json={"ids": ids}).status_code == 401
     assert client.post("/api/v1/value-mappings/delete", json={"ids": ids}, headers=auth).json() == {"deleted": 2}
     assert suggestions("SYS-W", numbers)["loan.status"]["10"]["target_value"] is None
+
+    # an approved constant comes back for this source system like any other approved rule
+    mine = [m for m in client.get("/api/v1/mappings", headers=auth).json() if m["source_system"] == "SYS-V" and m["rule"] == "constant"]
+    assert len(mine) == 4 and all(m["status"] == "pending" and m["sources"] == [] for m in mine)
+    assert client.post("/api/v1/mappings/status", json={"ids": [m["id"] for m in mine], "status": "approved"}, headers=auth).status_code == 200
+    again = _plan(labels, system="SYS-V").json()
+    kept = {a["target"]: a for a in again["assignments"]}["loan.facility_id"]
+    assert again["mandatory_unfilled"] == [] and (kept["rule"], kept["params"], kept["basis"]) == ("constant", {"value": "FAC-000001"}, "approved earlier")
+
+    # the same mapping as SQL for the ETL team: one INSERT ... SELECT from the staging table
+    def sql(staging):
+        return client.post("/api/v1/sql", files=_csv(numbers), data={
+            "table": "loan", "assignments": assignments, "staging_table": staging, "value_mappings": json.dumps(crosswalk), "source_system": "SYS-W"})
+    text = sql("stg_loans").text
+    assert "INSERT INTO loan (" in text and text.rstrip().endswith("FROM stg_loans;") and "Source system: SYS-W" in text
+    assert "WHEN '10' THEN '4'" in text and "'FAC-000001' AS facility_id" in text and 'CAST(NULLIF(TRIM(\'2024-01-01\'), \'\') AS DATE) AS start_date' in text
+    assert '"ref" AS loan_id' in text
+    assert "status: uses code list d_LoanStatus, and 3 values in the file have no target code (e.g. '30', '40', '50')" in text  # 10 and 20 are mapped
+    assert sql("stg; DROP TABLE loan").status_code == 422

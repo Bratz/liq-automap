@@ -259,6 +259,16 @@ def load_codes(target_dir):
     return links, codes
 
 
+def load_mandatory(target_dir):
+    """The target columns that must be filled: those with Y (or yes, true, 1) in the optional
+    `mandatory` column of datatypes.csv."""
+    d = pd.read_csv(Path(target_dir) / DATATYPES_FILE, dtype=str).fillna("")
+    if "mandatory" not in d:
+        return []
+    yes = d["mandatory"].str.strip().str.lower().isin(["y", "yes", "true", "1"])
+    return [f"{t.strip()}.{c.strip()}" for t, c in zip(d["table"][yes], d["column"][yes])]
+
+
 # ---- evaluation on simulated sources -------------------------------------------------
 
 def _mangle(col, rng):
@@ -323,7 +333,7 @@ def evaluate(tables, k=3, seed=0, make=Mapper, **fit_kw):
 
 # ---- built-in demo schema (demo_schema.py) and the baseline's self-check ----------------------
 
-from demo_schema import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, synthetic  # noqa: E402,F401  (re-exported)
+from demo_schema import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, SYNTHETIC_MANDATORY, synthetic  # noqa: E402,F401  (re-exported)
 
 
 def demo():

@@ -1,0 +1,145 @@
+"""The mapping as SQL: INSERT INTO target (...) SELECT ... FROM a staging table holding the file.
+
+Generic ANSI SQL, meant to be read and adjusted by the ETL team before it is run. Each rule of
+rules.py has its expression here; test_core.py runs both on the same data and compares. Where
+ANSI has no way to say something, the expression calls a function that does not exist
+(REVIEW_LAST_WORD), so the statement fails until someone replaces it, and a note says with what.
+The staging table is expected to hold the file as loaded: one text column per source column,
+named exactly as in the file.
+"""
+import re
+
+import rules
+
+_CHAR_TYPE = re.compile(r"\s*(n?var)?char|\s*text|\s*string|\s*clob", re.I)
+_MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+# date format -> where year, month and day start (1-based); the month is two digits unless given as a name
+_DATE_PARTS = {
+    "DD/MM/YYYY": (7, 4, 1), "DD-MM-YYYY": (7, 4, 1), "DD.MM.YYYY": (7, 4, 1), "MM/DD/YYYY": (7, 1, 4),
+    "YYYY/MM/DD": (1, 6, 9), "YYYYMMDD": (1, 5, 7), "DD-Mon-YYYY": (8, 4, 1), "DD Mon YYYY": (8, 4, 1),
+}
+
+
+def ident(name):
+    """A source column or staging name exactly as given, whatever characters it has."""
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def lit(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _name(name):
+    """A target table or column name: bare when it is a plain identifier, quoted otherwise."""
+    return name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) else ident(name)
+
+
+def staging_name(name):
+    """The staging table as it will appear in the statement; refused unless it is a plain, optionally
+    schema-qualified, name. It comes from a text box, so it is checked rather than escaped."""
+    name = name.strip()
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){0,2}", name):
+        raise ValueError("the staging table must be a plain name such as stg_loans or staging.loans")
+    return name
+
+
+def expression(a):
+    """(SQL text expression, [review notes]) producing what rules.apply produces for assignment a."""
+    rule, params, notes = a["rule"], a.get("params") or {}, []
+    if rule == "constant":
+        return lit(params.get("value", "")), notes
+    cols = [ident(c) for c in a["sources"]]
+    x = f"TRIM({cols[0]})"
+    if rule == "copy":
+        return cols[0], notes
+    if rule == "trim":
+        return x, notes
+    if rule in ("upper", "lower"):
+        return f"{rule.upper()}({x})", notes
+    if rule == "lpad":
+        width, fill = int(params.get("width", 0)), str(params.get("fill", "0"))[:1] or "0"
+        notes.append("LPAD is not in every dialect (SQL Server: RIGHT(REPLICATE(fill, width) + value, width)).")
+        return f"CASE WHEN {x} = '' OR CHAR_LENGTH({x}) >= {width} THEN {x} ELSE LPAD({x}, {width}, {lit(fill)}) END", notes
+    if rule == "first_word":
+        notes.append("First word: this splits on a single space; the app splits on any run of white space.")
+        return f"CASE WHEN POSITION(' ' IN {x}) = 0 THEN {x} ELSE SUBSTRING({x} FROM 1 FOR POSITION(' ' IN {x}) - 1) END", notes
+    if rule == "last_word":
+        notes.append("Last word has no ANSI form. Replace REVIEW_LAST_WORD, e.g. PostgreSQL: regexp_replace(value, '^.*\\s', '').")
+        return f"REVIEW_LAST_WORD({x})", notes
+    if rule == "middle_words":
+        notes.append("Words between the first and last have no ANSI form. Replace REVIEW_MIDDLE_WORDS, "
+                     "e.g. PostgreSQL: regexp_replace(value, '^\\S+\\s*|\\s*\\S+$', '', 'g').")
+        return f"REVIEW_MIDDLE_WORDS({x})", notes
+    if rule == "split_part":
+        delimiter, index = lit(params.get("delimiter", ",")), int(params.get("index", 1))
+        if index == 1:
+            return f"TRIM(CASE WHEN POSITION({delimiter} IN {x}) = 0 THEN {x} ELSE SUBSTRING({x} FROM 1 FOR POSITION({delimiter} IN {x}) - 1) END)", notes
+        notes.append("SPLIT_PART exists in PostgreSQL, Snowflake and DuckDB; elsewhere replace it with the dialect's own.")
+        return f"TRIM(SPLIT_PART({x}, {delimiter}, {index}))", notes
+    if rule == "substring":
+        return f"SUBSTRING({x} FROM {int(params.get('start', 1))} FOR {int(params.get('length', 1))})", notes
+    if rule == "join":
+        separator = lit(params.get("separator", " "))
+        parts = [f"COALESCE(TRIM({c}), '')" for c in cols]
+        out = parts[0]
+        for i in range(1, len(parts)):  # the separator only between two parts that both have something
+            before = " || ".join(parts[:i])
+            out += f" || CASE WHEN {parts[i]} <> '' AND ({before}) <> '' THEN {separator} ELSE '' END || {parts[i]}"
+        return out, notes
+    if rule == "date":
+        fmt = params.get("format", "YYYY-MM-DD")
+        if fmt not in _DATE_PARTS:
+            return x, notes
+        year, month, day = _DATE_PARTS[fmt]
+        mm = f"SUBSTRING({x} FROM {month} FOR 2)"
+        if "Mon" in fmt:
+            whens = " ".join(f"WHEN {lit(m)} THEN {lit(f'{i:02d}')}" for i, m in enumerate(_MONTHS, 1))
+            mm = f"CASE UPPER(SUBSTRING({x} FROM {month} FOR 3)) {whens} END"
+        notes.append(f"Date read as {fmt} by character position: assumes two-digit days and months.")
+        return f"CASE WHEN {x} = '' THEN '' ELSE SUBSTRING({x} FROM {year} FOR 4) || '-' || {mm} || '-' || SUBSTRING({x} FROM {day} FOR 2) END", notes
+    if rule == "number":
+        thousands, decimal = rules.NUMBER_STYLES.get(params.get("style"), ("", "."))
+        out = f"REPLACE({x}, {lit(thousands)}, '')" if thousands else x
+        if decimal != ".":
+            out = f"REPLACE({out}, {lit(decimal)}, '.')"
+        notes.append("REPLACE is outside core ANSI SQL, though nearly every dialect has it.")
+        return out, notes
+    raise ValueError(f"unknown rule: {rule}")
+
+
+def statement(table, assignments, datatypes, staging, translate=None, heading=()):
+    """The INSERT ... SELECT for one source file and target table.
+    assignments: in the target's column order. datatypes: {target: declared type}, for the casts.
+    translate: {target: {source value: target code}} for coded columns. heading: lines for the top comment."""
+    translate, staging = translate or {}, staging_name(staging)
+    columns, selects, notes = [], [], []
+    for a in assignments:
+        column = a["target"].split(".", 1)[1]
+        sql, found = expression(a)
+        lookup = translate.get(a["target"])
+        if lookup:
+            whens = " ".join(f"WHEN {lit(k)} THEN {lit(v)}" for k, v in lookup.items())
+            sql = f"CASE TRIM({sql}) {whens} ELSE {sql} END"
+            found.append(f"{len(lookup)} source values are translated to target codes; any other value is passed through unchanged.")
+        dtype = datatypes.get(a["target"], "")
+        if dtype and not _CHAR_TYPE.match(dtype):
+            sql = f"CAST(NULLIF(TRIM({sql}), '') AS {dtype})"  # the staging column is text; blank becomes NULL
+        columns.append(_name(column))
+        selects.append(f"    {sql} AS {_name(column)}")
+        notes += [f"{column}: {n}" for n in found]
+    lines = ["-- Generic ANSI SQL generated by the column automapper. Review before running: it has not been run",
+             "-- against your database, and the parts listed below need a decision or a dialect-specific function."]
+    lines += [f"-- {h}" for h in heading]
+    lines.append(f"-- {staging} is expected to hold the file as loaded: one text column per source column, named as in the file.")
+    if notes:
+        lines.append("--")
+        lines.append("-- Review notes:")
+        lines += [f"--   * {n}" for n in notes]
+    lines.append("")
+    lines.append(f"INSERT INTO {_name(table)} (")
+    lines.append(",\n".join(f"    {c}" for c in columns))
+    lines.append(")")
+    lines.append("SELECT")
+    lines.append(",\n".join(selects))
+    lines.append(f"FROM {staging};")
+    return "\n".join(lines) + "\n"

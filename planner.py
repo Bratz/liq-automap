@@ -58,16 +58,19 @@ def key(a):
 
 def apply(assignment, src):
     """(output, misfit) of one assignment on a source table."""
-    return rules.apply(assignment["rule"], [src[c] for c in assignment["sources"]], assignment.get("params"))
+    return rules.apply(assignment["rule"], [src[c] for c in assignment["sources"]], assignment.get("params"), index=src.index)
 
 
 def describe(assignment, src):
     """What the reviewer sees for an assignment: a few outputs, and the rows the rule did not fit."""
     out, misfit = apply(assignment, src)
     shown = out[out.str.strip() != ""]
-    first = src[assignment["sources"][0]].fillna("").astype(str)
-    return {"sample": shown.head(3).tolist(),
-            "misfits": {"count": int(misfit.sum()), "rows": int(len(src)), "examples": first[misfit].drop_duplicates().head(3).tolist()}}
+    examples = []
+    if assignment["sources"]:
+        first = src[assignment["sources"][0]].fillna("").astype(str)
+        examples = first[misfit].drop_duplicates().head(3).tolist()
+    return {"sample": shown.drop_duplicates().head(3).tolist() if not assignment["sources"] else shown.head(3).tolist(),
+            "misfits": {"count": int(misfit.sum()), "rows": int(len(src)), "examples": examples}}
 
 
 def _style(source_values):
@@ -246,4 +249,5 @@ def plan(mapper, src, log, source_system=""):
     out.sort(key=lambda a: order[a["target"]])
     ranking = {t: [{"source": c, "score": round(score[(c, t)], 3)} for c in sorted(src.columns, key=lambda c: -score[(c, t)])] for t in targets}
     return {"assignments": out, "unfilled": [t for t in targets if t not in filled],
+            "mandatory_unfilled": [t for t in getattr(mapper, "mandatory", []) if t not in filled],
             "unused": [c for c in src.columns if c not in used], "ranking": ranking}

@@ -17,8 +17,9 @@ approved mappings, with their columns from the stored uploaded files, go back in
 |---|---|
 | `article_model.py` | The article's model: character-code networks for column name and datatype, majority vote, header model |
 | `demo_schema.py` | The built-in demo target: an invented loan-servicing schema (11 tables, 130 columns) with seeded synthetic data |
-| `rules.py` | The rules a target column can be filled by: copy, tidy, split, join, date and number formats; each reports the rows it does not fit |
+| `rules.py` | The rules a target column can be filled by: copy, tidy, split, join, date and number formats, a constant; each reports the rows it does not fit |
 | `planner.py` | Builds the target-centred plan: which source column(s) and rule fill each target column |
+| `sqlgen.py` | The mapping as generic ANSI SQL (`INSERT ... SELECT` from a staging table), for the ETL team to review |
 | `codemap.py` | Code-value mapping: matches a source column's values to a target code list's descriptions |
 | `automap.py` | Shared helpers, evaluation on simulated sources, and the earlier similarity matcher kept as a baseline to compare against (the app does not use it) |
 | `db.py` | Column mappings per source system (`mapping_rules`), code-value crosswalks (`value_mappings`), per-table auto-approval levels (`table_settings`) and the saved uploaded files (`uploads`); `DATABASE_URL` from `.env` |
@@ -28,7 +29,7 @@ approved mappings, with their columns from the stored uploaded files, go back in
 
 ## Local setup
 ```bash
-pip install -r api/requirements.txt pytest==9.0.2 httpx==0.28.1
+pip install -r api/requirements.txt pytest==9.0.2 httpx==0.28.1 duckdb==1.5.6
 (cd web && npm install)
 psql -U postgres -h localhost -f bootstrap.sql    # once: creates liq_user / liq_db
 cp .env.example .env
@@ -47,7 +48,12 @@ Target data is one CSV per table, plus `datatypes.csv` (columns `table,column,da
 declared datatype of every target column; the datatype network is trained on those labels. Coded
 columns are optional: add a `code_name` column to `datatypes.csv` naming the code list a column uses,
 and a `codes.csv` (`code_name,code_value,description`) with the lists. Source values are then mapped
-to target codes per source system, and the mapped file can be downloaded with the codes translated. The API reads it from `./target` (`LIQ_TARGET_DIR`); with none
+to target codes per source system, and the mapped file can be downloaded with the codes translated.
+Mandatory columns are optional too: a `mandatory` column in `datatypes.csv` (`Y` / blank) marks the
+target columns that must be filled before a mapping can be saved; where the file has nothing for one,
+the reviewer gives it a constant. The finished mapping can be downloaded as the transformed file or as
+one `INSERT ... SELECT` in generic ANSI SQL reading from a staging table; the SQL is a specification
+for the ETL team to review, with notes on what needs a dialect-specific function, and is never run by the app. The API reads it from `./target` (`LIQ_TARGET_DIR`); with none
 there it uses the built-in demo schema (`python demo_schema.py OUT_DIR` writes it out in that same layout). The first start trains one model per table and saves them to `./model`
 (`LIQ_MODEL_DIR`); later starts load it. After changing the target data, retrain from the Admin
 page or delete `./model`.

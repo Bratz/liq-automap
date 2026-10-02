@@ -117,3 +117,85 @@ def test_header_similarity():
     assert sim("frst_nm", "first_name") > 0.6                                             # vowels dropped
     assert sim("drawn_amt", "utilized_amount") < 0.4                                      # a synonym is not an abbreviation
     assert sim("FIELD_7", "status") == 0.0
+
+
+def test_sql_agrees_with_rules():
+    """Every rule exists twice: in rules.py for the file the app produces, and in sqlgen.py for the
+    statement the ETL team runs. Both are run here on the same rows (the SQL in DuckDB) and compared."""
+    from decimal import Decimal
+
+    import duckdb
+
+    import rules
+    import sqlgen
+
+    src = pd.DataFrame({
+        "code": [" usd ", "Eur", "", "GBP"], "num": ["42", "123456", "", "7"],
+        "full name": ["James Arthur Smith", "Cher", "", "Maria Garcia"],          # a header with a space in it
+        "addr": ["12 Mill Lane, Riverton, AB1 2CD", "no commas", "", "5 Kingsway, Ashford"],
+        "ref": ["LN-2021-00012", "LN-2019-88231", "", "LN-2024-10001"],
+        "l1": ["12 Mill Lane", "5 Kingsway", "", "9 Elm Avenue"], "l2": ["", "Unit 4", "", "Flat 2"], "l3": ["Riverton", "Ashford", "", ""],
+        "d1": ["31/12/2024", "01/02/2023", "", "15/06/1999"], "d2": ["20241231", "20230201", "", "19990615"],
+        "d3": ["31-Dec-2024", "01-Feb-2023", "", "15-Jun-1999"],
+        "n1": ["1,234.56", "12.50", "", "1,000,000.00"], "n2": ["1.234,56", "12,5", "", "7"],
+        "state": ["ACTIVE", "REPAID", "", "ACTIVE"], "state2": ["ACTIVE", "LIVE", "", "REPAID"],
+    })
+    cases = [  # (rule, sources, params, declared type, code translation)
+        ("copy", ["code"], {}, "VARCHAR(10)", None), ("trim", ["code"], {}, "VARCHAR(10)", None),
+        ("upper", ["code"], {}, "CHAR(3)", None), ("lower", ["code"], {}, "CHAR(3)", None),
+        ("lpad", ["num"], {"width": 5, "fill": "0"}, "VARCHAR(10)", None),
+        ("first_word", ["full name"], {}, "VARCHAR(40)", None),
+        ("split_part", ["addr"], {"delimiter": ",", "index": 1}, "VARCHAR(80)", None),
+        ("split_part", ["addr"], {"delimiter": ",", "index": 2}, "VARCHAR(80)", None),
+        ("substring", ["ref"], {"start": 4, "length": 4}, "INTEGER", None),
+        ("join", ["l1", "l2", "l3"], {"separator": ", "}, "VARCHAR(200)", None),
+        ("date", ["d1"], {"format": "DD/MM/YYYY"}, "DATE", None), ("date", ["d2"], {"format": "YYYYMMDD"}, "DATE", None),
+        ("date", ["d3"], {"format": "DD-Mon-YYYY"}, "DATE", None),
+        ("number", ["n1"], {"style": "1,234.56"}, "DECIMAL(18,2)", None), ("number", ["n2"], {"style": "1.234,56"}, "DECIMAL(18,2)", None),
+        ("constant", [], {"value": "O'Brien & Co"}, "VARCHAR(40)", None),          # a quote in a literal
+        ("copy", ["state"], {}, "SMALLINT", {"ACTIVE": "4", "REPAID": "5"}),      # every value has a code: it can be cast
+        ("copy", ["state2"], {}, "VARCHAR(10)", {"ACTIVE": "4", "REPAID": "5"}),  # LIVE has none: passed through
+    ]
+    assignments = [{"target": f"t.c{i}", "rule": rule, "sources": sources, "params": params} for i, (rule, sources, params, _, _) in enumerate(cases)]
+    datatypes = {f"t.c{i}": dtype for i, (*_, dtype, _) in enumerate(cases)}
+    translate = {f"t.c{i}": lookup for i, (*_, lookup) in enumerate(cases) if lookup}
+    text = sqlgen.statement("t", assignments, datatypes, "stg.file_1", translate, heading=["a heading line"])
+    assert "INSERT INTO t (" in text and "FROM stg.file_1;" in text and "-- a heading line" in text and "Review notes" in text
+
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA stg")
+    con.register("frame", src)
+    con.execute("CREATE TABLE stg.file_1 AS SELECT * FROM frame")
+    con.execute("CREATE TABLE t (" + ", ".join(f"c{i} {dtype}" for i, (*_, dtype, _) in enumerate(cases)) + ")")
+    con.execute(text)
+    got = con.execute("SELECT * FROM t").df()
+    for i, (rule, sources, params, dtype, lookup) in enumerate(cases):
+        expected, _ = rules.apply(rule, [src[c] for c in sources], params, index=src.index)
+        if lookup:
+            expected = expected.str.strip().map(lookup).where(expected.str.strip().isin(list(lookup)), expected)
+        for want, have in zip(expected, got[f"c{i}"]):
+            have = "" if pd.isna(have) else have
+            if dtype.startswith("VARCHAR") or dtype.startswith("CHAR"):
+                assert have == want, (rule, sources, want, have)
+            elif want.strip() == "":
+                assert have == "", (rule, sources, want, have)                    # a blank becomes NULL in a typed column
+            elif dtype == "DATE":
+                assert str(have)[:10] == want, (rule, sources, want, have)
+            else:
+                assert Decimal(str(have)) == Decimal(want), (rule, sources, want, have)
+
+    # what ANSI cannot say fails loudly until someone replaces it, and the notes say with what
+    last = sqlgen.statement("t", [{"target": "t.c0", "rule": "last_word", "sources": ["full name"], "params": {}}], {}, "stg.file_1")
+    assert "REVIEW_LAST_WORD" in last and "Last word has no ANSI form" in last
+    with pytest.raises(duckdb.Error):
+        con.execute(last)
+    for bad in ("stg; DROP TABLE t", "a b", "", "x.y.z.w", "1abc"):               # the staging name comes from a text box
+        with pytest.raises(ValueError):
+            sqlgen.statement("t", assignments[:1], datatypes, bad)
+
+
+def test_mandatory_is_read_from_the_dictionary(tmp_path):
+    (tmp_path / "datatypes.csv").write_text("table,column,datatype\nloan,loan_id,VARCHAR(20)\n")
+    assert automap.load_mandatory(tmp_path) == []                                 # the column is optional
+    (tmp_path / "datatypes.csv").write_text("table,column,datatype,mandatory\nloan,loan_id,VARCHAR(20),Y\nloan,status,CHAR(1),\nloan,ccy,CHAR(3),yes\n")
+    assert automap.load_mandatory(tmp_path) == ["loan.loan_id", "loan.ccy"]

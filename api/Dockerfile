@@ -14,7 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     LIQ_MODEL_DIR=/app/model
 WORKDIR /app
 COPY --from=deps /install /usr/local
-COPY automap.py article_model.py codemap.py demo_schema.py db.py planner.py rules.py ./
+COPY automap.py article_model.py codemap.py demo_schema.py db.py planner.py rules.py sqlgen.py ./
 COPY api/main.py api/main.py
 # never in the image: web/ (Vercel), tests, .env, target data
 # (target data is mounted at /app/target by the compose file; without it the synthetic demo schema is used)
