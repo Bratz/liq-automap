@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { predict, saveMappings, type Suggestion, type TargetTable } from "./api";
 
 /** Split one CSV record into fields, honouring quotes. */
@@ -42,6 +42,8 @@ const levelOf = (r: Suggestion): Level =>
 
 type Row = Suggestion & { suggested: string }; // suggested = what the model proposed, before any edit
 type Status = { kind: "" | "ok" | "error"; text: string };
+// A change the user asked for while they had unsaved edits, held until they confirm or cancel.
+type Pending = { table: string } | { file: File | null } | { rerun: true };
 
 export default function Predict({ tables, writes }: { tables: TargetTable[]; writes: boolean }) {
   const [file, setFile] = useState<File | null>(null);
@@ -53,6 +55,9 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
   const [onlyCheck, setOnlyCheck] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
+  const [kept, setKept] = useState(""); // the targets as last saved or downloaded
+  const [pending, setPending] = useState<Pending | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const chosen = tables.find((t) => t.table === table);
   const used = tables.find((t) => t.table === usedTable);
@@ -70,22 +75,57 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
     }
   };
 
+  const suggest = (f: File, t: string) =>
+    run(async () => {
+      const got = await predict(f, t, header);
+      setRows(got.map((r) => ({ ...r, suggested: r.target })));
+      setUsedTable(t);
+      setHadHeader(header);
+      setOnlyCheck(false);
+      setKept("");
+      return `Suggestions ready for ${got.length} columns. Review them below, then save or download.`;
+    });
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!file || !table) return;
-    run(async () => {
-      const got = await predict(file, table, header);
-      setRows(got.map((r) => ({ ...r, suggested: r.target })));
-      setUsedTable(table);
-      setHadHeader(header);
-      setOnlyCheck(false);
-      return `Suggestions ready for ${got.length} columns. Review them below, then save or download.`;
-    });
+    if (dirty) setPending({ rerun: true });
+    else suggest(file, table);
+  };
+
+  // Changing the table or file throws the suggestions away, so with unsaved edits it asks first.
+  const apply = (change: Pending) => {
+    setPending(null);
+    if ("rerun" in change) return void suggest(file!, table);
+    if ("table" in change) setTable(change.table);
+    else setFile(change.file);
+    setRows([]);
+    setStatus({ kind: "", text: "" });
+  };
+  const request = (change: Pending) => (dirty ? setPending(change) : apply(change));
+  const keepEditing = () => {
+    // the file picker already shows the new file; put the one being edited back
+    if (pending && "file" in pending && fileInput.current && file) {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      fileInput.current.files = dt.files;
+    }
+    setPending(null);
   };
 
   const setTarget = (i: number, target: string) => setRows(rows.map((x, j) => (j === i ? { ...x, target } : x)));
 
   const edited = (r: Row) => r.target !== r.suggested;
+  const targetsKey = rows.map((r) => r.target).join("|");
+  const editedCount = rows.filter(edited).length;
+  const dirty = editedCount > 0 && targetsKey !== kept; // edits that were neither saved nor downloaded
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault(); // browser's own "leave site?" prompt
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
   const needsCheck = (r: Row) => !edited(r) && ["medium", "low"].includes(levelOf(r));
   const sharedWith = (r: Row) => rows.filter((x) => x !== r && x.target === r.target).map((x) => x.source_column);
   const toCheck = rows.filter(needsCheck).length;
@@ -97,6 +137,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
       const pairs = rows.map(({ source_column, target }) => ({ source_column, target }));
       const { added } = await saveMappings(file!, usedTable, hadHeader, pairs);
       const already = pairs.length - added;
+      setKept(targetsKey);
       return `Saved ${added} mapping${added === 1 ? "" : "s"} for an admin to review${already ? ` (${already} were already saved)` : ""}.`;
     });
 
@@ -107,6 +148,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
     a.download = `mapped_${file!.name}`;
     a.click();
     URL.revokeObjectURL(a.href);
+    setKept(targetsKey);
     setStatus({ kind: "ok", text: `Downloaded mapped_${file!.name} with the target column names as headers.` });
   };
 
@@ -118,7 +160,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
         <div className="fields">
           <label className="field">
             Target table
-            <select required value={table} onChange={(e) => { setTable(e.target.value); setRows([]); }}>
+            <select required value={table} onChange={(e) => request({ table: e.target.value })}>
               <option value="">Choose a table…</option>
               {tables.map((t) => (
                 <option key={t.table} value={t.table}>
@@ -129,15 +171,30 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
           </label>
           <label className="field">
             Source file <small>CSV, up to 5 MB</small>
-            <input type="file" accept=".csv" required onChange={(e) => { setFile(e.target.files?.[0] ?? null); setRows([]); }} />
+            <input ref={fileInput} type="file" accept=".csv" required onChange={(e) => request({ file: e.target.files?.[0] ?? null })} />
           </label>
           <label className="check">
             <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> First row contains column names
           </label>
-          <button className="primary" disabled={busy || !file || !table}>
+          <button className="primary" disabled={busy || !file || !table || pending !== null}>
             Suggest mappings
           </button>
         </div>
+        {pending && (
+          <div className="banner warn" role="alertdialog" aria-label="Unsaved changes" style={{ marginTop: 12, marginBottom: 0 }}>
+            You changed {editedCount} target{editedCount === 1 ? "" : "s"} and haven't saved or downloaded the result.{" "}
+            {"rerun" in pending ? "Asking for suggestions again" : "table" in pending ? "Switching table" : "Choosing another file"} will discard{" "}
+            {editedCount === 1 ? "that change" : "those changes"}.
+            <div className="actions" style={{ marginTop: 8 }}>
+              <button type="button" className="small danger" onClick={() => apply(pending)}>
+                Discard changes
+              </button>
+              <button type="button" className="small" onClick={keepEditing}>
+                Keep editing
+              </button>
+            </div>
+          </div>
+        )}
         {chosen && (
           <details>
             <summary>How reliable are suggestions for “{chosen.table}”?</summary>
