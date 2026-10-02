@@ -1,0 +1,61 @@
+# ============================================================================
+# Change the live site's switches, run by hand (Actions → Configure live site → Run workflow).
+# It rewrites two lines of deploy/oci/.env on the VM and restarts the API; the database password in
+# that file is left as it is. The trained models are kept, so the restart takes seconds.
+#
+#   Saving  — LIQ_API_ALLOW_WRITES. On means anyone with the URL can save mappings, and each save
+#             stores the uploaded file (up to 5 MB) in the database. There is no user sign-in.
+#   Admin   — LIQ_ADMIN_PASSWORD, taken from the repository secret of the same name. An empty or
+#             missing secret disables admin sign-in.
+# ============================================================================
+name: Configure live site
+
+on:
+  workflow_dispatch:
+    inputs:
+      allow_writes:
+        description: "Let users save mappings (stores uploaded files)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  configure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: SSH into VM and apply
+        uses: appleboy/ssh-action@v1
+        env:
+          LIQ_ADMIN_PASSWORD: ${{ secrets.LIQ_ADMIN_PASSWORD }}
+          ALLOW_WRITES: ${{ inputs.allow_writes && '1' || '0' }}
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          envs: LIQ_ADMIN_PASSWORD,ALLOW_WRITES
+          command_timeout: 15m
+          script: |
+            set -e
+            cd ~/liq-automap/deploy/oci
+            test -f .env || { echo "deploy/oci/.env missing: run the one-time setup first"; exit 1; }
+            # The value is written single-quoted so Compose reads it literally.
+            case "$LIQ_ADMIN_PASSWORD" in *"'"*) echo "LIQ_ADMIN_PASSWORD must not contain a single quote"; exit 1;; esac
+            ( umask 077
+              grep -v -E '^(LIQ_API_ALLOW_WRITES|LIQ_ADMIN_PASSWORD)=' .env > .env.new
+              printf "LIQ_API_ALLOW_WRITES=%s\nLIQ_ADMIN_PASSWORD='%s'\n" "$ALLOW_WRITES" "$LIQ_ADMIN_PASSWORD" >> .env.new
+              mv .env.new .env )
+            sudo docker compose up -d
+            for i in $(seq 150); do
+              if out=$(sudo docker compose exec -T liq-api python -c \
+                "import urllib.request; print(urllib.request.urlopen('http://localhost:8070/api/v1/health', timeout=3).read().decode())" 2>/dev/null); then
+                echo "live settings: $out"
+                exit 0
+              fi
+              sleep 2
+            done
+            sudo docker compose logs --tail 60 liq-api
+            exit 1

@@ -76,6 +76,10 @@ the API needs no CORS setting.
 - `LIQ_ADMIN_PASSWORD=` — the Admin page's sign-in (review, approve/reject, retrain). Empty disables
   it. It is one shared password with no attempt limiting: make it long and random.
 
+To change either on the live site without SSH: set the `LIQ_ADMIN_PASSWORD` repository secret, then
+run the hand-run workflow `configure-oci.yml` (tick "allow writes" to turn saving on). It rewrites
+those two lines of the VM's `.env` and restarts the API.
+
 ## What is public once deployed
 Anyone with the URL can upload a CSV (5 MB cap, processed in memory) and see the target column
 names. Saved mappings are visible only after admin sign-in; the stored files are not served by the
