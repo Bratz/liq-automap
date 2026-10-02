@@ -20,3 +20,5 @@ deploy/oci/target/
 
 # Trained model: rebuilt from the target data, never committed
 /model/
+
+.vercel

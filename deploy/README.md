@@ -1,6 +1,11 @@
 # Deploying the LIQ automapper (OCI VM + Vercel)
 
-**Status: scaffolding only — nothing is deployed yet.** Same shape as uc05-liquidity-demo.
+**Status (2026-10-02): the page is live at https://liq-automap.vercel.app; the API is not deployed
+yet**, so the page reports that it cannot reach the API. Same shape as uc05-liquidity-demo.
+
+The VM cannot be reached over SSH from the development machine, so the one-time VM steps below are
+also available as a hand-run workflow, `.github/workflows/bootstrap-oci.yml`, which runs them from
+a GitHub runner once the `VM_HOST`, `VM_USER` and `VM_SSH_KEY` secrets are set.
 
 ```
 Browser ─▶ Vercel (React, web/)   ── rewrite /api/* ─▶ https://liq.161-33-9-182.sslip.io
@@ -52,8 +57,10 @@ docs-only pushes don't trigger it. Secrets: `VM_HOST`, `VM_USER`, `VM_SSH_KEY` �
 set the deploy job is skipped. It never copies target data and never touches the Caddyfile.
 
 ## Vercel
-Import the repo, **Root Directory `web/`**. Vercel detects Vite: build `npm run build`, output
-`dist`. No environment variables. `web/vercel.json` rewrites `/api/*` to the VM's **HTTPS** host — an `http://`
+Project `liq-automap`, **Root Directory `web/`**, preset Vite (build `npm run build`, output
+`dist`), no environment variables. The first deployment was made with `npx vercel@latest --prod`
+from the repo root; pushes will deploy by themselves once Vercel's GitHub app is given access to
+this private repository and the project is connected to it. `web/vercel.json` rewrites `/api/*` to the VM's **HTTPS** host — an `http://`
 destination makes Vercel 403 every POST. The page calls the API same-origin through that rewrite, so
 the API needs no CORS setting.
 

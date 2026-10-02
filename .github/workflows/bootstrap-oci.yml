@@ -1,0 +1,89 @@
+# ============================================================================
+# One-time setup of the OCI VM, run by hand (Actions → One-time OCI VM setup → Run workflow).
+# It exists because the VM cannot be reached over SSH from the development machine; this does the
+# steps in deploy/README.md from a GitHub runner instead. Safe to re-run: every step is skipped
+# if already done.
+#
+# Needs the same repository secrets as deploy-oci.yml: VM_HOST, VM_USER, VM_SSH_KEY.
+# Optional secret LIQ_ADMIN_PASSWORD: written into the VM's .env when that file is first created
+# (empty = admin sign-in disabled). The database password is generated on the VM and never leaves it.
+#
+# First run stops after creating a read-only deploy key on the VM and printing its PUBLIC half.
+# Add that as a deploy key on this repository, then run again.
+#
+# It never touches the Caddyfile: the site block goes into vam-portal's repository
+# (deploy/oci/Caddyfile.liq), as uc05's did, once liq-api is running.
+# ============================================================================
+name: One-time OCI VM setup
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-oci  # never alongside a deploy
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: SSH into VM and set up
+        uses: appleboy/ssh-action@v1
+        env:
+          LIQ_ADMIN_PASSWORD: ${{ secrets.LIQ_ADMIN_PASSWORD }}
+          REPO: ${{ github.repository }}
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          envs: LIQ_ADMIN_PASSWORD,REPO
+          command_timeout: 50m
+          script: |
+            set -e
+            # 1. Read-only deploy key: the repository is private.
+            [ -f ~/.ssh/liq_deploy ] || ssh-keygen -q -t ed25519 -N "" -C liq-automap-deploy -f ~/.ssh/liq_deploy
+            export GIT_SSH_COMMAND="ssh -i ~/.ssh/liq_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+            if ! git ls-remote "git@github.com:$REPO.git" HEAD > /dev/null 2>&1; then
+              echo "The deploy key is not on the repository yet. Add this PUBLIC key as a read-only deploy key, then re-run:"
+              cat ~/.ssh/liq_deploy.pub
+              exit 1
+            fi
+
+            # 2. Clone.
+            [ -d ~/liq-automap/.git ] || git clone "git@github.com:$REPO.git" ~/liq-automap
+            cd ~/liq-automap
+            git pull --ff-only origin main
+            cd deploy/oci
+
+            # 3. .env, once. Saving stays off: the API is public and users save without signing in.
+            if [ ! -f .env ]; then
+              ( umask 077; printf 'LIQ_DB_PASSWORD=%s\nLIQ_API_ALLOW_WRITES=0\nLIQ_ADMIN_PASSWORD=%s\n' \
+                  "$(openssl rand -hex 24)" "$LIQ_ADMIN_PASSWORD" > .env )
+              echo "created deploy/oci/.env"
+            fi
+            mkdir -p target  # empty = the synthetic demo schema
+
+            # 4. The image carries TensorFlow; this disk has been filled before (vam-portal's lesson).
+            free_gb=$(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9)
+            echo "free disk for docker: ${free_gb}G"
+            [ "$free_gb" -ge 10 ] || { echo "less than 10G free: not building"; exit 1; }
+
+            # 5. Build and start: db -> api (creates its tables, trains the models, then answers).
+            sudo docker builder prune -af --filter until=48h
+            sudo docker compose up -d --build
+            sudo docker image prune -f
+            sudo docker builder prune -af --filter until=48h
+            for i in $(seq 300); do
+              if sudo docker compose exec -T liq-api python -c \
+                "import urllib.request; print(urllib.request.urlopen('http://localhost:8070/api/v1/health', timeout=3).read().decode())"; then
+                echo "liq-api healthy"
+                echo "containers on oci_default (caddy and liq-api must both be listed):"
+                sudo docker network inspect oci_default --format '{{range .Containers}}{{.Name}} {{end}}'
+                df -h /var/lib/docker | tail -1
+                exit 0
+              fi
+              sleep 2
+            done
+            sudo docker compose logs --tail 80 liq-api
+            exit 1
