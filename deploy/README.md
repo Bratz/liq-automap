@@ -2,9 +2,10 @@
 
 **Status: live since 2026-10-02** — https://liq-automap.vercel.app, API at
 https://liq.161-33-9-182.sslip.io. It serves the synthetic demo schema (no target data mounted),
-with saving off and admin sign-in disabled. Same shape as uc05-liquidity-demo. Pushes to `main`
-redeploy the API; the page redeploys by itself only once Vercel's GitHub app has access to this
-repository (until then: `npx vercel@latest --prod` from the repo root).
+with saving on and admin sign-in enabled (see *Switches*). Same shape as uc05-liquidity-demo. Every
+push to `main` redeploys both: the API through `deploy-oci.yml`, the page through Vercel's GitHub
+integration (connected 2026-10-02). They run side by side, so a page change must tolerate the
+previous API for a few minutes.
 
 The VM cannot be reached over SSH from the development machine, so the one-time VM steps below were
 run from GitHub runners instead: `bootstrap-oci.yml` (deploy key, clone, `.env`, first build) and
@@ -63,9 +64,8 @@ set the deploy job is skipped. It never copies target data and never touches the
 
 ## Vercel
 Project `liq-automap`, **Root Directory `web/`**, preset Vite (build `npm run build`, output
-`dist`), no environment variables. The first deployment was made with `npx vercel@latest --prod`
-from the repo root; pushes will deploy by themselves once Vercel's GitHub app is given access to
-this private repository and the project is connected to it. `web/vercel.json` rewrites `/api/*` to the VM's **HTTPS** host — an `http://`
+`dist`), no environment variables. The project is connected to this repository, so pushes deploy by themselves;
+`npx vercel@latest --prod` from the repo root deploys by hand. `web/vercel.json` rewrites `/api/*` to the VM's **HTTPS** host — an `http://`
 destination makes Vercel 403 every POST. The page calls the API same-origin through that rewrite, so
 the API needs no CORS setting.
 
