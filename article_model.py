@@ -23,24 +23,25 @@ import joblib
 import keras
 import numpy as np
 import pandas as pd
-from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder, StandardScaler
 
 import automap
 import codemap
-from automap import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, _clean, _name
+from automap import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, _clean, _name, header_similarity
 
 TRAIN_VALUES = 500    # values taken from each target column for training
 PREDICT_VALUES = 300  # article: predict on the first/random 100~500 records of a column
 EPOCHS = 30
 # Most the header-name model can count for. Its actual weight for a column is this times the best
-# similarity that column's header has to any known name: an exact header match gets the full weight
-# and settles lookalike columns (outstanding_amount vs principal_amount), while a cryptic header
-# counts for almost nothing, so the vote share alone sets the confidence. Hand-set; measured on
-# simulated sources of the demo schema (top-1 0.96-0.97), whose headers derive from the true
-# names, so real sources will get less from headers than that.
-W_HEADER = 0.7
+# similarity that column's header has to any known name: a header that clearly names a target
+# decides, a cryptic one counts for almost nothing and the values decide. Source files always have
+# headers, and values cannot tell lookalike columns apart (signing_date / effective_date), so the
+# header leads. Hand-set, from measurements on the demo schema at 0.7 / 0.8 / 0.9 / 1.0:
+# simulated sources 0.95-0.97 / 0.98-1.00 / 0.99-1.00 / 0.99-1.00 top-1, and a facility file with
+# abbreviated headers 11 / 11 / 12 / 13 of 14. Not 1.0: the values would then count for nothing
+# under an exactly matching header. automap.suggest flags a header-led choice the values contradict.
+W_HEADER = 0.9
 
 
 def encode(values, m):
@@ -109,16 +110,16 @@ class ArticleMapper:
                 known.append((_name(header), target))
         self.name_model = CharModel().fit(values, names)
         self.type_model = CharModel().fit(values, [dtype_of[n] for n in names])
-        # header-name model: closeness to the names already known for each target
-        self.known_targets = [t for _, t in known]
-        self.header_vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 3))
-        self.known_names = self.header_vec.fit_transform(n for n, _ in known)
+        # header-name model: the names known for each target (its own, plus approved source headers)
+        self.known = known
         return self
 
     def _header_scores(self, col):
-        sim = (self.header_vec.transform([_name(col)]) @ self.known_names.T).toarray()[0]
-        best = pd.Series(sim).groupby(self.known_targets).max()
-        return best.reindex(self.name_model.encoder.classes_, fill_value=0).to_numpy()
+        """Per target: the best similarity of this source header to any name known for it."""
+        name, best = _name(col), {}
+        for known_name, target in self.known:
+            best[target] = max(best.get(target, 0.0), header_similarity(name, known_name))
+        return np.array([best.get(t, 0.0) for t in self.name_model.encoder.classes_])
 
     def _code_evidence(self, values):
         """Per target: the share of the column's values that are labels of that target's code list.
@@ -127,7 +128,7 @@ class ArticleMapper:
         share = {name: codemap.coverage(values, entries) for name, entries in self.codes.items()}
         return np.array([share.get(self.code_of.get(t), 0.0) for t in self.name_model.encoder.classes_])
 
-    def match(self, src, k=3, use_headers=True):
+    def match(self, src, k=3):
         """One row per (source column, rank), same shape as automap.Mapper.match."""
         classes = self.name_model.encoder.classes_
         rows = []
@@ -135,12 +136,12 @@ class ArticleMapper:
             v = _clean(src[col])
             v = list(v.sample(min(len(v), PREDICT_VALUES), random_state=0))
             votes = self.name_model.votes(v)
-            name = self._header_scores(col) if use_headers else np.zeros(len(classes))
+            name = self._header_scores(col)
             labels = self._code_evidence(v)
             # The more of the column is labels of some code list, the less the vote counts: the value
             # network was trained on code numbers and votes confidently and wrongly on ACTIVE or USD.
             evidence = (1 - labels.max()) * votes + labels
-            w = W_HEADER * name.max()  # 0 without headers: name is all zeros
+            w = W_HEADER * name.max()
             score = (1 - w) * evidence + w * name
             type_votes = self.type_model.votes(v)
             dtype = self.type_model.encoder.classes_[type_votes.argmax()] if v else "empty"
@@ -149,7 +150,7 @@ class ArticleMapper:
                     "source_column": col, "inferred_dtype": dtype, "rank": rank,
                     "target": classes[j], "score": round(float(score[j]), 3),
                     "votes": round(float(votes[j]), 2), "name": round(float(name[j]), 2),
-                    "labels": round(float(labels[j]), 2),
+                    "labels": round(float(labels[j]), 2), "evidence": round(float(evidence[j]), 2),
                     "no_match": False,
                 })
         return pd.DataFrame(rows)
@@ -176,6 +177,8 @@ class ArticleMapper:
         vars(self).update(state)
         vars(self).setdefault("code_of", {})  # models saved before code lists existed
         vars(self).setdefault("codes", {})
+        # models saved when the header model was a TF-IDF matrix: fall back to the targets' own names
+        vars(self).setdefault("known", [(_name(t.split(".", 1)[1]), t) for t in self.targets])
         return self
 
 
@@ -207,6 +210,27 @@ def evaluate(tables, datatypes, k=3, seed=0, code_links=None, codes=None):
     return {"columns": n, "top1": top1 / n, f"top{k}": topk / n}
 
 
+def confidence_table(tables, datatypes, code_links=None, codes=None, seeds=(0, 1, 2)):
+    """How often the top suggestion is right, by its confidence, on simulated sources: the paper's
+    rejection curve, used to decide where High / Medium / Low start. Returns [(confidence, correct)]."""
+    points = []
+    for seed in seeds:
+        train, sources = automap.simulate(tables, seed)
+        for (t, df), (src, truth) in zip(train.items(), sources):
+            out = ArticleMapper().fit({t: df}, datatypes, (), code_links, codes).match(src, k=1)
+            points += [(s, tgt == truth[c]) for c, tgt, s in zip(out.source_column, out.target, out.score) if truth[c] is not None]
+    points.sort(reverse=True)
+    print(f"confidence of the top suggestion vs how often it is right ({len(points)} columns, simulated sources):")
+    for lo, hi in ((0.9, 1.01), (0.8, 0.9), (0.7, 0.8), (0.6, 0.7), (0.5, 0.6), (0.0, 0.5)):
+        band = [ok for s, ok in points if lo <= s < hi]
+        if band:
+            print(f"  {lo:.1f}-{min(hi, 1.0):.1f}: {len(band):4d} columns, {sum(band) / len(band):.0%} right")
+    for cut in (0.9, 0.8, 0.7, 0.6, 0.5):
+        kept = [ok for s, ok in points if s >= cut]
+        print(f"  at or above {cut:.1f}: {len(kept) / len(points):.0%} of columns, {sum(kept) / max(len(kept), 1):.0%} right")
+    return points
+
+
 def _show(title, res):
     print(title)
     for key, v in res.items():
@@ -220,26 +244,34 @@ def demo():
         print(f"{t}: per-value accuracy on held-out values: column name {m.name_model.accuracy:.2f}, datatype {m.type_model.accuracy:.2f}")
         assert m.type_model.accuracy > 0.85, (t, m.type_model.accuracy)
 
-    # a clean copy of a target table must map back to itself, with and without headers
+    # a clean copy of a target table maps back to itself
     m = mappers["loan"]
     loan = tables["loan"].sample(200, random_state=1)
     out = m.match(loan, k=1)
     hits = (out.target == "loan." + out.source_column).mean()
-    blind = m.match(loan.set_axis([f"col_{i}" for i in range(loan.shape[1])], axis=1), k=1, use_headers=False)
-    blind_hits = (blind.target.to_numpy() == ("loan." + loan.columns).to_numpy()).mean()
-    print(f"clean loan table mapped back to itself: {hits:.2f} with headers, {blind_hits:.2f} without")
-    # Without headers, lookalikes get confused: dates and amounts, and above all coded columns, which
-    # all hold small numbers (0.71 on the demo schema since its coded columns became numeric).
-    assert hits == 1 and blind_hits >= 0.6, (hits, blind_hits)
+    print(f"clean loan table mapped back to itself: {hits:.2f}")
+    assert hits == 1, hits
 
-    # A source that holds labels (ACTIVE, USD, Y) where the target holds code numbers: the value
-    # network has never seen those labels, so coded columns are placed by their code lists.
+    # A source that holds labels (ACTIVE, USD, Y) where the target holds code numbers, under headers
+    # that say nothing: the value network has never seen those labels, so the code lists place them.
     src = automap.synthetic(coded=False)["loan"].sample(200, random_state=1)
     coded = [c for c in src.columns if f"loan.{c}" in SYNTHETIC_CODE_LINKS]
-    blind = m.match(src[coded].set_axis([f"col_{i}" for i in range(len(coded))], axis=1), k=1, use_headers=False)
+    blind = m.match(src[coded].set_axis([f"field_{i}" for i in range(len(coded))], axis=1), k=1)
     label_hits = (blind.target.to_numpy() == np.array(["loan." + c for c in coded])).mean()
-    print(f"loan's {len(coded)} coded columns, source holding labels, no headers: {label_hits:.2f} placed by code list")
+    print(f"loan's {len(coded)} coded columns, source holding labels, meaningless headers: {label_hits:.2f} placed by code list")
     assert label_hits >= 0.8, label_hits
+
+    # Abbreviated headers of the kind a real extract has, on a facility file that holds labels.
+    # drawn/undrawn are synonyms of utilized/available, not abbreviations: only the values can place those.
+    headers = {"facility_id": "fac_ref", "customer_id": "cust_no", "facility_type": "fac_type", "currency": "ccy",
+               "commitment_amount": "commit_amt", "utilized_amount": "drawn_amt", "available_amount": "undrawn_amt",
+               "signing_date": "sign_dt", "effective_date": "eff_dt", "maturity_date": "mat_dt", "margin_bps": "margin",
+               "agent_bank": "agent", "syndicated_flag": "synd", "status": "state"}
+    fac = automap.synthetic(coded=False, seed=7)["facility"][list(headers)].rename(columns=headers).head(60)
+    got = mappers["facility"].match(fac, k=1)
+    wrong = [f"{h}->{t.split('.')[1]}" for h, t, true in zip(got.source_column, got.target, headers) if t != "facility." + true]
+    print(f"facility file with abbreviated headers: {len(headers) - len(wrong)} of {len(headers)} right" + (f"; wrong: {', '.join(wrong)}" if wrong else ""))
+    assert len(wrong) <= 2, wrong
 
     # save / load round trip gives the same answers
     import tempfile
@@ -266,6 +298,7 @@ if __name__ == "__main__":
         code_links, codes = automap.load_codes(sys.argv[1])
         if len(sys.argv) == 2:
             _show("simulated sources, article model, each source against its own table:", evaluate(tables, datatypes, code_links=code_links, codes=codes))
+            confidence_table(tables, datatypes, code_links, codes)
         elif len(sys.argv) == 4 and sys.argv[3] in tables:
             t = sys.argv[3]
             print(ArticleMapper().fit({t: tables[t]}, datatypes, (), code_links, codes).match(pd.read_csv(sys.argv[2], dtype=str)).to_string(index=False))

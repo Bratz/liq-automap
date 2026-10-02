@@ -12,6 +12,7 @@ TARGET_DIR holds one CSV per target table (file name = table name, header row = 
 import io
 import random
 import re
+from difflib import SequenceMatcher
 import sys
 import warnings
 from pathlib import Path
@@ -62,6 +63,40 @@ def _stats(s):
 def _name(col):
     col = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(col))  # camelCase -> camel Case
     return re.sub(r"[^a-z0-9]+", " ", col.lower()).strip()
+
+
+def _abbrev(short, full):
+    """Is `short` an abbreviation of `full`: same first letter and its letters appear in `full` in
+    order (mat/maturity, dt/date, ccy/currency, frst/first)? 0 if not; otherwise higher for a
+    prefix and for covering more of the word."""
+    if len(short) < 2 or len(short) >= len(full) or short[0] != full[0]:
+        return 0.0
+    rest = iter(full)
+    if not all(ch in rest for ch in short):
+        return 0.0
+    return (0.7 if full.startswith(short) else 0.5) + 0.3 * len(short) / len(full)
+
+
+def _word_sim(a, b):
+    if a == b:
+        return 1.0
+    abbreviation = max(_abbrev(a, b), _abbrev(b, a))
+    if abbreviation:
+        return abbreviation
+    ratio = SequenceMatcher(None, a, b).ratio()  # near-identical spellings only (state / status)
+    return 0.8 * ratio if ratio >= 0.75 else 0.0
+
+
+def header_similarity(a, b):
+    """How alike two column names are, 0..1, word by word, counting abbreviations as matches.
+    a, b: names already normalised by _name. Synonyms (drawn / utilized) score 0: only values or
+    an approved mapping can connect those."""
+    A, B = a.split(), b.split()
+    if not A or not B:
+        return 0.0
+    forward = sum(max(_word_sim(x, y) for y in B) for x in A) / len(A)
+    back = sum(max(_word_sim(x, y) for x in A) for y in B) / len(B)
+    return (forward + back) / 2
 
 
 def infer_dtype(s):
@@ -116,6 +151,7 @@ class Mapper:
 
 
 NONE = "(no match)"
+VALUES_DISAGREE = 0.1  # share of a column's values below which they are said not to support the chosen target
 
 
 def suggest(mapper, src, log, k=3, **match_kw):
@@ -137,6 +173,9 @@ def suggest(mapper, src, log, k=3, **match_kw):
             target, conf, basis = NONE, 0.0 if g.empty else g.score.iloc[0], "below threshold"
         else:
             target, conf, basis = g.target.iloc[0], g.score.iloc[0], "model"
+            # chosen on the strength of the header while hardly any value looks like that target
+            if "evidence" in g and g["evidence"].iloc[0] < VALUES_DISAGREE:
+                basis = "header only"
         rows.append({
             "source_column": col,
             "sample": ", ".join(_clean(src[col]).head(3)),
@@ -153,10 +192,11 @@ DATATYPES_FILE = "datatypes.csv"
 CODES_FILE = "codes.csv"
 
 
-def read_source(raw, header=True):
-    """Uploaded CSV bytes -> DataFrame of strings; headerless files get col_0, col_1, ..."""
-    src = pd.read_csv(io.BytesIO(raw), dtype=str, header=0 if header else None)
-    src.columns = [str(c) if header else f"col_{c}" for c in src.columns]
+def read_source(raw):
+    """Uploaded CSV bytes -> DataFrame of strings. The first row is the column names: source files
+    always have headers."""
+    src = pd.read_csv(io.BytesIO(raw), dtype=str)
+    src.columns = [str(c) for c in src.columns]
     return src
 
 

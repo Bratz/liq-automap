@@ -19,7 +19,7 @@ uploads = sa.Table(
     "uploads", metadata,
     sa.Column("id", sa.Integer, primary_key=True),
     sa.Column("filename", sa.Text, nullable=False),
-    sa.Column("has_header", sa.Boolean, nullable=False),
+    sa.Column("has_header", sa.Boolean, nullable=False),  # always true now; kept so the live table needs no migration
     sa.Column("sha256", sa.Text, nullable=False, unique=True),  # the same file saved twice is kept once
     sa.Column("content", sa.LargeBinary, nullable=False),
     sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
@@ -69,7 +69,7 @@ def load_log():
 
 def add_mappings(rows, upload=None):
     """rows: DataFrame with source_file, source_column, target.
-    upload: (filename, raw bytes, has_header) of the file they were saved from; stored in full.
+    upload: (filename, raw bytes) of the file they were saved from; stored in full.
     A pair already stored keeps its row and status. Returns how many were new."""
     with get_engine().begin() as conn:
         seen = set(conn.execute(sa.select(mappings.c.source_column, mappings.c.target)).tuples())
@@ -79,12 +79,12 @@ def add_mappings(rows, upload=None):
             return 0
         upload_id = None
         if upload:
-            filename, raw, has_header = upload
+            filename, raw = upload
             digest = hashlib.sha256(raw).hexdigest()
             upload_id = conn.scalar(sa.select(uploads.c.id).where(uploads.c.sha256 == digest))
             if upload_id is None:
                 upload_id = conn.execute(sa.insert(uploads).values(
-                    filename=filename, has_header=has_header, sha256=digest, content=raw)).inserted_primary_key[0]
+                    filename=filename, has_header=True, sha256=digest, content=raw)).inserted_primary_key[0]
         conn.execute(sa.insert(mappings), [{**r, "upload_id": upload_id} for r in new])
     return len(new)
 
@@ -114,13 +114,13 @@ def delete_mappings(ids):
 def approved_samples():
     """(source_column, target, values) for every approved mapping, read back from the stored
     uploads: what retraining learns from."""
-    q = (sa.select(mappings.c.source_column, mappings.c.target, uploads.c.id, uploads.c.content, uploads.c.has_header)
+    q = (sa.select(mappings.c.source_column, mappings.c.target, uploads.c.id, uploads.c.content)
          .join(uploads).where(mappings.c.status == "approved").order_by(mappings.c.id))
     files, out = {}, []
     with get_engine().connect() as conn:
-        for column, target, upload_id, content, has_header in conn.execute(q).tuples():
+        for column, target, upload_id, content in conn.execute(q).tuples():
             if upload_id not in files:
-                files[upload_id] = automap.read_source(content, has_header)
+                files[upload_id] = automap.read_source(content)
             if column in files[upload_id]:
                 out.append((column, target, list(automap._clean(files[upload_id][column]))))
     return out

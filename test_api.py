@@ -43,9 +43,13 @@ def test_health_and_predict():
     assert rows["loan_id"]["target"] == "loan.loan_id" and rows["customer_id"]["target"] == "loan.customer_id"
     assert all(r["target"].startswith("payment.") for r in _predict(table="payment").json())
     assert _predict(table="nope").status_code == 404
-    # without headers the value model alone still places the column
-    blind = _predict(LOAN.to_csv(index=False, header=False).encode(), header=False).json()
-    assert blind[0]["source_column"] == "col_0" and blind[0]["target"] == "loan.loan_id"
+    # abbreviated headers are matched to the words they stand for
+    short = LOAN[["maturity_date", "currency", "principal_amount"]].set_axis(["mat_dt", "ccy", "princ_amt"], axis=1)
+    got = {r["source_column"]: r["target"] for r in _predict(short.to_csv(index=False).encode()).json()}
+    assert got == {"mat_dt": "loan.maturity_date", "ccy": "loan.currency", "princ_amt": "loan.principal_amount"}
+    # a header that names a target its values do not look like is followed, and says so
+    odd = _predict(LOAN[["principal_amount"]].set_axis(["status"], axis=1).to_csv(index=False).encode()).json()[0]
+    assert odd["target"] == "loan.status" and odd["basis"] == "header only"
 
 
 def test_bad_uploads_are_refused():

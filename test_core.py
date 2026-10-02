@@ -13,7 +13,7 @@ from article_model import ArticleMapper
 
 def test_mapping_store():
     rows = pd.DataFrame({"source_file": "f.csv", "source_column": ["a", "b"], "target": ["t.a", "t.b"]})
-    upload = ("f.csv", b"a,b,unmapped\n1,x,keep\n2,,me\n", True)
+    upload = ("f.csv", b"a,b,unmapped\n1,x,keep\n2,,me\n")
     assert db.add_mappings(rows, upload) == 2
     log = db.load_log()
     db.set_status(log[log.source_column == "a"].assign(status="approved"))

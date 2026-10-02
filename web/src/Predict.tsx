@@ -4,12 +4,17 @@ import type { ColumnValues, Suggestion, TargetTable, ValuePair, ValueRow } from 
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
-// ponytail: hand-set bands for the label shown to reviewers; tune once real sources show where mistakes sit
 type Level = "approved" | "high" | "medium" | "low";
 const LEVEL_LABEL: Record<Level, string> = { approved: "Approved rule", high: "High", medium: "Medium", low: "Low — check" };
-const band = (approved: boolean, confidence: number): Level =>
-  approved ? "approved" : confidence >= 0.8 ? "high" : confidence >= 0.5 ? "medium" : "low";
-const levelOf = (r: Suggestion) => band(r.basis === "approved earlier", r.confidence);
+const band = (approved: boolean, confidence: number, high: number, medium: number): Level =>
+  approved ? "approved" : confidence >= high ? "high" : confidence >= medium ? "medium" : "low";
+// Column suggestions. Measured on the demo schema (article_model.confidence_table, 315 simulated
+// columns): 100% right at 0.6 and above, 73% below. On a file with abbreviated headers everything
+// at 0.8 and above was right, with one miss at 0.77. So: High from 0.8, Low below 0.6.
+const levelOf = (r: Suggestion) => band(r.basis === "approved earlier", r.confidence, 0.8, 0.6);
+// Code values: the score is how the label matched (1 exact, 0.95 a word, 0.85 initials, 0.8 a prefix, 0.7 one letter).
+const valueLevel = (v: ValueRow) => band(v.basis === "approved earlier", v.confidence, 0.8, 0.5);
+const HEADER_ONLY = "header only"; // chosen from the header while the values do not look like that target
 
 type Row = Suggestion & { suggested: string }; // suggested = what the model proposed, before any edit
 type CodeRow = ValueRow & { chosen: string }; // chosen = the target code picked for this source value; "" = leave as is
@@ -22,11 +27,9 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
   const [file, setFile] = useState<File | null>(null);
   const [table, setTable] = useState("");
   const [system, setSystem] = useState("");
-  const [header, setHeader] = useState(true);
   const [rows, setRows] = useState<Row[]>([]);
   const [codes, setCodes] = useState<CodeColumn[] | null>(null); // null = not asked for yet (or stale)
   const [usedTable, setUsedTable] = useState(""); // the table the rows on screen were predicted for
-  const [hadHeader, setHadHeader] = useState(true);
   const [onlyCheck, setOnlyCheck] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
@@ -53,11 +56,10 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
 
   const suggest = (f: File, t: string) =>
     run(async () => {
-      const got = await predict(f, t, header);
+      const got = await predict(f, t);
       setRows(got.map((r) => ({ ...r, suggested: r.target })));
       setCodes(null);
       setUsedTable(t);
-      setHadHeader(header);
       setOnlyCheck(false);
       setKept("");
       return `Suggestions ready for ${got.length} columns. Review them below.`;
@@ -97,7 +99,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
   };
 
   const edited = (r: Row) => r.target !== r.suggested;
-  const needsCheck = (r: Row) => !edited(r) && ["medium", "low"].includes(levelOf(r));
+  const needsCheck = (r: Row) => !edited(r) && (["medium", "low"].includes(levelOf(r)) || r.basis === HEADER_ONLY);
   const sharedWith = (r: Row) => rows.filter((x) => x !== r && x.target === r.target).map((x) => x.source_column);
   const toCheck = rows.filter(needsCheck).length;
   const clashes = rows.filter((r) => sharedWith(r).length > 0).length;
@@ -113,7 +115,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
   const choiceKey = JSON.stringify([pairs.map((p) => p.target), valuePairs]);
   const editedCount = rows.filter(edited).length;
   const dirty = (editedCount > 0 || valuesEdited) && choiceKey !== kept; // edits that were neither saved nor downloaded
-  const job = () => ({ file: file!, table: usedTable, header: hadHeader, pairs });
+  const job = () => ({ file: file!, table: usedTable, pairs });
 
   useEffect(() => {
     if (!dirty) return;
@@ -175,15 +177,12 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
             </select>
           </label>
           <label className="field">
-            Source file <small>CSV, up to 5 MB</small>
+            Source file <small>CSV with column names in the first row, up to 5 MB</small>
             <input ref={fileInput} type="file" accept=".csv" required onChange={(e) => request({ file: e.target.files?.[0] ?? null })} />
           </label>
           <label className="field">
             Source system <small>needed to save code values</small>
             <input type="text" value={system} maxLength={60} placeholder="e.g. CORE-BANK-A" onChange={(e) => setSystem(e.target.value)} />
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> First row contains column names
           </label>
           <button className="primary" disabled={busy || !file || !table || pending !== null}>
             Suggest mappings
@@ -284,6 +283,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
                           <>
                             <span className={`badge ${level}`}>{LEVEL_LABEL[level]}</span>
                             {level !== "approved" && <span className="pct">{pct(r.confidence)}</span>}
+                            {r.basis === HEADER_ONLY && <div className="note">Chosen from the column name; the values look different.</div>}
                           </>
                         )}
                       </td>
@@ -350,7 +350,7 @@ export default function Predict({ tables, writes }: { tables: TargetTable[]; wri
                           <tbody>
                             {c.values.map((v, vi) => {
                               const changed = v.chosen !== (v.target_value ?? "");
-                              const level = band(v.basis === "approved earlier", v.confidence);
+                              const level = valueLevel(v);
                               return (
                                 <tr key={v.source_value} className={!v.chosen || (!changed && level !== "high" && level !== "approved") ? "flag" : undefined}>
                                   <td data-label="Source value" className="name">

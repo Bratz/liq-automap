@@ -83,13 +83,14 @@ def _records(df):
     return json.loads(df.to_json(orient="records"))
 
 
-def _read_csv(file, header):
-    """(DataFrame, raw bytes) of an upload, refusing oversized, unreadable and empty files."""
+def _read_csv(file):
+    """(DataFrame, raw bytes) of an upload, refusing oversized, unreadable and empty files.
+    The first row is taken as the column names."""
     raw = file.file.read(MAX_UPLOAD + 1)
     if len(raw) > MAX_UPLOAD:
         raise HTTPException(413, f"file larger than {MAX_UPLOAD // 2**20} MB")
     try:
-        src = automap.read_source(raw, header)
+        src = automap.read_source(raw)
     except Exception:
         raise HTTPException(400, "could not read the file as CSV")
     if src.empty:
@@ -183,21 +184,20 @@ def _checked_values(mapper, pairs, value_mappings):
 
 
 @app.post("/api/v1/predict")
-def predict(file: UploadFile, table: str, header: bool = True):
+def predict(file: UploadFile, table: str):
     """Predict against the one target table the user chose. Nothing is stored here; the file is
     stored only when the user saves."""
     mapper = get_mapper(table)
-    src, _ = _read_csv(file, header)
-    return _records(automap.suggest(mapper, src, db.load_log(), use_headers=header))
+    src, _ = _read_csv(file)
+    return _records(automap.suggest(mapper, src, db.load_log()))
 
 
 @app.post("/api/v1/value-suggestions")
-def value_suggestions(file: UploadFile, table: str = Form(...), mappings: str = Form(...), header: bool = Form(True),
-                      source_system: str = Form("")):
+def value_suggestions(file: UploadFile, table: str = Form(...), mappings: str = Form(...), source_system: str = Form("")):
     """For every source column mapped to a coded target column: its distinct values with the target
     code each one most likely means. Nothing is stored."""
     mapper = get_mapper(table)
-    src, _ = _read_csv(file, header)
+    src, _ = _read_csv(file)
     approved = db.approved_values(source_system.strip()) if source_system.strip() else {}
     out = []
     for p in _checked_pairs(mapper, table, src, mappings):
@@ -214,13 +214,12 @@ def value_suggestions(file: UploadFile, table: str = Form(...), mappings: str = 
 
 
 @app.post("/api/v1/export")
-def export(file: UploadFile, table: str = Form(...), mappings: str = Form(...), header: bool = Form(True),
-           value_mappings: str = Form("[]")):
+def export(file: UploadFile, table: str = Form(...), mappings: str = Form(...), value_mappings: str = Form("[]")):
     """The uploaded file with target column names as headers and, in coded columns, each source
     value replaced by the target code chosen for it. A value with no chosen code is left as it is.
     Nothing is stored."""
     mapper = get_mapper(table)
-    src, _ = _read_csv(file, header)
+    src, _ = _read_csv(file)
     pairs = _checked_pairs(mapper, table, src, mappings)
     translate = {}
     for column, _, source_value, target_value in _checked_values(mapper, pairs, value_mappings):
@@ -234,14 +233,14 @@ def export(file: UploadFile, table: str = Form(...), mappings: str = Form(...), 
 
 
 @app.post("/api/v1/mappings")
-def save_mappings(file: UploadFile, table: str = Form(...), mappings: str = Form(...), header: bool = Form(True),
+def save_mappings(file: UploadFile, table: str = Form(...), mappings: str = Form(...),
                   source_system: str = Form(""), value_mappings: str = Form("[]")):
     """The user's confirmed column mappings, stored as pending together with the uploaded file, and
     their code-value choices, stored as pending crosswalks for the named source system."""
     if not ALLOW_WRITES:
         raise HTTPException(403, "saving is switched off on this deployment (LIQ_API_ALLOW_WRITES)")
     mapper = get_mapper(table)
-    src, raw = _read_csv(file, header)
+    src, raw = _read_csv(file)
     pairs = _checked_pairs(mapper, table, src, mappings)
     values = _checked_values(mapper, pairs, value_mappings)
     system = source_system.strip()
@@ -251,7 +250,7 @@ def save_mappings(file: UploadFile, table: str = Form(...), mappings: str = Form
     if pairs:
         filename = file.filename or "upload.csv"
         rows = pd.DataFrame([p.model_dump() for p in pairs]).assign(source_file=filename)
-        added = db.add_mappings(rows, upload=(filename, raw, header))
+        added = db.add_mappings(rows, upload=(filename, raw))
     if values:
         rows = pd.DataFrame([(system, name, sv, tv) for _, name, sv, tv in values],
                             columns=["source_system", "code_name", "source_value", "target_value"])

@@ -64,13 +64,13 @@ function upload(file: File, extra: Record<string, string> = {}) {
 export const getHealth = () => call<Health>("/health");
 export const getTables = () => call<TargetTable[]>("/tables");
 
-export const predict = (file: File, table: string, header: boolean) =>
-  call<Suggestion[]>(`/predict?table=${encodeURIComponent(table)}&header=${header}`, upload(file));
+export const predict = (file: File, table: string) =>
+  call<Suggestion[]>(`/predict?table=${encodeURIComponent(table)}`, upload(file));
 
 // The three calls below send the file again: the API keeps nothing between requests.
-type Job = { file: File; table: string; header: boolean; pairs: Pair[] };
+type Job = { file: File; table: string; pairs: Pair[] };
 const job = (j: Job, extra: Record<string, string> = {}) =>
-  upload(j.file, { table: j.table, header: String(j.header), mappings: JSON.stringify(j.pairs), ...extra });
+  upload(j.file, { table: j.table, mappings: JSON.stringify(j.pairs), ...extra });
 
 export const valueSuggestions = (j: Job, sourceSystem: string) =>
   call<ColumnValues[]>("/value-suggestions", job(j, { source_system: sourceSystem }));
