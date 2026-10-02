@@ -13,27 +13,34 @@ from article_model import ArticleMapper
 
 
 def test_mapping_store():
-    rows = pd.DataFrame({"source_system": "S1", "source_file": "f.csv", "source_column": ["a", "b"], "target": ["t.a", "t.b"],
+    rows = pd.DataFrame({"source_system": "S1", "source_file": "f.csv", "target": ["t.a", "t.b"], "rule": "copy",
+                         "sources": [["a"], ["b"]], "params": [{}, {}],
                          "status": ["auto_approved", "pending"], "confidence": [0.93, None]})
-    upload = ("f.csv", b"a,b,unmapped\n1,x,keep\n2,,me\n")
+    upload = ("f.csv", b"a,b,unmapped\n1 x,x,keep\n2,,me\n")
     assert len(db.add_mappings(rows, upload)) == 2
     assert db.add_mappings(rows, upload).empty                               # re-saving does not duplicate...
-    # ...but the same header-to-target pair from another source system is its own row
+    # ...but the same mapping from another source system is its own row, and so is another rule for the same target
     assert len(db.add_mappings(rows.assign(source_system="S2", status="pending"), upload)) == 2
+    word = pd.DataFrame({"source_system": "S1", "source_file": "f.csv", "target": ["t.w"], "rule": "first_word", "sources": [["a"]],
+                         "params": [{"n": 1}], "status": "approved", "confidence": [None]})
+    assert len(db.add_mappings(word, upload)) == 1 and db.add_mappings(word, upload).empty
     log = db.load_log()
     mine = log[(log.source_file == "f.csv") & (log.source_system == "S1")]  # test_api.py shares this database
-    assert dict(zip(mine.source_column, mine.status)) == {"a": "auto_approved", "b": "pending"}
+    assert dict(zip(mine.target, mine.status)) == {"t.a": "auto_approved", "t.b": "pending", "t.w": "approved"}
+    assert mine.sources.tolist() == [["a"], ["b"], ["a"]] and mine.params.tolist()[2] == {"n": "1"} and mine.source_column.tolist()[0] == "a"
     assert mine.confidence.tolist()[0] == 0.93 and pd.isna(mine.confidence.tolist()[1])
-    # only mappings in effect feed retraining: auto-approved counts, pending does not
-    assert ("a", "t.a", ["1", "2"]) in db.approved_samples() and not any(c == "b" for c, _, _ in db.approved_samples())
+    # Only mappings in effect feed retraining: auto-approved counts, pending does not. A rule's
+    # output is what is learned, and only a plain copy teaches the header.
+    learned = db.approved_samples()
+    assert ("a", "t.a", ["1 x", "2"]) in learned and ("", "t.w", ["1", "2"]) in learned and not any(t == "t.b" for _, t, _ in learned)
     with db.get_engine().connect() as conn:  # the whole file is kept, unmapped columns included, once
         stored = conn.execute(db.sa.select(db.uploads.c.content).where(db.uploads.c.filename == "f.csv")).scalars().all()
     assert stored == [upload[1]]
 
     # deleting: the stored file goes only when its last mapping does
     ids = log[log.source_file == "f.csv"].id.tolist()
-    assert db.delete_mappings(ids[:3]) == (3, 0)
-    assert db.delete_mappings(ids[3:]) == (1, 1)
+    assert db.delete_mappings(ids[:4]) == (4, 0)
+    assert db.delete_mappings(ids[4:]) == (1, 1)
     assert db.delete_mappings(ids) == (0, 0) and db.delete_mappings([]) == (0, 0)
     with db.get_engine().connect() as conn:
         assert conn.execute(db.sa.select(db.uploads.c.id).where(db.uploads.c.filename == "f.csv")).all() == []

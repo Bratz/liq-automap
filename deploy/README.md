@@ -47,7 +47,7 @@ docker network inspect oci_default   # both caddy and liq-api must be listed
 sudo docker compose exec -T liq-api python -c "import urllib.request as u; print(u.urlopen('http://localhost:8070/api/v1/health').read().decode())"
 ```
 `tables` in the health reply says which schema was loaded: an empty `target/` gives the
-built-in demo schema (10 tables). One model per table is trained on first start and kept in the `liq_model`
+built-in demo schema (11 tables). One model per table is trained on first start and kept in the `liq_model`
 volume; after changing the target files, retrain from the Admin page (or
 `sudo docker volume rm liq_liq_model` with the stack down). The image carries TensorFlow, so it is
 large (well over 1 GB) — check the VM's free disk before the first build.
@@ -90,7 +90,8 @@ migration tool: bring in Alembic, as uc05 does, before changing a table that hol
 
 ## What is public once deployed
 Anyone with the URL can upload a CSV (5 MB cap, processed in memory) and see the target column
-names. Saved mappings are visible only after admin sign-in; the stored files are not served by the
+names, and can look up which source systems have saved mappings and what those mappings are (read-only).
+Changing them needs admin sign-in; the stored files are not served by the
 API at all (they sit in the `uploads` table, with no retention limit — delete rows there to remove one). If the real
 target schema must not be public, put sign-in in front before mounting real data in `target/`.
 

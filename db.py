@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from dotenv import load_dotenv
 
 import automap
+import rules
 
 load_dotenv()
 
@@ -47,7 +48,7 @@ mappings = sa.Table(
     sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     sa.CheckConstraint("status in ('pending', 'approved', 'auto_approved', 'rejected')"),
 )
-LOG_COLS = ["id", "source_system", "source_file", "source_column", "target", "status", "confidence"]
+LOG_COLS = ["id", "source_system", "source_file", "target", "rule", "sources", "params", "source_column", "status", "confidence"]
 
 # code-value crosswalks: in one source system, this value of a coded column means this target code
 value_mappings = sa.Table(
@@ -81,24 +82,33 @@ def get_engine():
 
 # ---- column mappings ---------------------------------------------------------------------
 
+def _key(system, target, rule, sources, params):
+    return (system, target, rule, sources, params)  # sources and params as stored: JSON text
+
+
 def load_log():
-    """Every saved column mapping, oldest first, with the source column taken out of `sources`."""
-    cols = [mappings.c[c] for c in ("id", "source_system", "source_file", "sources", "target", "status", "confidence")]
+    """Every saved column mapping, oldest first. sources is a list, params a dict; source_column is
+    the sources as text (the single column of a copy)."""
+    cols = [mappings.c[c] for c in ("id", "source_system", "source_file", "target", "rule", "sources", "params", "status", "confidence")]
     with get_engine().connect() as conn:
         log = pd.read_sql(sa.select(*cols).order_by(mappings.c.id), conn)
-    log["source_column"] = [json.loads(s)[0] for s in log.pop("sources")]
+    log["sources"] = [json.loads(s) for s in log.sources]
+    log["params"] = [json.loads(p) for p in log.params]
+    log["source_column"] = [", ".join(s) for s in log.sources]
     return log[LOG_COLS]
 
 
 def add_mappings(rows, upload=None):
-    """rows: DataFrame with source_system, source_file, source_column, target, status, confidence.
-    upload: (filename, raw bytes) of the file they were saved from; stored in full.
-    A (source system, source column, target) already stored keeps its row and status.
+    """rows: DataFrame with source_system, source_file, target, rule, sources (list), params (dict),
+    status, confidence. upload: (filename, raw bytes) of the file they were saved from; stored in full.
+    The same rule for the same target and source system, already stored, keeps its row and status.
     Returns the rows that were new."""
+    rows = rows.assign(sources=[json.dumps(list(s)) for s in rows.sources],
+                       params=[json.dumps({k: str(v) for k, v in sorted(p.items())}) for p in rows.params])
     with get_engine().begin() as conn:
-        seen = {(system, json.loads(sources)[0], target) for system, sources, target in
-                conn.execute(sa.select(mappings.c.source_system, mappings.c.sources, mappings.c.target)).tuples()}
-        new = rows[[(s, c, t) not in seen for s, c, t in zip(rows.source_system, rows.source_column, rows.target)]]
+        seen = {_key(*r) for r in conn.execute(sa.select(
+            mappings.c.source_system, mappings.c.target, mappings.c.rule, mappings.c.sources, mappings.c.params)).tuples()}
+        new = rows[[_key(*k) not in seen for k in zip(rows.source_system, rows.target, rows.rule, rows.sources, rows.params)]]
         if new.empty:
             return new
         upload_id = None
@@ -110,8 +120,8 @@ def add_mappings(rows, upload=None):
                 upload_id = conn.execute(sa.insert(uploads).values(
                     filename=filename, has_header=True, sha256=digest, content=raw)).inserted_primary_key[0]
         conn.execute(sa.insert(mappings), [
-            {"source_system": r.source_system, "source_file": r.source_file, "target": r.target,
-             "sources": json.dumps([r.source_column]), "status": r.status,
+            {"source_system": r.source_system, "source_file": r.source_file, "target": r.target, "rule": r.rule,
+             "sources": r.sources, "params": r.params, "status": r.status,
              "confidence": None if pd.isna(r.confidence) else float(r.confidence), "upload_id": upload_id}
             for r in new.itertuples()])
     return new
@@ -139,18 +149,20 @@ def delete_mappings(ids):
 
 
 def approved_samples():
-    """(source_column, target, values) for every mapping in effect, read back from the stored
-    uploads: what retraining learns from."""
-    q = (sa.select(mappings.c.sources, mappings.c.target, uploads.c.id, uploads.c.content)
+    """(source header, target, values) for every mapping in effect, produced by applying its rule
+    to the stored upload: what retraining learns from. The header is given only for a plain copy."""
+    q = (sa.select(mappings.c.rule, mappings.c.sources, mappings.c.params, mappings.c.target, uploads.c.id, uploads.c.content)
          .join(uploads).where(mappings.c.status.in_(LIVE)).order_by(mappings.c.id))
     files, out = {}, []
     with get_engine().connect() as conn:
-        for sources, target, upload_id, content in conn.execute(q).tuples():
-            column = json.loads(sources)[0]
+        for rule, sources, params, target, upload_id, content in conn.execute(q).tuples():
+            sources = json.loads(sources)
             if upload_id not in files:
                 files[upload_id] = automap.read_source(content)
-            if column in files[upload_id]:
-                out.append((column, target, list(automap._clean(files[upload_id][column]))))
+            src = files[upload_id]
+            if all(c in src for c in sources):
+                values, _ = rules.apply(rule, [src[c] for c in sources], json.loads(params))
+                out.append((sources[0] if rule == "copy" else "", target, list(automap._clean(values))))
     return out
 
 

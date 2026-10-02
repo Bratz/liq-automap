@@ -1,0 +1,249 @@
+"""From a source file to a target-centred plan: for each target column, which source column(s)
+fill it and by which rule (rules.py).
+
+The order of decisions:
+  1. rules already approved for this source system are used as they are;
+  2. numbered sibling columns (addr_line1, addr_line2 ...) are joined into the target they share;
+  3. a column whose words or delimited parts fit different targets better than the whole fits any
+     one target is split (full_name -> first_name, middle_name, last_name);
+  4. every other source column gets one target and every target at most one column, best pair
+     first: lookalike columns are pushed onto different targets instead of piling onto one;
+  5. a copy becomes a reformat where the source writes dates, numbers, case or padding differently
+     from the target.
+Before any of that, dates and numbers written in another style are read into the target's style
+(ISO dates, plain numbers), because the value network only knows the target's style.
+"""
+import json
+import re
+
+import pandas as pd
+
+import automap
+import rules
+from automap import _clean, _name
+
+SPLIT_MIN = 0.4      # two pieces must each fit their target at least this well for a column to be split
+SPLIT_EXTRA = 0.2    # once it is split, a further piece (a middle name) is placed at this lower bar
+SPLIT_MARGIN = 0.05  # and the pieces together must beat the whole column's best fit by this much
+# A first name used as a middle name looks exactly like a first name, so values alone can put the
+# middle words in first_name. The position a piece was cut from is evidence too: this much is added,
+# for choosing only, where the target's name says the same position (first word -> first_name).
+PIECE_HINT = 0.3
+POSITION = {"first_word": "first", "middle_words": "middle", "last_word": "last"}
+MAX_PARTS = 5
+
+
+def profile(series):
+    """What a target column's values look like: what plan() compares a source column against."""
+    v = _clean(series)
+    if v.empty:
+        return {}
+    alpha = v[v.str.contains(r"[A-Za-z]")]
+    lengths = v.str.len()
+    return {
+        "date": float(v.str.fullmatch(r"\d{4}-\d{2}-\d{2}").mean()),
+        "numeric": float(v.str.fullmatch(r"[+-]?\d+(\.\d+)?").mean()),
+        "upper": float((alpha == alpha.str.upper()).mean()) if len(alpha) else 0.0,
+        "lower": float((alpha == alpha.str.lower()).mean()) if len(alpha) else 0.0,
+        "length": int(lengths.mode()[0]) if (lengths == lengths.mode()[0]).mean() >= 0.95 else None,
+        "zero_padded": float((v.str.fullmatch(r"\d+") & v.str.startswith("0")).mean()),
+        "separator": ", " if v.str.contains(", ", regex=False).mean() >= 0.5 else " ",
+    }
+
+
+def key(a):
+    """What makes two assignments the same: the target, the rule, its sources in order, its parameters."""
+    return json.dumps([a["target"], a["rule"], list(a["sources"]), {k: str(v) for k, v in sorted((a.get("params") or {}).items())}])
+
+
+def apply(assignment, src):
+    """(output, misfit) of one assignment on a source table."""
+    return rules.apply(assignment["rule"], [src[c] for c in assignment["sources"]], assignment.get("params"))
+
+
+def describe(assignment, src):
+    """What the reviewer sees for an assignment: a few outputs, and the rows the rule did not fit."""
+    out, misfit = apply(assignment, src)
+    shown = out[out.str.strip() != ""]
+    first = src[assignment["sources"][0]].fillna("").astype(str)
+    return {"sample": shown.head(3).tolist(),
+            "misfits": {"count": int(misfit.sum()), "rows": int(len(src)), "examples": first[misfit].drop_duplicates().head(3).tolist()}}
+
+
+def _style(source_values):
+    """(rule, params, note) if the column is dates or numbers written in a non-target style, else None."""
+    values = list(_clean(source_values))
+    found = rules.detect_date_format(values)
+    if found:
+        if found[0] == "YYYY-MM-DD":
+            return None
+        note = f"could also be {found[2][0]}: day and month cannot be told apart in this file" if found[2] else ""
+        return "date", {"format": found[0]}, note
+    style = rules.detect_number_style(values)
+    return ("number", {"style": style}, "") if style else None
+
+
+def _reformat(source_values, target_profile, coded, style):
+    """(rule, params, note) to use in place of a plain copy, or None. style: _style() of the column."""
+    values = list(_clean(source_values))
+    if not values or not target_profile:
+        return None
+    if target_profile.get("date", 0) >= 0.9:
+        return style if style and style[0] == "date" else None
+    if target_profile.get("numeric", 0) >= 0.9 and not coded:
+        if style and style[0] == "number":
+            return style
+        width = target_profile.get("length")
+        if width and target_profile.get("zero_padded", 0) > 0 and all(v.isdigit() for v in values) and any(len(v) < width for v in values):
+            return "lpad", {"width": width, "fill": "0"}, ""
+        return None
+    if not coded and any(re.search(r"[A-Za-z]", v) for v in values):
+        if target_profile.get("upper", 0) >= 0.95 and any(v != v.upper() for v in values):
+            return "upper", {}, ""
+        if target_profile.get("lower", 0) >= 0.95 and any(v != v.lower() for v in values):
+            return "lower", {}, ""
+    raw = source_values.dropna().astype(str)
+    if (raw != raw.str.strip()).any():
+        return "trim", {}, ""
+    return None
+
+
+def _basis(row):
+    """automap.suggest's one-sided flags, for a (source, target) pair taken from match()."""
+    if row["evidence"] < automap.VALUES_DISAGREE:
+        return "header only"
+    if row["name"] < automap.HEADER_SUPPORTS and row["labels"] < 0.5:
+        return "values only"
+    return "model"
+
+
+def plan(mapper, src, log, source_system=""):
+    """{"assignments": [...], "unfilled": [targets], "unused": [source columns], "ranking": {target: [{source, score}]}}.
+    log: db.load_log() (source_system, target, rule, sources, params, status, source_column)."""
+    targets, profiles = list(mapper.targets), getattr(mapper, "profiles", {})
+    log = log[log.target.isin(targets)] if len(log) else log
+    by_name = {_name(c): c for c in src.columns}
+    # Scoring is done on the values as the target would write them; `src` keeps what the file holds.
+    styles = {c: _style(src[c]) for c in src.columns}
+    read = src.copy()
+    for c, style in styles.items():
+        if style:
+            read[c] = rules.apply(style[0], [src[c]], style[1])[0]
+    raw, src = src, read
+    ranked = mapper.match(src, k=len(targets))                     # every (source, target) pair, scored
+    pair = {(r["source_column"], r["target"]): r for r in ranked.to_dict("records")}
+    score = {k: float(r["score"]) for k, r in pair.items()}
+    filled, used, out = {}, set(), []
+
+    def add(target, rule, sources, params, confidence, basis, note=""):
+        a = {"target": target, "rule": rule, "sources": list(sources), "params": params or {},
+             "confidence": round(float(confidence), 3), "basis": basis, "note": note}
+        filled[target] = a
+        used.update(sources)
+        out.append(a)
+
+    # 1. rules approved for this source system, where the file has all the columns they read
+    if len(log):
+        here = log[(log.source_system == source_system) & log.status.isin(automap.LIVE) & (log.rule != "copy")]
+        for r in here.itertuples():
+            cols = [by_name.get(_name(c)) for c in r.sources]
+            if all(cols) and r.target not in filled and not used & set(cols):
+                add(r.target, r.rule, cols, r.params, 1.0, "approved earlier")
+
+    # single-column decisions (approved copies, hints from other systems, rejections) come from suggest()
+    copies = log[log.rule == "copy"] if len(log) else log  # for these, source_column is the one column copied
+    suggested = automap.suggest(mapper, src, copies, source_system).set_index("source_column")
+
+    # 2. numbered siblings -> one joined target
+    groups = {}
+    for c in src.columns:
+        stem = re.sub(r"[ _]*(line|ln|row)?[ _]*\d+$", "", _name(c))
+        if c not in used and stem != _name(c):
+            groups.setdefault(stem, []).append(c)
+    for stem, cols in groups.items():
+        if len(cols) < 2:
+            continue
+        free = [t for t in targets if t not in filled]
+        if not free:
+            break
+        target = max(free, key=lambda t: sum(score[(c, t)] for c in cols))
+        params = {"separator": profiles.get(target, {}).get("separator", " ")}
+        # how well the joined values fit, under the first sibling's header: the parts alone look like nothing
+        joined, _ = rules.apply("join", [src[c] for c in cols], params)
+        fit = mapper.match(pd.DataFrame({cols[0]: joined}), k=len(targets))
+        fit = fit[fit.target == target].iloc[0]
+        add(target, "join", cols, params, fit.score, _basis(fit))
+
+    # 3. splits: the pieces of one column fit different targets better than the whole fits one
+    for c in src.columns:
+        if c in used or suggested.loc[c, "basis"] == "approved earlier":
+            continue
+        values = _clean(src[c])
+        if values.empty:
+            continue
+        pieces = []
+        delimited = rules.detect_delimiter(list(values))
+        if delimited and delimited[1] <= MAX_PARTS:
+            pieces = [("split_part", {"delimiter": delimited[0], "index": i}) for i in range(1, delimited[1] + 1)]
+        elif (values.str.split().str.len() >= 2).mean() >= 0.5:
+            pieces = [("first_word", {}), ("last_word", {}), ("middle_words", {})]
+        if not pieces:
+            continue
+        whole = max(score[(c, t)] for t in targets)
+        fits = []
+        for rule, params in pieces:
+            piece, _ = rules.apply(rule, [src[c]], params)
+            if (piece.str.strip() != "").mean() >= 0.05:              # e.g. hardly anyone has a middle name here
+                fit = mapper.match(pd.DataFrame({c: piece}), k=len(targets))
+                word = POSITION.get(rule)
+                hint = [PIECE_HINT * automap.header_similarity(word, _name(t.split(".", 1)[1])) if word else 0.0 for t in fit.target]
+                fit = fit.assign(pick=fit.score + hint).sort_values("pick", ascending=False)
+                fits.append((rule, params, fit))
+        # the best-fitting pieces claim their targets first; a weaker piece takes what is left
+        taken, chosen, placed = set(filled), [], set()
+        for bar in (SPLIT_MIN, SPLIT_EXTRA):  # the lower bar only applies once two pieces have made it a split
+            if bar == SPLIT_EXTRA and len(chosen) < 2:
+                break
+            for i, (rule, params, fit) in enumerate(sorted(fits, key=lambda f: -f[2].pick.iloc[0])):
+                fit = fit[~fit.target.isin(taken)]
+                if i not in placed and len(fit) and fit.pick.iloc[0] >= bar:
+                    best = fit.iloc[0]
+                    chosen.append((best.target, rule, params, best.score, _basis(best), best.pick))
+                    taken.add(best.target)
+                    placed.add(i)
+        if len(chosen) >= 2 and sum(pick for *_, pick in chosen[:2]) / 2 > whole + SPLIT_MARGIN:
+            for target, rule, params, s, basis, _ in chosen:
+                add(target, rule, [c], params, s, basis)
+
+    # 4. one target per remaining column, best pairs first; decisions already made come before scores
+    rest = [c for c in src.columns if c not in used]
+    for c in rest:
+        s = suggested.loc[c]
+        if s.basis in ("approved earlier", "approved for another source system") and s.target not in filled:
+            add(s.target, "copy", [c], {}, s.confidence, s.basis)
+    rejected = set()
+    if len(copies):
+        no = copies[(copies.source_system == source_system) & (copies.status == "rejected")]
+        rejected = {(by_name.get(_name(c)), t) for c, t in zip(no.source_column, no.target)}
+    pairs = sorted(((score[(c, t)], c, t) for c in rest if c not in used for t in targets if t not in filled and (c, t) not in rejected),
+                   key=lambda x: -x[0])
+    for s, c, t in pairs:
+        if c not in used and t not in filled:
+            add(t, "copy", [c], {}, s, _basis(pair[(c, t)]))
+
+    # 5. reformat where the source writes the same thing differently
+    coded = getattr(mapper, "code_of", {})
+    for a in out:
+        if a["rule"] == "copy":
+            c = a["sources"][0]
+            change = _reformat(raw[c], profiles.get(a["target"]), a["target"] in coded, styles[c])
+            if change:
+                a["rule"], a["params"], a["note"] = change
+
+    for a in out:
+        a.update(describe(a, raw))
+    order = {t: i for i, t in enumerate(targets)}
+    out.sort(key=lambda a: order[a["target"]])
+    ranking = {t: [{"source": c, "score": round(score[(c, t)], 3)} for c in sorted(src.columns, key=lambda c: -score[(c, t)])] for t in targets}
+    return {"assignments": out, "unfilled": [t for t in targets if t not in filled],
+            "unused": [c for c in src.columns if c not in used], "ranking": ranking}

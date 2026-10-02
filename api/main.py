@@ -20,6 +20,8 @@ import article_model
 import automap
 import codemap
 import db
+import planner
+import rules
 
 TARGET_DIR = os.environ.get("LIQ_TARGET_DIR", "target")
 MODEL_DIR = os.environ.get("LIQ_MODEL_DIR", "model")
@@ -113,15 +115,18 @@ class Login(BaseModel):
     password: str
 
 
-class Pair(BaseModel):
-    source_column: str
+class Assignment(BaseModel):
+    """How one target column is filled: a rule over one or more source columns."""
     target: str
+    rule: str = "copy"
+    sources: list[str]
+    params: dict[str, str | int | float] = {}
 
 
 class ValuePair(BaseModel):
-    source_column: str
-    source_value: str
-    target_value: str
+    target: str        # the coded target column
+    source_value: str  # a value the rule produces for it
+    target_value: str  # the code it stands for
 
 
 class StatusUpdate(BaseModel):
@@ -145,6 +150,13 @@ def health():
     return {"status": "ok", "tables": len(get_mappers()), "writes": ALLOW_WRITES, "admin": bool(ADMIN_PASSWORD)}
 
 
+@app.get("/api/v1/rules")
+def rule_catalogue():
+    """The rules a target column can be filled by, for the page to build its editor from."""
+    return {"rules": [{"rule": r, "family": family, "sources": n, "params": params} for r, (family, n, params) in rules.RULES.items()],
+            "date_formats": list(rules.DATE_FORMATS), "number_styles": list(rules.NUMBER_STYLES)}
+
+
 def _threshold(table, settings=None):
     """The confidence from which an unchanged suggestion for this table is approved on save;
     None = never. A table the admin has not set uses the measured default."""
@@ -165,6 +177,7 @@ def tables():
     settings = db.thresholds()
     return [{"table": t, "targets": m.targets, "auto_approve": _threshold(t, settings),
              "value_accuracy": {"column": round(m.name_model.accuracy, 3), "datatype": round(m.type_model.accuracy, 3)},
+             # the rules the page can offer, and how each target writes dates and numbers
              # coded target columns and the code lists they use, for the code-value step
              "coded": m.code_of,
              "code_lists": {n: [{"value": v, "description": d} for v, d in entries.items()] for n, entries in m.codes.items()}}
@@ -178,105 +191,144 @@ def _parse(model, text, what):
         raise HTTPException(422, f"{what} is not valid")
 
 
-def _checked_pairs(mapper, table, src, mappings):
-    """The column mappings of a request, refused unless every one names a real source column and a
-    column of the chosen target table."""
-    pairs = _parse(Pair, mappings, "mappings")
-    known = set(mapper.targets)
-    bad = [p.target for p in pairs if p.target not in known] + [p.source_column for p in pairs if p.source_column not in src.columns]
-    if bad:
-        raise HTTPException(422, f"not a column of the source file or of target table {table}: {bad[:5]}")
-    return pairs
-
-
-def _checked_values(mapper, pairs, value_mappings):
-    """The code-value choices of a request as [(source_column, code_name, source_value, target_value)],
-    refused unless each belongs to a coded target column and names a code of its list."""
-    target_of = {p.source_column: p.target for p in pairs}
-    out = []
-    for v in _parse(ValuePair, value_mappings, "value_mappings"):
-        code_name = mapper.code_of.get(target_of.get(v.source_column))
-        if code_name is None or v.target_value not in mapper.codes[code_name]:
-            raise HTTPException(422, f"{v.source_column}: {v.target_value!r} is not a code of its target column's list")
-        out.append((v.source_column, code_name, v.source_value.strip(), v.target_value))
+def _checked_assignments(mapper, table, src, text):
+    """The assignments of a request as dicts, refused unless each fills a column of the chosen
+    table once, by a known rule, from columns the file has."""
+    out, seen = [], set()
+    for a in _parse(Assignment, text, "assignments"):
+        problem = None
+        if a.target not in mapper.targets:
+            problem = f"is not a column of target table {table}"
+        elif a.target in seen:
+            problem = "is filled more than once"
+        elif a.rule not in rules.RULES:
+            problem = f"has an unknown rule {a.rule!r}"
+        elif not a.sources or any(c not in src.columns for c in a.sources):
+            problem = "reads a column the source file does not have"
+        elif rules.RULES[a.rule][1] == 1 and len(a.sources) != 1:
+            problem = f"uses {a.rule}, which reads exactly one source column"
+        if problem is None:
+            try:
+                planner.apply(a.model_dump(), src.head(5))
+            except (ValueError, TypeError) as e:
+                problem = f"has parameters {a.rule} cannot use ({e})"
+        if problem:
+            raise HTTPException(422, f"{a.target} {problem}")
+        seen.add(a.target)
+        out.append(a.model_dump())
     return out
 
 
-@app.post("/api/v1/predict")
-def predict(file: UploadFile, table: str, source_system: str):
-    """Predict against the one target table the user chose, using what has been approved for this
-    source system. Nothing is stored here; the file is stored only when the user saves."""
+def _checked_values(mapper, assignments, value_mappings):
+    """The code-value choices of a request as [(target, code_name, source_value, target_value)],
+    refused unless each belongs to a coded target column that is being filled and names a code of its list."""
+    filled = {a["target"] for a in assignments}
+    out = []
+    for v in _parse(ValuePair, value_mappings, "value_mappings"):
+        code_name = mapper.code_of.get(v.target) if v.target in filled else None
+        if code_name is None or v.target_value not in mapper.codes[code_name]:
+            raise HTTPException(422, f"{v.target}: {v.target_value!r} is not a code of its list")
+        out.append((v.target, code_name, v.source_value.strip(), v.target_value))
+    return out
+
+
+def _unused(src, assignments):
+    used = {c for a in assignments for c in a["sources"]}
+    return [c for c in src.columns if c not in used]
+
+
+@app.post("/api/v1/plan")
+def plan(file: UploadFile, table: str, source_system: str):
+    """For each column of the chosen target table: the source column(s) and rule suggested to fill
+    it, using what has been approved for this source system. Nothing is stored here."""
     mapper, system = get_mapper(table), _system(source_system)
     src, _ = _read_csv(file)
-    return _records(automap.suggest(mapper, src, db.load_log(), system))
+    out = planner.plan(mapper, src, db.load_log(), system)
+    out["sources"] = [{"name": c, "sample": ", ".join(automap._clean(src[c]).head(3))} for c in src.columns]
+    return out
+
+
+@app.post("/api/v1/preview")
+def preview(file: UploadFile, table: str = Form(...), assignments: str = Form(...)):
+    """What the given assignments produce on this file: a few outputs each, and the rows the rule
+    did not fit. Called as the reviewer edits; nothing is stored."""
+    mapper = get_mapper(table)
+    src, _ = _read_csv(file)
+    return [{"target": a["target"], **planner.describe(a, src)} for a in _checked_assignments(mapper, table, src, assignments)]
 
 
 @app.post("/api/v1/value-suggestions")
-def value_suggestions(file: UploadFile, table: str = Form(...), mappings: str = Form(...), source_system: str = Form("")):  # noqa: E501
-    """For every source column mapped to a coded target column: its distinct values with the target
-    code each one most likely means. Nothing is stored."""
+def value_suggestions(file: UploadFile, table: str = Form(...), assignments: str = Form(...), source_system: str = Form("")):
+    """For every coded target column being filled: the distinct values its rule produces, with the
+    target code each one most likely means. Nothing is stored."""
     mapper = get_mapper(table)
     src, _ = _read_csv(file)
     approved = db.approved_values(source_system.strip()) if source_system.strip() else {}
     out = []
-    for p in _checked_pairs(mapper, table, src, mappings):
-        code_name = mapper.code_of.get(p.target)
+    for a in _checked_assignments(mapper, table, src, assignments):
+        code_name = mapper.code_of.get(a["target"])
         if code_name is None:
             continue
-        values = automap._clean(src[p.source_column])
+        values = automap._clean(planner.apply(a, src)[0])
         too_many = values.nunique() > codemap.MAX_DISTINCT  # not a coded column after all
         known = {codemap.norm(k): v for k, v in approved.get(code_name, {}).items()}
-        out.append({"source_column": p.source_column, "target": p.target, "code_name": code_name,
+        out.append({"target": a["target"], "sources": a["sources"], "code_name": code_name,
                     "distinct": int(values.nunique()), "too_many": bool(too_many),
                     "values": [] if too_many else codemap.suggest_values(values, mapper.codes[code_name], known)})
     return out
 
 
 @app.post("/api/v1/export")
-def export(file: UploadFile, table: str = Form(...), mappings: str = Form(...), value_mappings: str = Form("[]")):
-    """The uploaded file with target column names as headers and, in coded columns, each source
-    value replaced by the target code chosen for it. A value with no chosen code is left as it is.
-    Nothing is stored."""
+def export(file: UploadFile, table: str = Form(...), assignments: str = Form(...), value_mappings: str = Form("[]")):
+    """The file in the target's shape: one column per filled target column, in the target's order,
+    each produced by its rule; in coded columns each value is replaced by the code chosen for it
+    (a value with no chosen code is left as it is). Nothing is stored."""
     mapper = get_mapper(table)
     src, _ = _read_csv(file)
-    pairs = _checked_pairs(mapper, table, src, mappings)
+    chosen = _checked_assignments(mapper, table, src, assignments)
     translate = {}
-    for column, _, source_value, target_value in _checked_values(mapper, pairs, value_mappings):
-        translate.setdefault(column, {})[source_value] = target_value
-    out = src.copy()
-    for column, lookup in translate.items():
-        stripped = out[column].str.strip()
-        out[column] = stripped.map(lookup).where(stripped.isin(list(lookup)), out[column])
-    out = out.rename(columns={p.source_column: p.target.split(".", 1)[1] for p in pairs})
-    return Response(out.to_csv(index=False), media_type="text/csv")
+    for target, _, source_value, target_value in _checked_values(mapper, chosen, value_mappings):
+        translate.setdefault(target, {})[source_value] = target_value
+    out = {}
+    for a in sorted(chosen, key=lambda a: mapper.targets.index(a["target"])):
+        column = planner.apply(a, src)[0]
+        lookup = translate.get(a["target"])
+        if lookup:
+            stripped = column.str.strip()
+            column = stripped.map(lookup).where(stripped.isin(list(lookup)), column)
+        out[a["target"].split(".", 1)[1]] = column
+    return Response(pd.DataFrame(out).to_csv(index=False), media_type="text/csv")
 
 
 @app.post("/api/v1/mappings")
-def save_mappings(file: UploadFile, table: str = Form(...), mappings: str = Form(...),
+def save_mappings(file: UploadFile, table: str = Form(...), assignments: str = Form(...),
                   source_system: str = Form(""), value_mappings: str = Form("[]")):
-    """The user's confirmed column mappings, stored with the uploaded file, and their code-value
-    choices, stored as pending crosswalks. A column mapping the user left as suggested, at or above
-    the table's threshold, is approved on the spot (and listed for the admin as auto-approved);
-    everything else waits for the admin. The suggestions are recomputed here, so what counts as
-    "left as suggested" does not depend on what the page sends."""
+    """The reviewer's assignments, stored with the uploaded file, and their code-value choices,
+    stored as pending crosswalks. An assignment left exactly as suggested, at or above the table's
+    threshold and backed by both header and values, is approved on the spot (and listed for the
+    admin as auto-approved); everything else waits for the admin. The plan is recomputed here, so
+    what counts as "left as suggested" does not depend on what the page sends."""
     if not ALLOW_WRITES:
         raise HTTPException(403, "saving is switched off on this deployment (LIQ_API_ALLOW_WRITES)")
     mapper, system = get_mapper(table), _system(source_system)
     src, raw = _read_csv(file)
-    pairs = _checked_pairs(mapper, table, src, mappings)
-    values = _checked_values(mapper, pairs, value_mappings)
+    chosen = _checked_assignments(mapper, table, src, assignments)
+    values = _checked_values(mapper, chosen, value_mappings)
+    unused = _unused(src, chosen)
+    if unused:
+        raise HTTPException(422, f"every source column must be used somewhere; not used: {', '.join(unused[:8])}")
     counts = {"added": 0, "auto_approved": 0, "pending": 0, "values_added": 0}
-    if pairs:
-        suggested = automap.suggest(mapper, src, db.load_log(), system).set_index("source_column")
+    if chosen:
+        suggested = {planner.key(a): a for a in planner.plan(mapper, src, db.load_log(), system)["assignments"]}
         threshold = _threshold(table)
         filename = file.filename or "upload.csv"
         rows = []
-        for p in pairs:
-            s = suggested.loc[p.source_column]
-            unchanged = s.target == p.target
-            auto = unchanged and threshold is not None and s.confidence >= threshold and s.basis not in automap.ONE_SIDED
-            rows.append({"source_system": system, "source_file": filename, "source_column": p.source_column, "target": p.target,
-                         "status": "auto_approved" if auto else "pending", "confidence": s.confidence if unchanged else None})
+        for a in chosen:
+            s = suggested.get(planner.key(a))  # None: the reviewer changed something
+            auto = s is not None and threshold is not None and s["confidence"] >= threshold and s["basis"] not in automap.ONE_SIDED
+            rows.append({"source_system": system, "source_file": filename, "target": a["target"], "rule": a["rule"],
+                         "sources": a["sources"], "params": a["params"],
+                         "status": "auto_approved" if auto else "pending", "confidence": s["confidence"] if s else None})
         new = db.add_mappings(pd.DataFrame(rows), upload=(filename, raw))
         counts.update(added=len(new), auto_approved=int((new.status == "auto_approved").sum()), pending=int((new.status == "pending").sum()))
     if values:
@@ -284,6 +336,32 @@ def save_mappings(file: UploadFile, table: str = Form(...), mappings: str = Form
                             columns=["source_system", "code_name", "source_value", "target_value"])
         counts["values_added"] = db.add_value_mappings(rows)
     return counts
+
+
+@app.get("/api/v1/source-systems")
+def source_systems():
+    """Every source system that has saved mappings, with how many, for the read-only lookup.
+    Open to anyone who can reach the site, like the rest of the mapping screen."""
+    counts = {}
+    for system in db.load_log().source_system:
+        counts[system] = counts.get(system, {"source_system": system, "mappings": 0, "code_values": 0})
+        counts[system]["mappings"] += 1
+    for system in db.load_value_log().source_system:
+        counts[system] = counts.get(system, {"source_system": system, "mappings": 0, "code_values": 0})
+        counts[system]["code_values"] += 1
+    return sorted(counts.values(), key=lambda c: c["source_system"].lower())
+
+
+@app.get("/api/v1/saved")
+def saved(source_system: str):
+    """What has been saved for one source system and where each stands. Read-only: no ids, nothing
+    here can be used to change a mapping."""
+    system = _system(source_system)
+    log, values = db.load_log(), db.load_value_log()
+    cols = ["target", "rule", "sources", "params", "status", "confidence", "source_file"]
+    return {"source_system": system,
+            "mappings": _records(log[log.source_system == system][cols]),
+            "code_values": _records(values[values.source_system == system][["code_name", "source_value", "target_value", "status"]])}
 
 
 @app.post("/api/v1/login")
@@ -296,7 +374,7 @@ def login(req: Login):
 
 @app.get("/api/v1/mappings", dependencies=[Depends(require_admin)])
 def list_mappings():
-    return _records(db.load_log())
+    return _records(db.load_log())  # sources is a list and params an object in each record
 
 
 @app.post("/api/v1/mappings/status", dependencies=[Depends(require_admin)])

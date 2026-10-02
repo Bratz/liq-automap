@@ -28,6 +28,7 @@ from sklearn.preprocessing import LabelEncoder, StandardScaler
 
 import automap
 import codemap
+import planner
 from automap import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, _clean, _name, header_similarity
 
 TRAIN_VALUES = 500    # values taken from each target column for training
@@ -92,6 +93,7 @@ class ArticleMapper:
         code_links: {"table.column": code_name} for coded columns; codes: {code_name: {value: description}}."""
         cols = [(f"{t}.{c}", df[c]) for t, df in tables.items() for c in df.columns]
         self.targets = [k for k, _ in cols]
+        self.profiles = {k: planner.profile(s) for k, s in cols}  # how each target writes its values: for reformat rules
         self.code_of = {k: n for k, n in (code_links or {}).items() if k in self.targets}
         self.codes = {n: dict((codes or {})[n]) for n in set(self.code_of.values())}
         dtype_of = {k: datatypes[k] for k in self.targets}
@@ -103,11 +105,12 @@ class ArticleMapper:
             names += [key] * len(v)
         known = [(_name(k.split(".", 1)[1]), k) for k in self.targets]
         for header, target, vals in approved:
-            if target in dtype_of:
+            if target in dtype_of and len(vals):
                 vals = list(pd.Series(vals, dtype=str).sample(min(len(vals), TRAIN_VALUES), random_state=0))
                 values += vals
                 names += [target] * len(vals)
-                known.append((_name(header), target))
+                if header:  # a plain copy teaches the header too; a split or join only teaches the values
+                    known.append((_name(header), target))
         self.name_model = CharModel().fit(values, names)
         self.type_model = CharModel().fit(values, [dtype_of[n] for n in names])
         # header-name model: the names known for each target (its own, plus approved source headers)
@@ -177,6 +180,7 @@ class ArticleMapper:
         vars(self).update(state)
         vars(self).setdefault("code_of", {})  # models saved before code lists existed
         vars(self).setdefault("codes", {})
+        vars(self).setdefault("profiles", {})  # models saved before rules existed: no reformat suggestions until retrained
         # models saved when the header model was a TF-IDF matrix: fall back to the targets' own names
         vars(self).setdefault("known", [(_name(t.split(".", 1)[1]), t) for t in self.targets])
         return self

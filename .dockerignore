@@ -8,3 +8,5 @@
 !codemap.py
 !db.py
 **/__pycache__
+!planner.py
+!rules.py

@@ -1,7 +1,9 @@
 """Built-in demo target schema: an invented corporate loan-servicing database with synthetic data.
 
-Ten tables, 117 columns, keys that join, and the usual lookalikes (several amount, date, rate and
-code columns per table). 34 columns are coded: they hold a number of up to three digits from one of
+Eleven tables, 130 columns, keys that join, and the usual lookalikes (several amount, date, rate and
+code columns per table). The contact table holds a person's name in three columns and an address
+in one, the shapes a source file tends to split or merge differently.
+36 columns are coded: they hold a number of up to three digits from one of
 23 code lists (d_LoanStatus: 4 = Active ...), several of which are shared between columns.
 It is NOT a real system's schema: the code lists, ID formats and value ranges are plausible
 inventions. Seeded, so the same seed gives identical tables.
@@ -72,6 +74,12 @@ SCHEMA = {
         ("lender_bic", "VARCHAR(11)"), ("lender_role", "VARCHAR(5)"), ("share_pct", "DECIMAL(7,4)"),
         ("commitment_amount", "DECIMAL(18,2)"), ("settlement_account", "VARCHAR(34)"),
     ],
+    "contact": [
+        ("contact_id", "CHAR(10)"), ("customer_id", "CHAR(9)"), ("first_name", "VARCHAR(40)"), ("middle_name", "VARCHAR(40)"),
+        ("last_name", "VARCHAR(60)"), ("job_title", "VARCHAR(60)"), ("email", "VARCHAR(120)"), ("phone", "VARCHAR(20)"),
+        ("address", "VARCHAR(200)"), ("birth_date", "DATE"), ("country_code", "CHAR(2)"), ("primary_flag", "CHAR(1)"),
+        ("created_on", "DATE"),
+    ],
     "gl_entry": [
         ("entry_id", "CHAR(14)"), ("loan_id", "CHAR(13)"), ("posting_date", "DATE"), ("gl_account", "CHAR(8)"),
         ("debit_credit", "CHAR(1)"), ("amount", "DECIMAL(18,2)"), ("currency", "CHAR(3)"), ("entry_type", "VARCHAR(4)"),
@@ -139,6 +147,7 @@ SYNTHETIC_CODE_LINKS = {
     "covenant.covenant_type": "d_CovenantType", "covenant.test_frequency": "d_Frequency",
     "covenant.compliance_status": "d_ComplianceStatus",
     "participation.lender_role": "d_LenderRole",
+    "contact.country_code": "d_Country", "contact.primary_flag": "d_YesNo",
     "gl_entry.debit_credit": "d_DebitCredit", "gl_entry.currency": "d_Currency", "gl_entry.entry_type": "d_EntryType",
 }
 # a coded column stores the number, whatever width its label had
@@ -323,6 +332,26 @@ def synthetic(n=400, seed=0, coded=True):
             "settlement_account": country + digits(2) + code(ALNUM, 4) + digits(r.randint(10, 18)),
         })
 
+    # ---- contact (people at the customer) -------------------------------------------------
+    con = []
+    streets = ["Harbour Road", "Mill Lane", "Station Street", "Kingsway", "Market Square", "Elm Avenue", "Canal Walk", "Bridge Street"]
+    towns = ["Springfield", "Riverton", "Lakeside", "Northport", "Ashford", "Milbrook", "Eastham", "Westbury"]
+    surnames = LAST + ["de la Cruz", "van Dijk", "O'Brien", "Al Farsi"]  # some family names are more than one word
+    for _ in range(n):
+        c = r.choice(cust)
+        first, last = r.choice(FIRST), r.choice(surnames)
+        con.append({
+            "contact_id": "CT-" + digits(7), "customer_id": c["customer_id"], "first_name": first,
+            "middle_name": blank(r.choice(FIRST + list(UPPER[:8])), 0.6), "last_name": last,
+            "job_title": r.choice(["Treasurer", "Chief Financial Officer", "Finance Director", "Head of Treasury", "Financial Controller",
+                                   "Cash Manager", "Company Secretary", "Treasury Analyst"]),
+            "email": f"{first.lower()}.{last.lower().replace(' ', '').replace(chr(39), '')}@{c['legal_name'].split()[0].lower()}.example",
+            "phone": f"+{r.randint(1, 99)} {digits(3)} {digits(3)} {digits(4)}",
+            "address": f"{r.randint(1, 250)} {r.choice(streets)}, {r.choice(towns)}, {code(UPPER, 2)}{r.randint(1, 9)} {r.randint(1, 9)}{code(UPPER, 2)}",
+            "birth_date": day(1955, 2000).isoformat(), "country_code": c["country_code"], "primary_flag": yn(0.3),
+            "created_on": day(2012, 2025).isoformat(),
+        })
+
     # ---- gl_entry -------------------------------------------------------------------------
     gl = []
     text = {"ACCR": "Interest accrual", "DISB": "Loan disbursement", "REPY": "Principal repayment", "FEE": "Fee income", "WOFF": "Write-off"}
@@ -337,7 +366,7 @@ def synthetic(n=400, seed=0, coded=True):
         })
 
     rows = {"customer": cust, "facility": fac, "loan": loans, "payment": pay, "rate_fixing": fix, "collateral": col,
-            "fee": fees, "covenant": cov, "participation": part, "gl_entry": gl}
+            "fee": fees, "covenant": cov, "participation": part, "contact": con, "gl_entry": gl}
     tables = {t: pd.DataFrame(rows[t], columns=[c for c, _ in cols], dtype=str) for t, cols in SCHEMA.items()}
     if coded:
         for target, code_name in SYNTHETIC_CODE_LINKS.items():
@@ -359,7 +388,7 @@ def write(out_dir, n=1000, seed=0):
 
 def demo():
     tables = synthetic()
-    assert list(tables) == list(SCHEMA) and sum(len(c) for c in SCHEMA.values()) == 117
+    assert list(tables) == list(SCHEMA) and sum(len(c) for c in SCHEMA.values()) == 130
     for t, df in tables.items():
         assert list(df.columns) == [c for c, _ in SCHEMA[t]] and len(df) == 400, t
     assert synthetic()["loan"].equals(tables["loan"])                                     # seeded: repeatable
