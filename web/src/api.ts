@@ -10,12 +10,11 @@ export type Code = { value: string; description: string };
 export type TargetTable = {
   table: string;
   targets: string[];
-  value_accuracy: { column: number; datatype: number };
-  auto_approve?: number | null; // confidence from which an unchanged suggestion is approved on save; null = never
-  mandatory?: string[]; // target columns that must be filled before a mapping can be saved
-  keys?: string[]; // what identifies a row: the table's output holds one row per key
-  coded?: Record<string, string>; // target column -> the code list it uses
-  code_lists?: Record<string, Code[]>;
+  auto_approve: number | null; // confidence from which an unchanged suggestion is approved on save; null = never
+  mandatory: string[]; // target columns that must be filled before a mapping can be saved
+  keys: string[]; // what identifies a row: the table's output holds one row per key
+  coded: Record<string, string>; // target column -> the code list it uses
+  code_lists: Record<string, Code[]>;
 };
 
 export type Params = Record<string, string | number>;
@@ -46,7 +45,7 @@ export type Structure = { filter: RowFilter | null; group: Group | null };
 /** One target table's part of a request. */
 export type TableJob = Structure & { table: string; assignments: Assignment[]; value_mappings?: ValuePair[] };
 export type Numbered = { template: string; columns: Record<string, string> }; // "collateral # type" -> {1: name, 2: name}
-export type SuggestedTable = Structure & { table: string; suggested: boolean; basis: string; keys_found: boolean; matched: number; own: string[] };
+export type SuggestedTable = Structure & { table: string; suggested: boolean; basis: string; matched: number; own: string[] };
 export type Suggestion = {
   tables: SuggestedTable[]; // every target table, the likely ones first
   columns: string[];
@@ -141,11 +140,11 @@ export const sqlFile = async (file: File, jobs: TableJob[], sourceSystem: string
   (await request("/sql", upload(file, { tables: tables(jobs), source_system: sourceSystem, staging_table: stagingTable }))).blob();
 
 // Read-only lookup of what a source system has saved
-export type SourceSystem = { source_system: string; mappings: number; code_values: number };
+export type SourceSystem = { source_system: string; mappings: number; code_values: number; table_choices: number; files: number };
 export type Saved = {
   source_system: string;
   mappings: (Assignment & { status: MappingStatus; confidence: number | null; source_file: string })[];
-  structures?: SavedStructure[];
+  structures: SavedStructure[];
   code_values: { code_name: string; source_value: string; target_value: string; status: Status }[];
 };
 export const getSourceSystems = () => call<SourceSystem[]>("/source-systems");
@@ -169,4 +168,8 @@ export const getStructures = (token: string) => call<StoredStructure[]>("/struct
 export const setStructureStatus = (token: string, ids: number[], status: Status) =>
   call<{ updated: number }>("/structures/status", json("POST", { ids, status }, token));
 export const deleteStructures = (token: string, ids: number[]) => call<{ deleted: number }>("/structures/delete", json("POST", { ids }, token));
+/** Everything saved for these source systems, for good. */
+export const deleteSourceSystems = (token: string, sourceSystems: string[]) =>
+  call<{ mappings: number; code_values: number; table_choices: number; files: number }>(
+    "/source-systems/delete", json("POST", { source_systems: sourceSystems }, token));
 export const retrain = (token: string) => call<TargetTable[]>("/train", { method: "POST", headers: auth(token) });

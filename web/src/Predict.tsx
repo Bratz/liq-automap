@@ -74,7 +74,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const filled = all.reduce((n, s) => n + s.rows.length, 0);
   const used = new Set(all.flatMap((s) => [...usedColumns(s)]));
   const loose = new Set((found?.columns ?? []).filter((c) => !used.has(c))); // columns of the file no table uses
-  const requiredOf = (s: TableState) => (info(s.table).mandatory ?? []).filter((t) => !s.rows.some((r) => r.target === t));
+  const requiredOf = (s: TableState) => info(s.table).mandatory.filter((t) => !s.rows.some((r) => r.target === t));
   const required = all.flatMap(requiredOf);
   const conflicts = (report?.tables ?? []).filter((t) => t.conflicts > 0).map((t) => t.table);
   const reportOf = (table: string) => report?.tables.find((t) => t.table === table);
@@ -186,13 +186,13 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   // ---- the overview across all tables ----
   const overviewTargets = all.flatMap((s) => {
     const t = info(s.table);
-    const mandatory = new Set(t.mandatory ?? []);
+    const mandatory = new Set(t.mandatory);
     const by = new Map(s.rows.map((r) => [r.target, r]));
     // every filled column, and the required ones still empty; optional empty columns are in the table's own view
     return t.targets
       .filter((id) => by.has(id) || mandatory.has(id))
       .map((id) => ({
-        id, label: id, filled: by.has(id), coded: !!t.coded?.[id], mandatory: mandatory.has(id), constant: by.get(id)?.rule === "constant",
+        id, label: id, filled: by.has(id), coded: !!t.coded[id], mandatory: mandatory.has(id), constant: by.get(id)?.rule === "constant",
       }));
   });
   const overviewLinks: DiagramLink[] = all.flatMap((s) =>
@@ -213,13 +213,13 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
 
   // ---- save and downloads ----
   const willAutoApprove = (s: TableState, r: Row) => {
-    const threshold = info(s.table).auto_approve ?? null;
+    const threshold = info(s.table).auto_approve;
     return !edited(r) && ![APPROVED, ...ONE_SIDED].includes(r.basis) && threshold !== null && r.confidence >= threshold;
   };
   const autoCount = all.reduce((n, s) => n + s.rows.filter((r) => willAutoApprove(s, r)).length, 0);
   const knownCount = all.reduce((n, s) => n + s.rows.filter((r) => !edited(r) && r.basis === APPROVED).length, 0);
   const unmapped = all.reduce((n, s) => n + (s.codes ?? []).reduce((m, c) => m + c.values.filter((v) => !v.chosen).length, 0), 0);
-  const codesWaiting = all.filter((s) => s.codes === null && s.rows.some((r) => info(s.table).coded?.[r.target])).map((s) => s.table);
+  const codesWaiting = all.filter((s) => s.codes === null && s.rows.some((r) => info(s.table).coded[r.target])).map((s) => s.table);
   const base = file ? file.name.replace(/\.csv$/i, "") : "";
   const stagingTable = staging.trim() || `stg_${base.replace(/[^A-Za-z0-9_]+/g, "_") || "file"}`;
 

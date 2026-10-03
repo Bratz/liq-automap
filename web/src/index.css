@@ -1,6 +1,6 @@
 /* The look of the sibling vam-portal: Geist, grey-slate ink, a cyan accent, quiet status colours.
-   Tokens come from design-system/variables.css (copied from vam-portal, do not edit here); the
-   Tailwind theme in tailwind.config.js maps them to utilities. Fonts are self-hosted via @fontsource. */
+   The few tokens that switch with the theme are in design-system/variables.css; the palette and
+   scales are in tailwind.config.js. Fonts are self-hosted via @fontsource. */
 @import '@fontsource/geist/400.css';
 @import '@fontsource/geist/500.css';
 @import '@fontsource/geist/600.css';

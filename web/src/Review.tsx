@@ -1,10 +1,10 @@
 import { LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  deleteMappings, deleteStructures, deleteValueMappings, getMappings, getStructures, getValueMappings, login, retrain, setStatusBulk,
-  setStructureStatus, setThreshold, setValueStatus, STATUSES,
+  deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getMappings, getSourceSystems, getStructures, getValueMappings,
+  login, retrain, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
-import type { Mapping, MappingStatus, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
+import type { Mapping, MappingStatus, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
 
@@ -17,6 +17,12 @@ const LABEL: Record<Filter, string> = {
   pending: "Pending", auto_approved: "Auto-approved", approved: "Approved", rejected: "Rejected", all: "All",
 };
 const STATUS_TONE: Record<MappingStatus, Tone> = { pending: "warning", auto_approved: "info", approved: "success", rejected: "error" };
+
+const toggled = <K,>(set: Set<K>, key: K) => {
+  const next = new Set(set);
+  if (!next.delete(key)) next.add(key);
+  return next;
+};
 
 /** One reviewable list: status filters, select-and-decide in bulk, per-row decisions, delete with a confirm step. */
 function ReviewList<T extends Item>(props: {
@@ -45,12 +51,7 @@ function ReviewList<T extends Item>(props: {
     setSelected(new Set());
     setToDelete([]);
   };
-  const toggle = (id: number) =>
-    setSelected((s) => {
-      const next = new Set(s);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+  const toggle = (id: number) => setSelected((s) => toggled(s, id));
   const decide = (ids: number[], status: Status) => {
     props.onStatus(ids, status);
     clear();
@@ -163,6 +164,83 @@ function ReviewList<T extends Item>(props: {
   );
 }
 
+/** Everything saved, by source system, with a way to remove a whole system: test runs, a system that is gone. */
+function Systems({ systems, busy, onDelete }: { systems: SourceSystem[]; busy: boolean; onDelete: (names: string[]) => void }) {
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState(false);
+  const picked = systems.filter((s) => selected.has(s.source_system));
+  const toggle = (name: string) => {
+    setConfirming(false);
+    setSelected((s) => toggled(s, name));
+  };
+  return (
+    <section className="card-base">
+      <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+        <h2 className="section-title">Source systems</h2>
+        <Help label="About source systems">
+          Everything saved is kept per source system. Deleting a system removes its column mappings, code values, table choices and
+          the stored files nothing else was saved from, then retrains the model so it forgets what it learned from them.
+        </Help>
+        <span className="flex-1" />
+        {picked.length > 0 && !confirming && (
+          <Button size="xs" variant="danger" disabled={busy} icon={<Trash2 className="h-3.5 w-3.5" aria-hidden />} onClick={() => setConfirming(true)}>
+            Delete {picked.length} selected
+          </Button>
+        )}
+      </div>
+      {confirming && picked.length > 0 && (
+        <div className="border-b border-edge-subtle px-4 py-3">
+          <Alert tone="warning" role="alertdialog">
+            Delete everything saved for <span className="font-mono">{picked.map((s) => s.source_system).join(", ")}</span>? It cannot be
+            undone. The model is retrained afterwards, which takes a minute or more.
+            <div className="mt-2 flex gap-2">
+              <Button size="xs" variant="danger" disabled={busy}
+                      onClick={() => { onDelete(picked.map((s) => s.source_system)); setSelected(new Set()); setConfirming(false); }}>
+                Delete and retrain
+              </Button>
+              <Button size="xs" disabled={busy} onClick={() => setConfirming(false)}>
+                Cancel
+              </Button>
+            </div>
+          </Alert>
+        </div>
+      )}
+      {systems.length === 0 ? (
+        <p className="caption px-4 py-6">Nothing has been saved yet.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="data">
+            <thead>
+              <tr>
+                <th scope="col" className="w-8" />
+                <th scope="col">Source system</th>
+                <th scope="col">Mappings</th>
+                <th scope="col">Code values</th>
+                <th scope="col">Table choices</th>
+                <th scope="col">Stored files</th>
+              </tr>
+            </thead>
+            <tbody>
+              {systems.map((s) => (
+                <tr key={s.source_system}>
+                  <td>
+                    <input type="checkbox" aria-label={`Select ${s.source_system}`} checked={selected.has(s.source_system)} onChange={() => toggle(s.source_system)} />
+                  </td>
+                  <td data-label="Source system" className="ident font-medium">{s.source_system}</td>
+                  <td data-label="Mappings" className="tabular-nums">{s.mappings}</td>
+                  <td data-label="Code values" className="tabular-nums">{s.code_values}</td>
+                  <td data-label="Table choices" className="tabular-nums">{s.table_choices}</td>
+                  <td data-label="Stored files" className="tabular-nums">{s.files}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Per table: the confidence from which an unchanged suggestion is approved on save. */
 function Thresholds({ tables, busy, onSet }: { tables: TargetTable[]; busy: boolean; onSet: (table: string, value: number | null) => void }) {
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -211,6 +289,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [rows, setRows] = useState<Mapping[]>([]);
   const [values, setValues] = useState<ValueMapping[]>([]);
   const [shapes, setShapes] = useState<StoredStructure[]>([]);
+  const [systems, setSystems] = useState<SourceSystem[]>([]);
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
 
@@ -222,11 +301,14 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     } else setNote({ kind: "error", text });
   };
 
-  useEffect(() => {
-    if (!token || !visible) return;
+  const load = () => {
     getMappings(token).then(setRows).catch(fail);
-    getValueMappings(token).then(setValues).catch(() => setValues([])); // an API without code values yet
-    getStructures(token).then(setShapes).catch(() => setShapes([]));
+    getValueMappings(token).then(setValues).catch(fail);
+    getStructures(token).then(setShapes).catch(fail);
+    getSourceSystems().then(setSystems).catch(fail);
+  };
+  useEffect(() => {
+    if (token && visible) load();
   }, [token, visible]);
 
   const signIn = async (e: FormEvent) => {
@@ -245,19 +327,41 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     setBusy(true);
     try {
       setNote({ kind: "ok", text: await work() });
+      return true;
     } catch (e) {
       fail(e);
+      return false;
     } finally {
       setBusy(false);
     }
   };
   const n = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-  const withStatus = <T extends Item>(ids: number[], status: Status) => (all: T[]) => all.map((x) => (ids.includes(x.id) ? { ...x, status } : x));
-  const without = <T extends Item>(ids: number[]) => (all: T[]) => all.filter((x) => !ids.includes(x.id));
+  // What each reviewable list does with a decision or a delete; the lists are read again afterwards,
+  // since a delete can take a table choice or a stored file with it.
+  const reviewed = (
+    noun: string,
+    setStatus: (token: string, ids: number[], status: Status) => Promise<unknown>,
+    remove: (token: string, ids: number[]) => Promise<{ deleted: number; uploads_deleted?: number }>,
+  ) => ({
+    noun,
+    busy,
+    onStatus: (ids: number[], status: Status) =>
+      void act(async () => {
+        await setStatus(token, ids, status);
+        load();
+        return `${n(ids.length, noun)} now ${status}.`;
+      }),
+    onDelete: (ids: number[]) =>
+      void act(async () => {
+        const r = await remove(token, ids);
+        load();
+        return `Deleted ${n(r.deleted, noun)}${r.uploads_deleted ? ` and ${n(r.uploads_deleted, "stored file")}` : ""}.`;
+      }),
+  });
 
   const train = () => {
     setNote({ kind: "", text: "Retraining… this can take a minute or more. Suggestions keep working meanwhile." });
-    act(async () => {
+    void act(async () => {
       const t = await retrain(token);
       onTables(t);
       return `Retrained the models for ${t.length} tables.`;
@@ -312,7 +416,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
       <ReviewList
         title="Column mappings"
         help="An approved mapping is used whenever its source columns appear again from the same source system for the same table; a plain copy is also a hint for other systems. Auto-approved ones are already in effect: approve to confirm, reject to reverse. Rejecting stops a mapping being suggested for that system."
-        noun="mapping"
+        {...reviewed("mapping", setStatusBulk, deleteMappings)}
         statuses={["pending", "auto_approved", "approved", "rejected"]}
         rows={rows}
         columns={[
@@ -324,27 +428,11 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         ]}
         describe={(m) => `${m.source_system} ${m.target} from ${describe(m)}`}
         deleteNote="A table choice goes with the last mapping of its table, and the stored file with the last thing saved from it. A model already retrained on it keeps it until the next retrain."
-        busy={busy}
-        onStatus={(ids, status) =>
-          act(async () => {
-            await setStatusBulk(token, ids, status);
-            setRows(withStatus(ids, status));
-            return `${n(ids.length, "mapping")} now ${status}.`;
-          })
-        }
-        onDelete={(ids) =>
-          act(async () => {
-            const { deleted, uploads_deleted } = await deleteMappings(token, ids);
-            setRows(without(ids));
-            getStructures(token).then(setShapes).catch(() => undefined); // a table choice may have gone with them
-            return `Deleted ${n(deleted, "mapping")}${uploads_deleted ? ` and ${n(uploads_deleted, "stored file")}` : ""}.`;
-          })
-        }
       />
       <ReviewList
         title="Table choices"
         help="Each row says that a source system's file feeds a target table, and which of its rows do. Once approved, the table is chosen and its rows routed the same way for that system's next file."
-        noun="table choice"
+        {...reviewed("table choice", setStructureStatus, deleteStructures)}
         statuses={STATUSES}
         rows={shapes}
         columns={[
@@ -355,26 +443,11 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         ]}
         describe={(m) => `${m.source_system} ${m.table_name}, ${describeRows(m)}`}
         deleteNote="The column mappings saved with it stay."
-        busy={busy}
-        onStatus={(ids, status) =>
-          act(async () => {
-            await setStructureStatus(token, ids, status);
-            setShapes(withStatus(ids, status));
-            return `${n(ids.length, "table choice")} now ${status}.`;
-          })
-        }
-        onDelete={(ids) =>
-          act(async () => {
-            const { deleted } = await deleteStructures(token, ids);
-            setShapes(without(ids));
-            return `Deleted ${n(deleted, "table choice")}.`;
-          })
-        }
       />
       <ReviewList
         title="Code values"
         help="Each row says what one value means in one source system. Once approved, it is the suggestion for that value in every target column that uses the same code list. No retraining is needed."
-        noun="code-value mapping"
+        {...reviewed("code-value mapping", setValueStatus, deleteValueMappings)}
         statuses={STATUSES}
         rows={values}
         columns={[
@@ -385,21 +458,18 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         ]}
         describe={(m) => `${m.source_system} ${m.code_name} ${m.source_value} to ${m.target_value}`}
         deleteNote=""
+      />
+      <Systems
+        systems={systems}
         busy={busy}
-        onStatus={(ids, status) =>
-          act(async () => {
-            await setValueStatus(token, ids, status);
-            setValues(withStatus(ids, status));
-            return `${n(ids.length, "code-value mapping")} now ${status}.`;
-          })
-        }
-        onDelete={(ids) =>
-          act(async () => {
-            const { deleted } = await deleteValueMappings(token, ids);
-            setValues(without(ids));
-            return `Deleted ${n(deleted, "code-value mapping")}.`;
-          })
-        }
+        onDelete={async (names) => {
+          const deleted = await act(async () => {
+            const gone = await deleteSourceSystems(token, names);
+            load();
+            return `Deleted ${n(gone.mappings, "mapping")}, ${n(gone.code_values, "code value")}, ${n(gone.table_choices, "table choice")} and ${n(gone.files, "stored file")}.`;
+          });
+          if (deleted) train(); // so the model forgets what it learned from them
+        }}
       />
       <Thresholds
         tables={tables}

@@ -84,7 +84,7 @@ export default function Saved({ visible }: { visible: boolean }) {
               </tbody>
             </table>
           </Panel>
-          {(data.structures ?? []).length > 0 && (
+          {data.structures.length > 0 && (
             <Panel title="Target tables">
               <table className="data">
                 <thead>
@@ -96,7 +96,7 @@ export default function Saved({ visible }: { visible: boolean }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.structures!.map((s, i) => (
+                  {data.structures.map((s, i) => (
                     <tr key={i}>
                       <td data-label="Target table" className="ident font-medium">{s.table_name}</td>
                       <td data-label="Rows that feed it">{describeRows(s)}</td>

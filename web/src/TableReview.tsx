@@ -38,7 +38,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
 
   const { table, plan, rows, codes, structure } = state;
   const column = (target: string) => target.slice(table.length + 1); // "loan.status" -> "status"
-  const codeListOf = (target: string) => info.coded?.[target];
+  const codeListOf = (target: string) => info.coded[target];
   const arity = (rule: string) => rules?.rules.find((r) => r.rule === rule)?.sources ?? 1; // null = any number (join)
   const ed = editor(file, state, update, arity);
 
@@ -53,8 +53,8 @@ export default function TableReview({ state, info, rules, file, system, update, 
 
   const byTarget = new Map(rows.map((r) => [r.target, r]));
   const targets = info.targets;
-  const mandatory = new Set(info.mandatory ?? []);
-  const keys = new Set(info.keys ?? []);
+  const mandatory = new Set(info.mandatory);
+  const keys = new Set(info.keys);
   const required = targets.filter((t) => mandatory.has(t) && !byTarget.has(t)); // must be filled, and are not
   const shownTargets = targets.filter((t) => !onlyCheck || (byTarget.has(t) ? needsCheck(byTarget.get(t)!) : mandatory.has(t)));
   const toCheck = rows.filter(needsCheck).length;
@@ -445,7 +445,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
                                     onChange={(e) => setCode(ci, vi, e.target.value)}
                                   >
                                     <option value="">Leave as it is</option>
-                                    {(info.code_lists?.[c.code_name] ?? []).map((o) => (
+                                    {info.code_lists[c.code_name].map((o) => (
                                       <option key={o.value} value={o.value}>
                                         {o.value} – {o.description}
                                       </option>
