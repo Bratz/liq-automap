@@ -156,7 +156,7 @@ def filter_values(src, keep=()):
 
 def suggest(mappers, src, approved=()):
     """What the file seems to feed. One entry per table, most likely first:
-    {"table", "suggested", "basis", "keys_found", "matched", "own": [source columns], "filter", "group"}.
+    {"table", "suggested", "basis", "matched", "own": [source columns], "filter", "group"}.
     approved: [{"table", "filter", "group"}] already approved for this source system, used as they are
     where the file still has their columns.
     A table is suggested when
@@ -185,15 +185,13 @@ def suggest(mappers, src, approved=()):
 
     out = []
     for t, m in mappers.items():
-        classes = list(m.name_model.encoder.classes_)
+        classes = list(m.name_model.classes)
         hit = sim[t].max(axis=0) >= MATCHED if sim[t].size else np.zeros(len(classes), bool)
         others = np.max([best[o] for o in mappers if o != t], axis=0) if len(mappers) > 1 else np.zeros(len(columns))
         own = [c for i, c in enumerate(columns) if best[t][i] >= MATCHED and best[t][i] - others[i] >= EXCLUSIVE]
-        keys = getattr(m, "keys", [])
-        keys_found = all(hit[classes.index(k)] for k in keys)
         complete = all(hit[classes.index(k)] for k in getattr(m, "mandatory", []))
         likely = len(own) >= 2 or (len(own) == 1 and complete)
-        entry = {"table": t, "suggested": bool(likely), "basis": "column names", "keys_found": bool(keys_found),
+        entry = {"table": t, "suggested": bool(likely), "basis": "column names",
                  "matched": int(hit.sum()), "own": own, "filter": None, "group": None}
         if t in routes.get("named", {}):
             entry.update(suggested=True, basis="record type", filter={"column": routes["column"], "values": routes["named"][t]})

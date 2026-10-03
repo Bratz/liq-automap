@@ -2,10 +2,9 @@
 
 Every value is lower-cased, split into characters, replaced by character codes and padded with -1;
 the codes are standard-scaled and a Keras network predicts which target column the value came
-from. A source column's answer is the majority vote over its sampled values. A second network of
-the same shape predicts the datatype. For files with headers, a header-name model is applied on top.
-As in the article, one source file is mapped to one target table: each table has its own model,
-and the user says which table a file is for.
+from. A source column's answer is the majority vote over its sampled values. A header-name model is
+applied on top. Each target table has its own model. The article's second network, for the datatype,
+is not built: nothing used its answer, and the declared datatypes are read from datatypes.csv.
 
   python article_model.py                           self-check on the synthetic schema
   python article_model.py TARGET_DIR                accuracy on simulated sources cut from your target data
@@ -23,8 +22,6 @@ import joblib
 import keras
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import LabelEncoder, StandardScaler
 
 import automap
 import codemap
@@ -43,6 +40,9 @@ EPOCHS = 30
 # abbreviated headers 11 / 11 / 12 / 13 of 14. Not 1.0: the values would then count for nothing
 # under an exactly matching header. automap.suggest flags a header-led choice the values contradict.
 W_HEADER = 0.9
+# The saved state of a table's model. A model saved under another name (an older layout) is not
+# found, so the tables are simply trained again: rename this when the saved layout changes.
+META = "model-2.joblib"
 
 
 def encode(values, m):
@@ -54,41 +54,41 @@ def encode(values, m):
 
 
 class CharModel:
-    """Character codes -> StandardScaler -> dense network with a softmax over the labels."""
+    """Character codes, standard-scaled -> dense network with a softmax over the labels."""
 
     def fit(self, values, labels):
         keras.utils.set_random_seed(0)
         self.m = max(len(str(v)) for v in values)  # article: input width = the longest value
-        self.encoder = LabelEncoder().fit(labels)
-        self.scaler = StandardScaler().fit(encode(values, self.m))
-        X, y = self.scaler.transform(encode(values, self.m)), self.encoder.transform(labels)
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=0)
+        self.classes, y = np.unique(labels, return_inverse=True)
+        X = encode(values, self.m)
+        self.mean, self.std = X.mean(axis=0), np.where(X.std(axis=0) == 0, 1.0, X.std(axis=0))  # a constant position scales by 1
+        X = (X - self.mean) / self.std
+        order = np.random.default_rng(0).permutation(len(X))  # a fifth of the values is held back to measure accuracy
+        test, train = order[:len(X) // 5], order[len(X) // 5:]
         self.model = keras.Sequential([
             keras.layers.Input((self.m,)),
             keras.layers.Dense(256, activation="relu"),
             keras.layers.Dropout(0.2),
             keras.layers.Dense(128, activation="relu"),
-            keras.layers.Dense(len(self.encoder.classes_), activation="softmax"),
+            keras.layers.Dense(len(self.classes), activation="softmax"),
         ])
         self.model.compile(optimizer="adam", loss="sparse_categorical_crossentropy", metrics=["accuracy"])
-        self.model.fit(X_train, y_train, epochs=EPOCHS, batch_size=256, verbose=0)
-        self.accuracy = float(self.model.evaluate(X_test, y_test, verbose=0)[1])  # per single value
+        self.model.fit(X[train], y[train], epochs=EPOCHS, batch_size=256, verbose=0)
+        self.accuracy = float(self.model.evaluate(X[test], y[test], verbose=0)[1])  # per single value
         return self
 
     def votes(self, values):
-        """Share of the values predicted as each label, in encoder.classes_ order."""
+        """Share of the values predicted as each label, in self.classes order."""
         if len(values) == 0:
-            return np.zeros(len(self.encoder.classes_))
-        probs = self.model.predict(self.scaler.transform(encode(values, self.m)), verbose=0)
+            return np.zeros(len(self.classes))
+        probs = self.model.predict((encode(values, self.m) - self.mean) / self.std, verbose=0)
         return np.bincount(probs.argmax(axis=1), minlength=probs.shape[1]) / len(values)
 
 
 class ArticleMapper:
-    threshold = 0.0  # the article always predicts a column; there is no automatic "no match"
-
     def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=()):
         """tables: {table_name: DataFrame of target data}.
-        datatypes: {"table.column": declared datatype}, the labels the datatype network learns.
+        datatypes: {"table.column": declared datatype}, for the generated SQL's casts.
         approved: (source_header, target, values) from reviewer-approved mappings, added to the learning.
         code_links: {"table.column": code_name} for coded columns; codes: {code_name: {value: description}}."""
         cols = [(f"{t}.{c}", df[c]) for t, df in tables.items() for c in df.columns]
@@ -99,7 +99,6 @@ class ArticleMapper:
         self.mandatory = [k for k in self.targets if k in set(mandatory) | set(keys)]  # a key cannot be left empty
         self.code_of = {k: n for k, n in (code_links or {}).items() if k in self.targets}
         self.codes = {n: dict((codes or {})[n]) for n in set(self.code_of.values())}
-        dtype_of = {k: datatypes[k] for k in self.targets}
         values, names = [], []
         for key, s in cols:
             v = _clean(s)
@@ -108,14 +107,13 @@ class ArticleMapper:
             names += [key] * len(v)
         known = [(_name(k.split(".", 1)[1]), k) for k in self.targets]
         for header, target, vals in approved:
-            if target in dtype_of and len(vals):
+            if target in self.datatypes and len(vals):
                 vals = list(pd.Series(vals, dtype=str).sample(min(len(vals), TRAIN_VALUES), random_state=0))
                 values += vals
                 names += [target] * len(vals)
                 if header:  # a plain copy teaches the header too; a split or join only teaches the values
                     known.append((_name(header), target))
         self.name_model = CharModel().fit(values, names)
-        self.type_model = CharModel().fit(values, [dtype_of[n] for n in names])
         # header-name model: the names known for each target (its own, plus approved source headers)
         self.known = known
         return self
@@ -125,18 +123,18 @@ class ArticleMapper:
         name, best = _name(col), {}
         for known_name, target in self.known:
             best[target] = max(best.get(target, 0.0), header_similarity(name, known_name))
-        return np.array([best.get(t, 0.0) for t in self.name_model.encoder.classes_])
+        return np.array([best.get(t, 0.0) for t in self.name_model.classes])
 
     def _code_evidence(self, values):
         """Per target: the share of the column's values that are labels of that target's code list.
         A coded target stores numbers, so the value network cannot recognise a source that holds
         ACTIVE / USD / Y; the descriptions can. Zero for targets without a code list."""
         share = {name: codemap.coverage(values, entries) for name, entries in self.codes.items()}
-        return np.array([share.get(self.code_of.get(t), 0.0) for t in self.name_model.encoder.classes_])
+        return np.array([share.get(self.code_of.get(t), 0.0) for t in self.name_model.classes])
 
     def match(self, src, k=3):
-        """One row per (source column, rank), same shape as automap.Mapper.match."""
-        classes = self.name_model.encoder.classes_
+        """One row per (source column, rank), sorted best first."""
+        classes = self.name_model.classes
         rows = []
         for col in src.columns:
             v = _clean(src[col])
@@ -149,46 +147,31 @@ class ArticleMapper:
             evidence = (1 - labels.max()) * votes + labels
             w = W_HEADER * name.max()
             score = (1 - w) * evidence + w * name
-            type_votes = self.type_model.votes(v)
-            dtype = self.type_model.encoder.classes_[type_votes.argmax()] if v else "empty"
             for rank, j in enumerate(np.argsort(-score)[:k], 1):
                 rows.append({
-                    "source_column": col, "inferred_dtype": dtype, "rank": rank,
+                    "source_column": col, "rank": rank,
                     "target": classes[j], "score": round(float(score[j]), 3),
                     "votes": round(float(votes[j]), 2), "name": round(float(name[j]), 2),
                     "labels": round(float(labels[j]), 2), "evidence": round(float(evidence[j]), 2),
-                    "no_match": False,
                 })
         return pd.DataFrame(rows)
 
     def save(self, path):
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
-        models = {"name": self.name_model, "type": self.type_model}
-        for key, cm in models.items():
-            cm.model.save(path / f"{key}.keras")
-        state = {k: v for k, v in vars(self).items() if k not in ("name_model", "type_model")}
-        state["char"] = {key: {a: b for a, b in vars(cm).items() if a != "model"} for key, cm in models.items()}
-        joblib.dump(state, path / "meta.joblib")
+        self.name_model.model.save(path / "name.keras")
+        state = {k: v for k, v in vars(self).items() if k != "name_model"}
+        state["char"] = {a: b for a, b in vars(self.name_model).items() if a != "model"}
+        joblib.dump(state, path / META)
 
     @classmethod
     def load(cls, path):
         path = Path(path)
-        state = joblib.load(path / "meta.joblib")
+        state = joblib.load(path / META)
         self = cls()
-        for key, attrs in state.pop("char").items():
-            cm = CharModel()
-            vars(cm).update(attrs, model=keras.saving.load_model(path / f"{key}.keras"))
-            setattr(self, f"{key}_model", cm)
+        self.name_model = CharModel()
+        vars(self.name_model).update(state.pop("char"), model=keras.saving.load_model(path / "name.keras"))
         vars(self).update(state)
-        vars(self).setdefault("code_of", {})  # models saved before code lists existed
-        vars(self).setdefault("codes", {})
-        vars(self).setdefault("profiles", {})  # models saved before rules existed: no reformat suggestions until retrained
-        vars(self).setdefault("datatypes", {})
-        vars(self).setdefault("mandatory", [])
-        vars(self).setdefault("keys", [])
-        # models saved when the header model was a TF-IDF matrix: fall back to the targets' own names
-        vars(self).setdefault("known", [(_name(t.split(".", 1)[1]), t) for t in self.targets])
         return self
 
 
@@ -203,7 +186,7 @@ def save_tables(mappers, path):
 
 
 def load_tables(path):
-    return {p.parent.name: ArticleMapper.load(p.parent) for p in sorted(Path(path).glob("*/meta.joblib"))}
+    return {p.parent.name: ArticleMapper.load(p.parent) for p in sorted(Path(path).glob(f"*/{META}"))}
 
 
 def evaluate(tables, datatypes, k=3, seed=0, code_links=None, codes=None):
@@ -251,8 +234,7 @@ def demo():
     tables = automap.synthetic()
     mappers = fit_tables(tables, SYNTHETIC_DATATYPES, (), SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES)
     for t, m in mappers.items():
-        print(f"{t}: per-value accuracy on held-out values: column name {m.name_model.accuracy:.2f}, datatype {m.type_model.accuracy:.2f}")
-        assert m.type_model.accuracy > 0.85, (t, m.type_model.accuracy)
+        print(f"{t}: per-value accuracy on held-out values: {m.name_model.accuracy:.2f}")
 
     # a clean copy of a target table maps back to itself
     m = mappers["loan"]
@@ -294,8 +276,6 @@ def demo():
 
     _show("simulated sources, article model, each source against its own table:",
           evaluate(tables, SYNTHETIC_DATATYPES, code_links=SYNTHETIC_CODE_LINKS, codes=SYNTHETIC_CODES))
-    base = automap.evaluate(tables)
-    _show("simulated sources, similarity baseline, against all tables at once:", {k: base[k] for k in ("columns", "top1", "top3")})
     print("ok")
 
 

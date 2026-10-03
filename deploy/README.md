@@ -8,9 +8,9 @@ integration (connected 2026-10-02). They run side by side, so a page change must
 previous API for a few minutes.
 
 The VM cannot be reached over SSH from the development machine, so the one-time VM steps below were
-run from GitHub runners instead: `bootstrap-oci.yml` (deploy key, clone, `.env`, first build) and
-`caddy-oci.yml` (make Caddy pick up the site block after vam-portal's deploy has pulled it). Both
-are hand-run and safe to re-run. The VM is ARM (Ampere A1), which is why `api/requirements.txt`
+run from GitHub runners instead: a bootstrap workflow (deploy key, clone, `.env`, first build; removed
+once it had run, in the git history as `bootstrap-oci.yml`) and `caddy-oci.yml` (make Caddy pick up the
+site block after vam-portal's deploy has pulled it; hand-run and safe to re-run). The VM is ARM (Ampere A1), which is why `api/requirements.txt`
 picks the TensorFlow package by CPU type.
 
 ```

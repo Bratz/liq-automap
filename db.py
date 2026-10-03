@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from collections import Counter, defaultdict
 from functools import cache
 
 import pandas as pd
@@ -49,7 +50,6 @@ mappings = sa.Table(
     sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     sa.CheckConstraint("status in ('pending', 'approved', 'auto_approved', 'rejected')"),
 )
-LOG_COLS = ["id", "source_system", "source_file", "target", "rule", "sources", "params", "source_column", "status", "confidence"]
 
 # code-value crosswalks: in one source system, this value of a coded column means this target code
 value_mappings = sa.Table(
@@ -64,7 +64,6 @@ value_mappings = sa.Table(
     sa.UniqueConstraint("source_system", "code_name", "source_value"),
     sa.CheckConstraint("status in ('pending', 'approved', 'rejected')"),
 )
-VALUE_COLS = ["id", "source_system", "code_name", "source_value", "target_value", "status"]
 
 # per target table: the confidence from which an unchanged suggestion is approved on save (NULL = never)
 table_settings = sa.Table(
@@ -113,7 +112,7 @@ def load_log():
     log["sources"] = [json.loads(s) for s in log.sources]
     log["params"] = [json.loads(p) for p in log.params]
     log["source_column"] = [", ".join(s) for s in log.sources]
-    return log[LOG_COLS]
+    return log[["id", "source_system", "source_file", "target", "rule", "sources", "params", "source_column", "status", "confidence"]]
 
 
 def _upload_id(conn, upload):
@@ -226,7 +225,8 @@ def set_threshold(table, value):
 
 def load_value_log():
     with get_engine().connect() as conn:
-        return pd.read_sql(sa.select(*[value_mappings.c[c] for c in VALUE_COLS]).order_by(value_mappings.c.id), conn)
+        cols = ("id", "source_system", "code_name", "source_value", "target_value", "status")
+        return pd.read_sql(sa.select(*[value_mappings.c[c] for c in cols]).order_by(value_mappings.c.id), conn)
 
 
 def add_value_mappings(rows):
@@ -269,9 +269,6 @@ def approved_values(source_system):
 
 # ---- table structures --------------------------------------------------------------------
 
-STRUCTURE_COLS = ["id", "source_system", "source_file", "table_name", "filter", "group", "status"]
-
-
 def load_structures():
     """Every saved structure, oldest first; filter and group are objects, or None."""
     cols = [structures.c[c] for c in ("id", "source_system", "source_file", "table_name", "filter", "grp", "status")]
@@ -279,7 +276,7 @@ def load_structures():
         log = pd.read_sql(sa.select(*cols).order_by(structures.c.id), conn)
     log["filter"] = [json.loads(f) if f else None for f in log["filter"]]
     log["group"] = [json.loads(g) if g else None for g in log.grp]
-    return log[STRUCTURE_COLS]
+    return log[["id", "source_system", "source_file", "table_name", "filter", "group", "status"]]
 
 
 def add_structure(source_system, source_file, table, spec, upload):
@@ -319,3 +316,32 @@ def approved_structures(source_system):
     log = load_structures()
     log = log[(log.source_system == source_system) & (log.status == "approved")]
     return [{"table": r.table_name, "filter": r.filter, "group": r.group} for r in log.itertuples()]
+
+
+# ---- source systems ----------------------------------------------------------------------
+
+def source_systems():
+    """One entry per source system that has anything saved, by name:
+    {"source_system", "mappings", "code_values", "table_choices", "files"}."""
+    counts, files = defaultdict(Counter), defaultdict(set)
+    with get_engine().connect() as conn:
+        for table, what in ((mappings, "mappings"), (value_mappings, "code_values"), (structures, "table_choices")):
+            upload = table.c.upload_id if "upload_id" in table.c else sa.null()
+            for system, upload_id in conn.execute(sa.select(table.c.source_system, upload)).tuples():
+                counts[system][what] += 1
+                if upload_id is not None:
+                    files[system].add(upload_id)
+    return [{"source_system": s, **{k: c[k] for k in ("mappings", "code_values", "table_choices")}, "files": len(files[s])}
+            for s, c in sorted(counts.items(), key=lambda x: x[0].lower())]
+
+
+def delete_source_systems(systems):
+    """Delete everything saved for these source systems, for good: column mappings, code values,
+    table choices, and the stored files nothing else was saved from. Returns how many of each went."""
+    with get_engine().begin() as conn:
+        files = {u for t in (mappings, structures)
+                 for u in conn.execute(sa.select(t.c.upload_id).where(t.c.source_system.in_(systems))).scalars()}
+        gone = {name: conn.execute(sa.delete(t).where(t.c.source_system.in_(systems))).rowcount
+                for name, t in (("mappings", mappings), ("code_values", value_mappings), ("table_choices", structures))}
+        gone["files"] = _drop_orphans(conn, files)
+    return gone

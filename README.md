@@ -1,7 +1,6 @@
 # LIQ column automapper
 
-Predicts which target-schema column, and which datatype, each column of an arbitrary source file
-maps to, following [this article](https://mahimarnab.medium.com/automapping-of-column-names-and-datatypes-based-on-data-present-4d326d9227ff):
+Predicts which target-schema column each column of an arbitrary source file maps to, following [this article](https://mahimarnab.medium.com/automapping-of-column-names-and-datatypes-based-on-data-present-4d326d9227ff):
 each value becomes a row of character codes, a Keras network predicts the column it came from, and
 the majority over a column's sampled values is the prediction. A header-name model is applied on top
 for files with headers. Each target table has its own model. One source file can fill several target
@@ -17,14 +16,14 @@ approved mappings, with their columns from the stored uploaded files, go back in
 
 | File | What it is |
 |---|---|
-| `article_model.py` | The article's model: character-code networks for column name and datatype, majority vote, header model |
+| `article_model.py` | The article's model: a character-code network for the column name, majority vote, header model |
 | `demo_schema.py` | The built-in demo target: an invented loan-servicing schema (11 tables, 130 columns) with seeded synthetic data |
 | `rules.py` | The rules a target column can be filled by: copy, tidy, split, join, date and number formats, a constant; each reports the rows it does not fit |
 | `planner.py` | Builds the target-centred plan: which source column(s) and rule fill each target column |
 | `structure.py` | One file to several tables: which tables a file feeds, row filters, repeating groups, one row per key |
 | `sqlgen.py` | The mapping as generic ANSI SQL (`INSERT ... SELECT` from a staging table), for the ETL team to review |
 | `codemap.py` | Code-value mapping: matches a source column's values to a target code list's descriptions |
-| `automap.py` | Shared helpers, evaluation on simulated sources, and the earlier similarity matcher kept as a baseline to compare against (the app does not use it) |
+| `automap.py` | Shared helpers: header similarity, applying reviewer decisions, reading source files and the target folder, simulated sources for evaluation |
 | `db.py` | Column mappings per source system (`mapping_rules`), code-value crosswalks (`value_mappings`), which tables a system's file feeds and how its rows are routed (`table_structures`), per-table auto-approval levels (`table_settings`) and the saved uploaded files (`uploads`); `DATABASE_URL` from `.env` |
 | `samples/` | Three source files to try: wide rows (loans with their customers), record types (loan and payment rows), a repeating group (facilities with up to three collaterals) |
 | `api/main.py` | FastAPI over the same code — deployed to the OCI VM |
@@ -49,7 +48,7 @@ python -m pytest -q                       # tests (SQLite, no Postgres needed)
 ```
 
 Target data is one CSV per table, plus `datatypes.csv` (columns `table,column,datatype`) giving the
-declared datatype of every target column; the datatype network is trained on those labels. Coded
+declared datatype of every target column, used for the casts in the generated SQL. Coded
 columns are optional: add a `code_name` column to `datatypes.csv` naming the code list a column uses,
 and a `codes.csv` (`code_name,code_value,description`) with the lists. Source values are then mapped
 to target codes per source system, and the mapped file can be downloaded with the codes translated.

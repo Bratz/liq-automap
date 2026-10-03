@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 import pandas as pd
-from fastapi import Depends, FastAPI, Form, Header, HTTPException, Response, UploadFile
+from fastapi import Body, Depends, FastAPI, Form, Header, HTTPException, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -153,20 +153,16 @@ class TableSpec(BaseModel):
     group: Group | None = None
 
 
-class StatusUpdate(BaseModel):
-    status: Literal["pending", "approved", "rejected"]  # "auto_approved" is only ever set on save
-
-
 class Threshold(BaseModel):
     auto_approve: float | None  # None = never approve automatically
 
 
-class BulkStatusUpdate(StatusUpdate):
-    ids: list[int]
-
-
 class Ids(BaseModel):
     ids: list[int]
+
+
+class Decision(Ids):
+    status: Literal["pending", "approved", "rejected"]  # "auto_approved" is only ever set on save
 
 
 @app.get("/api/v1/health")
@@ -197,10 +193,9 @@ def _system(source_system):
 
 @app.get("/api/v1/tables")
 def tables():
-    """The target tables a source file can be mapped to, with each table's columns and model accuracy."""
+    """The target tables a source file can be mapped to, with each table's columns."""
     settings = db.thresholds()
     return [{"table": t, "targets": m.targets, "auto_approve": _threshold(t, settings),
-             "value_accuracy": {"column": round(m.name_model.accuracy, 3), "datatype": round(m.type_model.accuracy, 3)},
              "mandatory": m.mandatory,  # the target columns that must be filled before saving
              "keys": m.keys,            # what identifies a row: the table's output holds one row per key
              # coded target columns and the code lists they use, for the code-value step
@@ -492,14 +487,15 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
 def source_systems():
     """Every source system that has saved mappings, with how many, for the read-only lookup.
     Open to anyone who can reach the site, like the rest of the mapping screen."""
-    counts = {}
-    for system in db.load_log().source_system:
-        counts[system] = counts.get(system, {"source_system": system, "mappings": 0, "code_values": 0})
-        counts[system]["mappings"] += 1
-    for system in db.load_value_log().source_system:
-        counts[system] = counts.get(system, {"source_system": system, "mappings": 0, "code_values": 0})
-        counts[system]["code_values"] += 1
-    return sorted(counts.values(), key=lambda c: c["source_system"].lower())
+    return db.source_systems()
+
+
+@app.post("/api/v1/source-systems/delete", dependencies=[Depends(require_admin)])
+def delete_source_systems(source_systems: list[str] = Body(..., embed=True)):
+    """Permanent: everything saved for these source systems (column mappings, code values, table
+    choices, and the stored files nothing else came from). The models keep what they learned from
+    it until the next retrain."""
+    return db.delete_source_systems(source_systems)
 
 
 @app.get("/api/v1/saved")
@@ -528,19 +524,32 @@ def list_mappings():
     return _records(db.load_log())  # sources is a list and params an object in each record
 
 
-@app.post("/api/v1/mappings/status", dependencies=[Depends(require_admin)])
-def set_status_bulk(req: BulkStatusUpdate):
-    """The same decision for many mappings, in one transaction."""
-    db.set_status(req.ids, req.status)
+# What an admin reviews, by the name in its URL: (set the status of many, delete many for good).
+REVIEWED = {
+    "mappings": (db.set_status, lambda ids: dict(zip(("deleted", "uploads_deleted"), db.delete_mappings(ids)))),
+    "value-mappings": (db.set_value_status, lambda ids: {"deleted": db.delete_value_mappings(ids)}),
+    "structures": (db.set_structure_status, lambda ids: {"deleted": db.delete_structures(ids)}),
+}
+
+
+def _reviewed(kind):
+    if kind not in REVIEWED:
+        raise HTTPException(404, f"nothing to review under {kind}")
+    return REVIEWED[kind]
+
+
+@app.post("/api/v1/{kind}/status", dependencies=[Depends(require_admin)])
+def set_status(kind: str, req: Decision):
+    """The same decision for many saved items, in one transaction."""
+    _reviewed(kind)[0](req.ids, req.status)
     return {"updated": len(req.ids), "status": req.status}
 
 
-@app.post("/api/v1/mappings/delete", dependencies=[Depends(require_admin)])
-def delete_mappings(req: Ids):
-    """Permanent. A stored upload goes too once none of its mappings are left. An approved mapping
-    that was already trained on stays in the model until the next retrain."""
-    deleted, uploads = db.delete_mappings(req.ids)
-    return {"deleted": deleted, "uploads_deleted": uploads}
+@app.post("/api/v1/{kind}/delete", dependencies=[Depends(require_admin)])
+def delete(kind: str, req: Ids):
+    """Permanent. With a mapping go the table choice left without mappings and the stored upload
+    nothing else was saved from. What the model already learned stays until the next retrain."""
+    return _reviewed(kind)[1](req.ids)
 
 
 @app.put("/api/v1/settings/{table}", dependencies=[Depends(require_admin)])
@@ -558,31 +567,9 @@ def list_value_mappings():
     return _records(db.load_value_log())
 
 
-@app.post("/api/v1/value-mappings/status", dependencies=[Depends(require_admin)])
-def set_value_status(req: BulkStatusUpdate):
-    db.set_value_status(req.ids, req.status)
-    return {"updated": len(req.ids), "status": req.status}
-
-
-@app.post("/api/v1/value-mappings/delete", dependencies=[Depends(require_admin)])
-def delete_value_mappings(req: Ids):
-    return {"deleted": db.delete_value_mappings(req.ids)}
-
-
 @app.get("/api/v1/structures", dependencies=[Depends(require_admin)])
 def list_structures():
     return _records(db.load_structures())
-
-
-@app.post("/api/v1/structures/status", dependencies=[Depends(require_admin)])
-def set_structure_status(req: BulkStatusUpdate):
-    db.set_structure_status(req.ids, req.status)
-    return {"updated": len(req.ids), "status": req.status}
-
-
-@app.post("/api/v1/structures/delete", dependencies=[Depends(require_admin)])
-def delete_structures(req: Ids):
-    return {"deleted": db.delete_structures(req.ids)}
 
 
 @app.post("/api/v1/train", dependencies=[Depends(require_admin)])
