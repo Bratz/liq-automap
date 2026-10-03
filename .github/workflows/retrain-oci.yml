@@ -49,7 +49,4 @@ jobs:
             after = call("/train", token=token, timeout=3000)
             print("tables before:", ", ".join(before))
             print("tables after: ", ", ".join(t["table"] for t in after))
-            for t in after:
-                acc = t["value_accuracy"]
-                print(f"  {t['table']}: {len(t['targets'])} columns, single-value accuracy {acc['column']:.2f} column / {acc['datatype']:.2f} datatype")
             PY

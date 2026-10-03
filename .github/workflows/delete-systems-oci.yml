@@ -1,0 +1,68 @@
+# ============================================================================
+# Delete everything saved for the source systems whose name starts with a prefix, then retrain.
+# Run by hand (Actions → Delete source systems → Run workflow). Does what "Source systems" on the
+# admin screen does, from inside the VM: column mappings, code values, table choices and the stored
+# files nothing else was saved from are deleted for good, and the models are rebuilt so they forget
+# what they learned from them. Uses the admin password already in the container; only names and
+# counts are printed.
+# ============================================================================
+name: Delete source systems
+
+on:
+  workflow_dispatch:
+    inputs:
+      prefix:
+        description: "Delete every source system whose name starts with this (at least 4 characters)"
+        required: true
+        default: "CLAUDE-TEST"
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  delete:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: SSH into VM, delete and retrain
+        uses: appleboy/ssh-action@v1
+        env:
+          PREFIX: ${{ inputs.prefix }}
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          envs: PREFIX
+          command_timeout: 55m
+          script: |
+            set -e
+            cd ~/liq-automap/deploy/oci
+            sudo docker compose exec -T -e PREFIX="$PREFIX" liq-api python - <<'PY'
+            import json, os, sys, urllib.request as u
+            base = "http://localhost:8070/api/v1"
+            def call(path, body=None, token=None, post=False, timeout=60):
+                headers = {"Content-Type": "application/json"}
+                if token:
+                    headers["Authorization"] = "Bearer " + token
+                data = None if body is None else json.dumps(body).encode()
+                req = u.Request(base + path, data=data, headers=headers, method="POST" if post or body is not None else "GET")
+                return json.load(u.urlopen(req, timeout=timeout))
+            prefix = os.environ.get("PREFIX", "").strip()
+            if len(prefix) < 4:  # an empty or one-letter prefix would match far more than was meant
+                sys.exit("the prefix must have at least 4 characters")
+            password = os.environ.get("LIQ_ADMIN_PASSWORD", "")
+            if not password:
+                sys.exit("LIQ_ADMIN_PASSWORD is not set in the container: run 'Configure live site' first")
+            saved = call("/source-systems")
+            doomed = [s["source_system"] for s in saved if s["source_system"].startswith(prefix)]
+            print("source systems now:", ", ".join(s["source_system"] for s in saved) or "(none)")
+            if not doomed:
+                sys.exit(f"no source system starts with {prefix!r}: nothing deleted")
+            print("deleting:", ", ".join(doomed))
+            token = call("/login", {"password": password})["token"]
+            print("deleted:", call("/source-systems/delete", {"source_systems": doomed}, token))
+            print("left:", ", ".join(s["source_system"] for s in call("/source-systems")) or "(none)")
+            after = call("/train", token=token, post=True, timeout=3000)
+            print("retrained:", ", ".join(t["table"] for t in after))
+            PY
