@@ -25,6 +25,7 @@ approved mappings, with their columns from the stored uploaded files, go back in
 | `codemap.py` | Code-value mapping: matches a source column's values to a target code list's descriptions |
 | `automap.py` | Shared helpers: header similarity, applying reviewer decisions, reading source files and the target folder, simulated sources for evaluation |
 | `db.py` | Column mappings per source system (`mapping_rules`), code-value crosswalks (`value_mappings`), which tables a system's file feeds and how its rows are routed (`table_structures`), per-table auto-approval levels (`table_settings`) and the saved uploaded files (`uploads`); `DATABASE_URL` from `.env` |
+| `targets/` | Further targets beside the main one, one folder each in the target-folder layout. `ids_gbp_bp_documnt/` is a BaNCS document table built from its interface specification, with synthetic rows (`generate.py` rewrites it) |
 | `samples/` | Three source files to try: wide rows (loans with their customers), record types (loan and payment rows), a repeating group (facilities with up to three collaterals) |
 | `api/main.py` | FastAPI over the same code — deployed to the OCI VM |
 | `web/` | React page (Vite + TypeScript) that calls the API — deployed to Vercel. The plan is shown as a source-to-target picture (drag to connect) or as a table (edit the rules); a read-only page looks up a source system's saved mappings |
@@ -61,7 +62,8 @@ is corrected). The finished mapping can be downloaded as the transformed file or
 one `INSERT ... SELECT` per target table in generic ANSI SQL reading from a staging table; the SQL is a specification
 for the ETL team to review, with notes on what needs a dialect-specific function, and is never run by the app. The API reads it from `./target` (`LIQ_TARGET_DIR`); with none
 there it uses the built-in demo schema (`python demo_schema.py OUT_DIR` writes it out in that same layout). The first start trains one model per table and saves them to `./model`
-(`LIQ_MODEL_DIR`); later starts load it. After changing the target data, retrain from the Admin
+(`LIQ_MODEL_DIR`); later starts load it. A target's date columns may use any one of the formats the date rule knows (the BaNCS table writes
+`YYYYMMDD`): the format is read from the target data, and date rules write it. After changing the target data, retrain from the Admin
 page or delete `./model`.
 
 Deployment: see [deploy/README.md](deploy/README.md).

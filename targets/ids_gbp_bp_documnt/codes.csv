@@ -1,0 +1,40 @@
+code_name,code_value,description
+d_DocRqdPurpose,1,AccountOpening
+d_DocRqdPurpose,2,BPOpening
+d_DocRqdPurpose,3,PortfolioOpenin
+d_DocRqdPurpose,4,AccOprtnByPrxy
+d_DocRqdPurpose,5,DerivativeTradi
+d_DocRqdPurpose,6,Loan
+d_DocRqdPurpose,7,MMDeposit
+d_DocRqdPurpose,8,RenunciationFor
+d_DocRqdPurpose,9,InvstmntAcnt
+d_DocRqdPurpose,10,SightAcnt
+d_RcvDocCode,1,DeedOfPledge
+d_RcvDocCode,2,MortgageNote
+d_RcvDocCode,3,InsurancePolicy
+d_RcvDocCode,4,BankGuarantee
+d_RcvDocCode,5,FinancialStmt
+d_RcvDocCode,11,ResProof
+d_RcvDocCode,12,RefLetter
+d_RcvDocCode,13,IncrptnDoc
+d_RcvDocCode,14,AccntOpnForm
+d_RcvDocCode,15,SpcmnSgntur
+d_DocStatus,2,Not Received
+d_DocStatus,3,Expired
+d_DocStatus,6,OK
+d_DocStatus,7,Received
+d_DocStatus,8,Rejected
+d_DocStatus,9,Waived
+d_DocStatus,10,Not Required
+d_DocStatus,11,Deffered
+d_DocStatus,13,Received OK
+d_DocStatus,14,Deferred
+d_DocStatus,15,Archived
+d_DocLvl,41,BP
+d_DocLvl,44,Account
+d_DocLvl,46,Deposit
+d_DocLvl,45,LOC
+d_DocLvl,49,BankGuarantee
+d_DocLvl,48,Collateral
+d_DocLvl,50,Limit
+d_DocLvl,47,Loan

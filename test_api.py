@@ -58,7 +58,7 @@ def _admin(monkeypatch):
 
 
 def test_health_and_plan():
-    assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 11, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD)}
+    assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 12, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD)}
     loan = next(t for t in client.get("/api/v1/tables").json() if t["table"] == "loan")
     assert loan["targets"] == ["loan." + c for c in LOAN.columns]
     assert "loan.loan_id" in loan["mandatory"] and "loan.booking_branch" not in loan["mandatory"]
@@ -567,3 +567,25 @@ def test_delete_a_source_system(monkeypatch):
     assert "KEEP" in left and not left & {"WIPE-A", "WIPE-B"}
     assert client.get("/api/v1/saved", params={"source_system": "WIPE-A"}).json()["mappings"] == []
     assert len(client.get("/api/v1/saved", params={"source_system": "KEEP"}).json()["mappings"]) == 6
+
+
+def test_a_target_beside_the_demo_schema_with_its_own_date_format():
+    """targets/ids_gbp_bp_documnt: a BaNCS document table that writes dates as YYYYMMDD."""
+    table = next(t for t in client.get("/api/v1/tables").json() if t["table"] == "IDS_GBP_BP_DOCUMNT")
+    assert len(table["targets"]) == 23 and table["keys"] == ["IDS_GBP_BP_DOCUMNT.ROW_ID"] and len(table["mandatory"]) == 9
+    assert table["coded"]["IDS_GBP_BP_DOCUMNT.DOC_STAT"] == "d_DocStatus"
+    target = pd.read_csv("targets/ids_gbp_bp_documnt/IDS_GBP_BP_DOCUMNT.csv", dtype=str).head(60)
+    iso = lambda s: pd.to_datetime(s, format="%Y%m%d").dt.strftime("%Y-%m-%d")
+    src = target[["ROW_ID", "OLD_BP_NUM", "ISSUE_DT", "IMG_EXT"]].assign(ISSUE_DT=iso(target.ISSUE_DT), PRINTED=iso(target.ISSUE_DT).str[8:] + "/" + iso(target.ISSUE_DT).str[5:7] + "/" + iso(target.ISSUE_DT).str[:4])
+    plan = {a["target"].split(".")[1]: a for a in _plan(src, "IDS_GBP_BP_DOCUMNT", "BANCS").json()["assignments"]}
+    issue = plan["ISSUE_DT"]
+    assert (issue["rule"], issue["sources"], issue["params"]) == ("date", ["ISSUE_DT"], {"format": "YYYY-MM-DD", "to": "YYYYMMDD"})
+    assert issue["sample"] == target.ISSUE_DT.head(3).tolist()                 # read as ISO, written as the target writes dates
+    # a date rule the reviewer sets by hand writes the target's format too, in the file and in the SQL
+    by_hand = [{"target": "IDS_GBP_BP_DOCUMNT.ROW_ID", "rule": "copy", "sources": ["ROW_ID"], "params": {}},
+               {"target": "IDS_GBP_BP_DOCUMNT.SIGNED_DT", "rule": "date", "sources": ["PRINTED"], "params": {"format": "DD/MM/YYYY"}}]
+    spec = {"tables": _tables(("IDS_GBP_BP_DOCUMNT", by_hand))}
+    out = pd.read_csv(io.StringIO(client.post("/api/v1/export", files=_csv(src), data=spec).text), dtype=str)
+    assert out.SIGNED_DT.tolist() == target.ISSUE_DT.tolist()
+    sql = client.post("/api/v1/sql", files=_csv(src), data={**spec, "staging_table": "stg"}).text
+    assert "SUBSTRING(TRIM(\"PRINTED\") FROM 7 FOR 4) || SUBSTRING(TRIM(\"PRINTED\") FROM 4 FOR 2) || SUBSTRING(TRIM(\"PRINTED\") FROM 1 FOR 2)" in sql

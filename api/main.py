@@ -29,6 +29,7 @@ import structure
 
 TARGET_DIR = os.environ.get("LIQ_TARGET_DIR", "target")
 MODEL_DIR = os.environ.get("LIQ_MODEL_DIR", "model")
+EXTRA_TARGETS = "targets"  # every folder in here is one more target (same layout as LIQ_TARGET_DIR), beside the main one
 # Off switch: users save mappings without signing in (as in the article), and a save stores the
 # whole uploaded file. A public deployment must not accept that from anyone. Off unless set to 1.
 ALLOW_WRITES = os.environ.get("LIQ_API_ALLOW_WRITES", "0") == "1"
@@ -46,16 +47,17 @@ _lock = threading.Lock()
 def _train():
     """One model per target table. Tables come from LIQ_TARGET_DIR (one CSV per table, declared types
     in datatypes.csv), or the synthetic demo schema if it has none; the approved columns of the
-    stored uploads are added to the table they were approved for."""
-    tables = automap.load_tables(TARGET_DIR)
-    if tables:
-        datatypes = automap.load_datatypes(TARGET_DIR, tables)
-        code_links, codes = automap.load_codes(TARGET_DIR)
-        mandatory, keys = automap.load_mandatory(TARGET_DIR), automap.load_keys(TARGET_DIR)
-    else:
-        tables, datatypes = automap.synthetic(), automap.SYNTHETIC_DATATYPES
-        code_links, codes = automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES
-        mandatory, keys = automap.SYNTHETIC_MANDATORY, automap.SYNTHETIC_KEYS
+    stored uploads are added to the table they were approved for. The folders under targets/ add
+    their tables to either."""
+    def folder(d):
+        tables = automap.load_tables(d)
+        return [tables, automap.load_datatypes(d, tables), *automap.load_codes(d), automap.load_mandatory(d), automap.load_keys(d)] if tables else None
+    demo = [automap.synthetic(), automap.SYNTHETIC_DATATYPES, automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES,
+            automap.SYNTHETIC_MANDATORY, automap.SYNTHETIC_KEYS]
+    tables, datatypes, code_links, codes, mandatory, keys = [type(part)(part) for part in folder(TARGET_DIR) or demo]  # copies: merged into below
+    for extra in sorted(p for p in Path(EXTRA_TARGETS).glob("*") if p.is_dir()):
+        for into, part in zip((tables, datatypes, code_links, codes, mandatory, keys), folder(extra) or ()):
+            into.update(part) if isinstance(into, dict) else into.extend(part)
     mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys)
     article_model.save_tables(mappers, MODEL_DIR)
     return mappers
@@ -240,6 +242,9 @@ def _checked_assignments(mapper, table, src, assignments):
                 problem = f"has parameters {a.rule} cannot use ({e})"
         if problem:
             raise HTTPException(422, f"{a.target} {problem}")
+        written = mapper.profiles.get(a.target, {}).get("date_format") or planner.ISO
+        if a.rule == "date" and "to" not in a.params and written != planner.ISO:
+            a.params["to"] = written  # a date rule set by hand writes dates the way its target does
         seen.add(a.target)
         out.append(a.model_dump())
     return out

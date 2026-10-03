@@ -11,7 +11,7 @@ The order of decisions:
   5. a copy becomes a reformat where the source writes dates, numbers, case or padding differently
      from the target.
 Before any of that, dates and numbers written in another style are read into the target's style
-(ISO dates, plain numbers), because the value network only knows the target's style.
+(the date format its date columns use, plain numbers), because the value network only knows that.
 """
 import json
 import re
@@ -31,6 +31,7 @@ SPLIT_MARGIN = 0.05  # and the pieces together must beat the whole column's best
 PIECE_HINT = 0.3
 POSITION = {"first_word": "first", "middle_words": "middle", "last_word": "last"}
 MAX_PARTS = 5
+ISO = "YYYY-MM-DD"
 # Lookalike targets: when a column's name fits two targets equally well and they have the same
 # declared datatype (payment_date and value_date for "date"), only the value network is left to tell
 # them apart, and between lookalikes its vote is noise. The mandatory one is then taken first: it
@@ -44,8 +45,9 @@ def profile(series):
         return {}
     alpha = v[v.str.contains(r"[A-Za-z]")]
     lengths = v.str.len()
+    dates = rules.detect_date_format(list(v.head(300)))  # (format, share it reads, ...) or None
     return {
-        "date": float(v.str.fullmatch(r"\d{4}-\d{2}-\d{2}").mean()),
+        "date": dates[1] if dates else 0.0, "date_format": dates[0] if dates else None,
         "numeric": float(v.str.fullmatch(r"[+-]?\d+(\.\d+)?").mean()),
         "upper": float((alpha == alpha.str.upper()).mean()) if len(alpha) else 0.0,
         "lower": float((alpha == alpha.str.lower()).mean()) if len(alpha) else 0.0,
@@ -77,15 +79,21 @@ def describe(assignment, src):
             "misfits": {"count": int(misfit.sum()), "rows": int(len(src)), "examples": examples}}
 
 
-def _style(source_values):
-    """(rule, params, note) if the column is dates or numbers written in a non-target style, else None."""
+def _to(fmt):
+    """The "to" of a date rule: left out for ISO, which is what a date rule writes anyway."""
+    return {} if fmt == ISO else {"to": fmt}
+
+
+def _style(source_values, date_format=ISO):
+    """(rule, params, note) if the column is dates or numbers written in a non-target style, else None.
+    date_format: how the target table writes dates."""
     values = list(_clean(source_values))
     found = rules.detect_date_format(values)
     if found:
-        if found[0] == "YYYY-MM-DD":
+        if found[0] == date_format:
             return None
         note = f"could also be {found[2][0]}: day and month cannot be told apart in this file" if found[2] else ""
-        return "date", {"format": found[0]}, note
+        return "date", {"format": found[0], **_to(date_format)}, note
     style = rules.detect_number_style(values)
     return ("number", {"style": style}, "") if style else None
 
@@ -95,8 +103,10 @@ def _reformat(source_values, target_profile, coded, style):
     values = list(_clean(source_values))
     if not values or not target_profile:
         return None
-    if target_profile.get("date", 0) >= 0.9:
-        return style if style and style[0] == "date" else None
+    if target_profile.get("date", 0) >= 0.9:  # written the way this very target writes dates
+        if not style or style[0] != "date" or style[1]["format"] == target_profile.get("date_format", ISO):
+            return None
+        return "date", {"format": style[1]["format"], **_to(target_profile.get("date_format", ISO))}, style[2]
     if target_profile.get("numeric", 0) >= 0.9 and not coded:
         if style and style[0] == "number":
             return style
@@ -134,7 +144,9 @@ def plan(mapper, src, log, source_system=""):
     log = log[log.target.isin(targets)] if len(log) else log
     by_name = {_name(c): c for c in src.columns}
     # Scoring is done on the values as the target would write them; `src` keeps what the file holds.
-    styles = {c: _style(src[c]) for c in src.columns}
+    formats = [p["date_format"] for p in profiles.values() if p.get("date", 0) >= 0.9 and p.get("date_format")]
+    table_dates = max(set(formats), key=formats.count) if formats else ISO  # how most of the table's date columns are written
+    styles = {c: _style(src[c], table_dates) for c in src.columns}
     read = src.copy()
     for c, style in styles.items():
         if style:

@@ -11,7 +11,7 @@ from datetime import datetime
 
 import pandas as pd
 
-DATE_FORMATS = {  # name shown to the reviewer -> strptime format. The target format is ISO, YYYY-MM-DD.
+DATE_FORMATS = {  # name shown to the reviewer -> strptime format. A date rule reads "format" and writes "to" (default ISO).
     "YYYY-MM-DD": "%Y-%m-%d", "DD/MM/YYYY": "%d/%m/%Y", "MM/DD/YYYY": "%m/%d/%Y", "DD-MM-YYYY": "%d-%m-%Y",
     "DD.MM.YYYY": "%d.%m.%Y", "YYYY/MM/DD": "%Y/%m/%d", "YYYYMMDD": "%Y%m%d", "DD-Mon-YYYY": "%d-%b-%Y",
     "DD Mon YYYY": "%d %b %Y",
@@ -44,9 +44,9 @@ def _words(s):
     return s.str.split()
 
 
-def _parse_date(value, fmt):
+def _parse_date(value, fmt, to="%Y-%m-%d"):
     try:
-        return datetime.strptime(value, fmt).strftime("%Y-%m-%d")
+        return datetime.strptime(value, fmt).strftime(to)
     except ValueError:
         return None
 
@@ -117,8 +117,8 @@ def apply(rule, columns, params=None, index=None):
         out = pd.Series([separator.join(v for v in row if v) for row in zip(*stripped)], index=s.index)
         return out, none
     if rule == "date":
-        fmt = DATE_FORMATS.get(params.get("format"), "%Y-%m-%d")
-        parsed = s.map(lambda v: _parse_date(v, fmt) if v else "")
+        fmt, to = (DATE_FORMATS.get(params.get(k), "%Y-%m-%d") for k in ("format", "to"))
+        parsed = s.map(lambda v: _parse_date(v, fmt, to) if v else "")
         return parsed.fillna(s).where(parsed.notna(), s), parsed.isna()          # unparseable: left as it was, and reported
     if rule == "number":
         thousands, decimal = NUMBER_STYLES.get(params.get("style"), ("", "."))
@@ -179,6 +179,8 @@ def demo():
 
     out, misfit = apply("date", [S("31/12/2024", "01/02/2023", "2024-01-05", "")], {"format": "DD/MM/YYYY"})
     assert out.tolist() == ["2024-12-31", "2023-02-01", "2024-01-05", ""] and misfit.tolist() == [False, False, True, False]
+    out, _ = apply("date", [S("2024-12-31", "")], {"format": "YYYY-MM-DD", "to": "YYYYMMDD"})   # a target that writes dates its own way
+    assert out.tolist() == ["20241231", ""]
     out, misfit = apply("number", [S("1.234,56", "12,5", "abc")], {"style": "1.234,56"})
     assert out.tolist() == ["1234.56", "12.5", "abc"] and misfit.tolist() == [False, False, True]
     out, misfit = apply("lpad", [S("42", "123456", "")], {"width": 5, "fill": "0"})

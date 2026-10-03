@@ -151,6 +151,8 @@ def test_sql_agrees_with_rules():
         ("join", ["l1", "l2", "l3"], {"separator": ", "}, "VARCHAR(200)", None),
         ("date", ["d1"], {"format": "DD/MM/YYYY"}, "DATE", None), ("date", ["d2"], {"format": "YYYYMMDD"}, "DATE", None),
         ("date", ["d3"], {"format": "DD-Mon-YYYY"}, "DATE", None),
+        ("date", ["d1"], {"format": "DD/MM/YYYY", "to": "YYYYMMDD"}, "VARCHAR(8)", None),       # a target that writes dates its own way
+        ("date", ["d2"], {"format": "YYYYMMDD", "to": "DD.MM.YYYY"}, "VARCHAR(10)", None),
         ("number", ["n1"], {"style": "1,234.56"}, "DECIMAL(18,2)", None), ("number", ["n2"], {"style": "1.234,56"}, "DECIMAL(18,2)", None),
         ("constant", [], {"value": "O'Brien & Co"}, "VARCHAR(40)", None),          # a quote in a literal
         ("copy", ["state"], {}, "SMALLINT", {"ACTIVE": "4", "REPAID": "5"}),      # every value has a code: it can be cast

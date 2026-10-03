@@ -15,7 +15,7 @@ _CHAR_TYPE = re.compile(r"\s*(n?var)?char|\s*text|\s*string|\s*clob", re.I)
 _MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 # date format -> where year, month and day start (1-based); the month is two digits unless given as a name
 _DATE_PARTS = {
-    "DD/MM/YYYY": (7, 4, 1), "DD-MM-YYYY": (7, 4, 1), "DD.MM.YYYY": (7, 4, 1), "MM/DD/YYYY": (7, 1, 4),
+    "YYYY-MM-DD": (1, 6, 9), "DD/MM/YYYY": (7, 4, 1), "DD-MM-YYYY": (7, 4, 1), "DD.MM.YYYY": (7, 4, 1), "MM/DD/YYYY": (7, 1, 4),
     "YYYY/MM/DD": (1, 6, 9), "YYYYMMDD": (1, 5, 7), "DD-Mon-YYYY": (8, 4, 1), "DD Mon YYYY": (8, 4, 1),
 }
 
@@ -87,16 +87,18 @@ def expression(a):
             out += f" || CASE WHEN {parts[i]} <> '' AND ({before}) <> '' THEN {separator} ELSE '' END || {parts[i]}"
         return out, notes
     if rule == "date":
-        fmt = params.get("format", "YYYY-MM-DD")
-        if fmt not in _DATE_PARTS:
-            return x, notes
+        fmt, to = params.get("format", "YYYY-MM-DD"), params.get("to", "YYYY-MM-DD")
+        if "Mon" in to:
+            raise ValueError("the SQL cannot write a date with a month name; choose a numeric date format for the target")
         year, month, day = _DATE_PARTS[fmt]
         mm = f"SUBSTRING({x} FROM {month} FOR 2)"
         if "Mon" in fmt:
             whens = " ".join(f"WHEN {lit(m)} THEN {lit(f'{i:02d}')}" for i, m in enumerate(_MONTHS, 1))
             mm = f"CASE UPPER(SUBSTRING({x} FROM {month} FOR 3)) {whens} END"
         notes.append(f"Date read as {fmt} by character position: assumes two-digit days and months.")
-        return f"CASE WHEN {x} = '' THEN '' ELSE SUBSTRING({x} FROM {year} FOR 4) || '-' || {mm} || '-' || SUBSTRING({x} FROM {day} FOR 2) END", notes
+        part = {"YYYY": f"SUBSTRING({x} FROM {year} FOR 4)", "MM": mm, "DD": f"SUBSTRING({x} FROM {day} FOR 2)"}
+        written = " || ".join(part.get(piece, lit(piece)) for piece in re.split("(YYYY|MM|DD)", to) if piece)  # e.g. YYYYMMDD, DD/MM/YYYY
+        return f"CASE WHEN {x} = '' THEN '' ELSE {written} END", notes
     if rule == "number":
         thousands, decimal = rules.NUMBER_STYLES.get(params.get("style"), ("", "."))
         out = f"REPLACE({x}, {lit(thousands)}, '')" if thousands else x

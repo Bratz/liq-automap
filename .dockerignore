@@ -12,3 +12,4 @@
 !rules.py
 !sqlgen.py
 !structure.py
+!targets/**
