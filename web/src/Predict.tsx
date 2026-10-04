@@ -1,7 +1,7 @@
 import { Download, FileSpreadsheet, Save, Search, Table2, Upload, Wand2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { check, exportFile, getPlan, saveMappings, sqlFile, suggestTables } from "./api";
+import { check, exportFile, getPlan, saveMappings, setSourceObject, sqlFile, suggestTables } from "./api";
 import type { Check, Group, Numbered, RuleCatalogue, Structure, Suggestion, TableJob, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
 import {
@@ -140,6 +140,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const find = (f: File) =>
     run(async () => {
       const got = await suggestTables(f, system.trim());
+      setSourceObject(got.source_object); // what the server took the file for, unless the uploader said otherwise
       setFound(got);
       setSkipped(got.not_migrated);
       setPicked(Object.fromEntries(got.tables.filter((t) => t.suggested).map((t) => [t.table, { filter: t.filter, group: t.group }])));
@@ -370,6 +371,23 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             else setSystem(next);
           }}
         />
+        {found && found.source_objects.length > 0 && (
+          <select
+            className="control w-full" aria-label="Source object" title="The source object this file is: its dictionary gives logical names, the key and the mandatory columns"
+            value={found.source_object} disabled={busy}
+            onChange={(e) => {
+              const next = e.target.value;
+              request({ what: "Changing the source object", apply: () => { setSourceObject(next); if (file) void find(file); } });
+            }}
+          >
+            <option value="">No source dictionary</option>
+            {found.source_objects.map((o) => (
+              <option key={o.object} value={o.object}>
+                {o.name || o.object}
+              </option>
+            ))}
+          </select>
+        )}
         <Button type="submit" variant={found ? "outline" : "accent"} className="w-full" icon={<Search className="h-4 w-4" aria-hidden />}
                 disabled={busy || !file || !system.trim() || pending !== null}>
           Find target tables

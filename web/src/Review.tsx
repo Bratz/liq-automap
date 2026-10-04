@@ -1,10 +1,10 @@
 import { LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getSourceSystems, getStructures,
-  getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
+  deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures,
+  getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
-import type { GlossaryEntry, Mapping, MappingStatus, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
+import type { GlossaryEntry, LogicalNames, Mapping, MappingStatus, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
 
@@ -329,6 +329,85 @@ function Glossary({ entries, busy, onSet, onReset }: {
   );
 }
 
+/** What tables and columns are called in words, on the source and the target side: scored when a file is matched. */
+function Names({ names, busy, onSet }: { names: LogicalNames; busy: boolean; onSet: (side: "source" | "target", table: string, column: string, name: string | null) => void }) {
+  const [side, setSide] = useState<"source" | "target">("target");
+  const [table, setTable] = useState("");
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const tables = names[side];
+  const shown = tables.find((t) => t.table === table) ?? tables[0];
+  const rows = shown ? [{ column: "", name: shown.name, origin: shown.origin }, ...shown.columns] : [];
+  const key = (column: string) => `${side}/${shown?.table}/${column}`;
+  return (
+    <section className="card-base">
+      <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+        <h2 className="section-title">Logical names</h2>
+        <Help label="About logical names">
+          What a table or a column is called in words. When a file is matched, the names on the source side are compared with those
+          on the target side, by meaning, and that counts in the score beside the technical names and the values. A column without
+          a name on either side is scored without it. A change counts once the models are retrained.
+        </Help>
+        {names.pending && <Badge tone="warning">Changes wait for a retrain</Badge>}
+        <span className="flex-1" />
+        <Segmented label="Side" value={side} onChange={(v) => { setSide(v); setTable(""); }} options={[{ value: "target", label: "Target" }, { value: "source", label: "Source" }]} />
+        <select className="control-sm w-auto" aria-label={side === "target" ? "Target table" : "Source object"} value={shown?.table ?? ""} onChange={(e) => setTable(e.target.value)}>
+          {tables.map((t) => (
+            <option key={t.table}>{t.table}</option>
+          ))}
+        </select>
+      </div>
+      {!shown ? (
+        <p className="caption p-4">{side === "source" ? "No source dictionary is in the repository's dictionaries folder." : "No target table."}</p>
+      ) : (
+        <div className="max-h-96 overflow-auto">
+          <table className="data">
+            <thead>
+              <tr>
+                <th scope="col">{side === "target" ? "Table / column" : "Object / column"}</th>
+                <th scope="col">Logical name</th>
+                <th scope="col">From</th>
+                <th scope="col" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const text = draft[key(r.column)] ?? r.name;
+                const forget = () => setDraft(({ [key(r.column)]: _, ...rest }) => rest);
+                return (
+                  <tr key={key(r.column)}>
+                    <td data-label="Name" className="ident font-medium">{r.column || <>{shown.table} <span className="caption font-normal">(the {side === "target" ? "table" : "object"})</span></>}</td>
+                    <td data-label="Logical name">
+                      <input type="text" className="control-sm w-72" maxLength={120} aria-label={`Logical name of ${r.column || shown.table}`} placeholder="none" value={text}
+                             onChange={(e) => setDraft({ ...draft, [key(r.column)]: e.target.value })} />
+                    </td>
+                    <td data-label="From">
+                      <Badge tone={r.origin === "admin" ? "info" : "neutral"}>{r.origin === "admin" ? "Changed here" : "The files"}</Badge>
+                    </td>
+                    <td>
+                      <div className="flex items-center justify-end gap-1">
+                        {text.trim() !== r.name && (
+                          <Button size="xs" variant="primary" disabled={busy} onClick={() => { onSet(side, shown.table, r.column, text); forget(); }}>
+                            Save
+                          </Button>
+                        )}
+                        {r.origin === "admin" && (
+                          <Button size="xs" variant="ghost" disabled={busy} aria-label={`Reset the logical name of ${r.column || shown.table}`} onClick={() => { onSet(side, shown.table, r.column, null); forget(); }}>
+                            Reset
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Per table: the confidence from which an unchanged suggestion is approved on save. */
 function Thresholds({ tables, busy, onSet }: { tables: TargetTable[]; busy: boolean; onSet: (table: string, value: number | null) => void }) {
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -379,6 +458,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [shapes, setShapes] = useState<StoredStructure[]>([]);
   const [systems, setSystems] = useState<SourceSystem[]>([]);
   const [glossary, setGlossary] = useState<GlossaryEntry[]>([]);
+  const [names, setNames] = useState<LogicalNames | null>(null);
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
 
@@ -396,6 +476,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     getStructures(token).then(setShapes).catch(fail);
     getSourceSystems().then(setSystems).catch(fail);
     getGlossary(token).then(setGlossary).catch(fail);
+    getNames(token).then(setNames).catch(fail);
   };
   useEffect(() => {
     if (token && visible) load();
@@ -454,6 +535,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     void act(async () => {
       const t = await retrain(token);
       onTables(t);
+      setNames(await getNames(token)); // nothing waits for a retrain any more
       return `Retrained the models for ${t.length} tables.`;
     });
   };
@@ -577,6 +659,18 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           })
         }
       />
+      {names && (
+        <Names
+          names={names}
+          busy={busy}
+          onSet={(side, table, column, name) =>
+            void act(async () => {
+              setNames(await setName(token, side, table, column, name));
+              return `${column || table}: ${name === null ? "back to what the files say" : name.trim() ? `called “${name.trim()}”` : "no logical name"}. Retrain for it to count.`;
+            })
+          }
+        />
+      )}
       <Thresholds
         tables={tables}
         busy={busy}

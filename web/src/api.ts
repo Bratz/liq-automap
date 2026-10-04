@@ -5,7 +5,7 @@ export const STATUSES = ["pending", "approved", "rejected"] as const;
 export type Status = (typeof STATUSES)[number]; // what an admin can set
 export type MappingStatus = Status | "auto_approved"; // auto_approved is only ever set on save
 
-export type Health = { status: string; tables: number; writes: boolean; admin: boolean; describe: boolean }; // describe: rules can be built from words
+export type Health = { status: string; tables: number; writes: boolean; admin: boolean; describe: boolean; logical_names: boolean }; // describe: rules can be built from words; logical_names: they are scored
 export type Code = { value: string; description: string };
 export type TargetTable = {
   table: string;
@@ -53,6 +53,8 @@ export type Suggestion = {
   not_migrated: string[]; // columns an admin approved as left out for this source system
   filter_values: Record<string, string[]>; // columns that could route rows, with their values
   numbered: Numbered[]; // columns that differ only in a number: candidates for a repeating group
+  source_object: string; // the source object the file was taken for ("" = none): its dictionary gives logical names, key and mandatory columns
+  source_objects: { object: string; name: string }[]; // every source object there is a dictionary for
 };
 export type TableReport = {
   table: string;
@@ -99,9 +101,16 @@ const json = (method: string, body: unknown, token?: string): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+// The source object the uploader has said the file is: sent with every call that sends the file. "" = let the server tell.
+let sourceObject = "";
+export const setSourceObject = (object: string) => {
+  sourceObject = object;
+};
+
 function upload(file: File, extra: Record<string, string> = {}) {
   const body = new FormData();
   body.append("file", file);
+  if (sourceObject) body.append("source_object", sourceObject);
   for (const [k, v] of Object.entries(extra)) body.append(k, v);
   return { method: "POST", body } satisfies RequestInit;
 }
@@ -189,4 +198,12 @@ export const setGlossaryEntry = (token: string, short: string, full: string) =>
   call<GlossaryEntry[]>(`/glossary/${encodeURIComponent(short)}`, json("PUT", { full }, token));
 export const resetGlossaryEntry = (token: string, short: string) =>
   call<GlossaryEntry[]>(`/glossary/${encodeURIComponent(short)}`, { method: "DELETE", headers: auth(token) });
+// Logical names: what a table or column is called in words. An edit counts once the models are retrained.
+export type NamedColumn = { column: string; name: string; origin: string }; // origin: "file" or "admin"
+export type NamedTable = { table: string; name: string; origin: string; columns: NamedColumn[] };
+export type LogicalNames = { target: NamedTable[]; source: NamedTable[]; pending: boolean }; // pending: edits wait for a retrain
+export const getNames = (token: string) => call<LogicalNames>("/names", { headers: auth(token) });
+/** name null = forget the edit: back to what the files say. column "" = the table's own name. */
+export const setName = (token: string, side: "source" | "target", table: string, column: string, name: string | null) =>
+  call<LogicalNames>("/names", json("POST", { side, table, column, name }, token));
 export const retrain = (token: string) => call<TargetTable[]>("/train", { method: "POST", headers: auth(token) });
