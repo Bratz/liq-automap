@@ -7,9 +7,11 @@ import io
 import random
 import re
 from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
+from jellyfish import metaphone
 
 def _clean(s):
     s = s.dropna().astype(str).str.strip()
@@ -33,20 +35,71 @@ def _abbrev(short, full):
     return (0.7 if full.startswith(short) else 0.5) + 0.3 * len(short) / len(full)
 
 
+# Two words that sound the same (the same Metaphone code): rmrks / remarks, nxt / next, dt / date,
+# expry / expiry. Measured on simulated sources of all twelve tables and on two files with abbreviated
+# headers: with this, 26 of 31 header-led columns came out right against 22 without, and nothing got
+# worse. Soundex alone gained nothing, and Jaro-Winkler found too many short words alike (it cost five
+# columns in 414 and suggested wrong tables), so neither is used.
+SOUNDS_ALIKE = 0.9
+_sound = lru_cache(maxsize=None)(metaphone)
+
+
 def _word_sim(a, b):
     if a == b:
         return 1.0
+    sounds = SOUNDS_ALIKE if _sound(a) and _sound(a) == _sound(b) else 0.0  # digits have no sound: "" is not a match
     abbreviation = max(_abbrev(a, b), _abbrev(b, a))
-    if abbreviation:
-        return abbreviation
+    if abbreviation or sounds:
+        return max(abbreviation, sounds)
     ratio = SequenceMatcher(None, a, b).ratio()  # near-identical spellings only (state / status)
     return 0.8 * ratio if ratio >= 0.75 else 0.0
 
 
+GLOSSARY_FILE = Path(__file__).with_name("glossary.csv")  # short,full,origin: written by glossary.py, edited by hand
+_glossary = {}
+
+
+def glossary_file():
+    """{short: (full, origin)} as the repository's glossary.csv has it; empty without the file."""
+    if not GLOSSARY_FILE.exists():
+        return {}
+    d = pd.read_csv(GLOSSARY_FILE, dtype=str).fillna("")
+    return {s: (f, o) for s, f, o in zip(d["short"], d["full"], d["origin"])}
+
+
+def set_glossary(entries):
+    """Use {short: full} from now on: the file's entries, or those overlaid with an admin's edits."""
+    global _glossary
+    _glossary = dict(entries)
+    expand.cache_clear()
+
+
+@lru_cache(maxsize=None)
+def expand(name):
+    """A normalised name with every short form written out: "dcmnt prps" -> "document purpose"."""
+    return " ".join(_glossary.get(word, word) for word in name.split())
+
+
+_DIGITS = re.compile(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])")  # the boundary between a letter and a digit
+GLUED = 0.8  # of a whole-name abbreviation: below a word-by-word match of the same quality
+
+
 def header_similarity(a, b):
-    """How alike two column names are, 0..1, word by word, counting abbreviations as matches.
+    """How alike two column names are, 0..1, word by word, after writing out the short forms the
+    glossary knows, counting abbreviations and words that sound alike as matches.
     a, b: names already normalised by _name. Synonyms (drawn / utilized) score 0: only values or
-    an approved mapping can connect those."""
+    an approved mapping can connect those.
+    Two more things are tried, measured on the 9,218 abbreviated names of the NameGuess benchmark
+    (77% -> 93% paired with their own logical name) with nothing changed on our own files: letters
+    are parted from digits (rte2011 = rate 2011), and a name written without separators counts as
+    one abbreviation of the other (licnum = license number)."""
+    a, b = expand(a), expand(b)
+    x, y = a.replace(" ", ""), b.replace(" ", "")
+    return max(word_similarity(_DIGITS.sub(" ", a), _DIGITS.sub(" ", b)), GLUED * max(_abbrev(x, y), _abbrev(y, x)))
+
+
+def word_similarity(a, b):
+    """header_similarity without the glossary: for comparing data values, which it must not rewrite."""
     A, B = a.split(), b.split()
     if not A or not B:
         return 0.0
@@ -167,6 +220,15 @@ def load_mandatory(target_dir):
     return _flagged(target_dir, "mandatory")
 
 
+def load_names(target_dir):
+    """{"table.column": logical name} from the optional `name` column of datatypes.csv ("Old BP
+    Reference" for OLD_BP_NUM). A target column is then known by that name as well as its own."""
+    d = pd.read_csv(Path(target_dir) / DATATYPES_FILE, dtype=str).fillna("")
+    if "name" not in d:
+        return {}
+    return {f"{t.strip()}.{c.strip()}": n.strip() for t, c, n in zip(d["table"], d["column"], d["name"]) if n.strip()}
+
+
 def load_keys(target_dir):
     """The target columns that identify a row of their table: the optional `key` column of
     datatypes.csv. A table's output holds one row per key."""
@@ -216,5 +278,7 @@ def simulate(tables, seed=0):
 
 
 # ---- built-in demo schema (demo_schema.py) ----------------------------------------------------
+
+set_glossary({short: full for short, (full, _) in glossary_file().items()})
 
 from demo_schema import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, SYNTHETIC_KEYS, SYNTHETIC_MANDATORY, synthetic  # noqa: E402,F401  (re-exported)

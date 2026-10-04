@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 import planner
-from automap import LIVE, _clean, _name, header_similarity
+from automap import LIVE, _clean, _name, word_similarity
 
 MATCHED = 0.6         # header similarity from which a source column is said to name a target column
 EXCLUSIVE = 0.1       # ...and by this much more than in any other table, to count as that table's own
@@ -161,7 +161,7 @@ def suggest(mappers, src, approved=()):
     where the file still has their columns.
     A table is suggested when
       - a record-type column names it (rows with rec_type = LOAN feed loan), or
-      - at least two columns match it by name better than they match any other table (shared names
+      - at least two columns match two of its columns by name better than they match any other table (shared names
         such as customer_id or currency count for no one); one such column is enough when every
         mandatory column of the table is matched. The key need not be among them: it is often named
         differently (loan_ref), and the plan or the reviewer finds it."""
@@ -177,7 +177,7 @@ def suggest(mappers, src, approved=()):
     for column, values in filter_values(src).items():
         named = {}
         for v in values:
-            scores = sorted(((header_similarity(_name(v), _name(t)), t) for t in mappers), reverse=True)
+            scores = sorted(((word_similarity(_name(v), _name(t)), t) for t in mappers), reverse=True)  # a value, not a name: no glossary
             if scores[0][0] >= NAMES_TABLE and (len(scores) < 2 or scores[1][0] < scores[0][0]):
                 named.setdefault(scores[0][1], []).append(v)
         if len(named) >= 2 and sum(map(len, named.values())) * 2 >= len(values) and len(named) > len(routes.get("named", {})):
@@ -190,7 +190,8 @@ def suggest(mappers, src, approved=()):
         others = np.max([best[o] for o in mappers if o != t], axis=0) if len(mappers) > 1 else np.zeros(len(columns))
         own = [c for i, c in enumerate(columns) if best[t][i] >= MATCHED and best[t][i] - others[i] >= EXCLUSIVE]
         complete = all(hit[classes.index(k)] for k in getattr(m, "mandatory", []))
-        likely = len(own) >= 2 or (len(own) == 1 and complete)
+        named = {int(sim[t][columns.index(c)].argmax()) for c in own}  # two columns that name the same target count once
+        likely = len(named) >= 2 or (len(named) == 1 and complete)
         entry = {"table": t, "suggested": bool(likely), "basis": "column names",
                  "matched": int(hit.sum()), "own": own, "filter": None, "group": None}
         if t in routes.get("named", {}):

@@ -179,7 +179,7 @@ def test_save_review_and_retrain(monkeypatch):
                    if a["target"] != "loan.booking_branch" and a["confidence"] >= 0.8 and a["basis"] not in automap.ONE_SIDED}
     saved = _save(chosen).json()
     assert saved == {"added": len(chosen), "auto_approved": len(expect_auto), "pending": len(chosen) - len(expect_auto), "values_added": 0,
-                     "structure_added": 1}                               # that this file feeds loan is stored too
+                     "structure_added": 1, "not_migrated_added": 0}                               # that this file feeds loan is stored too
     assert len(expect_auto) >= 5 and "loan.loan_id" in expect_auto
     assert _save(chosen).json()["added"] == 0                                 # saving again adds nothing
 
@@ -589,3 +589,99 @@ def test_a_target_beside_the_demo_schema_with_its_own_date_format():
     assert out.SIGNED_DT.tolist() == target.ISSUE_DT.tolist()
     sql = client.post("/api/v1/sql", files=_csv(src), data={**spec, "staging_table": "stg"}).text
     assert "SUBSTRING(TRIM(\"PRINTED\") FROM 7 FOR 4) || SUBSTRING(TRIM(\"PRINTED\") FROM 4 FOR 2) || SUBSTRING(TRIM(\"PRINTED\") FROM 1 FOR 2)" in sql
+
+
+def test_columns_left_out_and_a_generated_key(monkeypatch):
+    """A source in the DOCUMENT_DETAILS shape against the BaNCS table: no column for ROW_ID, and two flags with no home."""
+    monkeypatch.setattr(main, "ALLOW_WRITES", True)
+    auth = _admin(monkeypatch)
+    T = "IDS_GBP_BP_DOCUMNT"
+    target = pd.read_csv(f"targets/ids_gbp_bp_documnt/{T}.csv", dtype=str).fillna("").head(40)
+    src = target[["OU_ID", "OLD_BP_NUM", "DOC_PRPS", "DOC_CODE", "DOC_STAT", "ISSUE_DT", "VRSN_NUM", "DCMNT_LVL_TYPE"]].assign(REQ_BY_LAW_FLAG="Y")
+
+    # two columns that both read like payment.reference do not make this a payment file
+    twice = src.assign(BANK_REFERENCE="x", LEVEL_REFERENCE="y")
+    found = client.post("/api/v1/suggest", files=_csv(twice), data={"source_system": "DOCS"}).json()["tables"]
+    assert [t["table"] for t in found if t["suggested"]] == [T]
+    assert next(t for t in found if t["table"] == "payment")["own"] == ["BANK_REFERENCE", "LEVEL_REFERENCE"]
+
+    # ROW_ID holds running numbers in the target and nothing in the file fits it: it is generated
+    plan = _plan(src, T, "DOCS").json()
+    by = {a["target"].split(".")[1]: a for a in plan["assignments"]}
+    assert (by["ROW_ID"]["rule"], by["ROW_ID"]["sources"], by["ROW_ID"]["basis"]) == ("sequence", [], "generated")
+    assert by["ROW_ID"]["params"] == {"prefix": "R", "width": 16, "start": 1} and by["ROW_ID"]["sample"][0] == "R0000000000000001"
+    assert plan["mandatory_unfilled"] == []
+    # the flag is placed somewhere all the same; the reviewer empties that target and leaves the column out
+    kept = [a for a in _pick(plan["assignments"]) if a["sources"] != ["REQ_BY_LAW_FLAG"]]
+    kept = [{**a, "params": {**a["params"], "start": 501}} if a["rule"] == "sequence" else a for a in kept]
+
+    def save(left_out):
+        return client.post("/api/v1/mappings", files=_csv(src, "docs.csv"), data={
+            "table": T, "tables": _tables((T, kept)), "source_system": "DOCS", "not_migrated": json.dumps(left_out)})
+    assert save([]).status_code == 422 and "REQ_BY_LAW_FLAG" in save([]).json()["detail"]      # neither used nor left out
+    saved = save(["REQ_BY_LAW_FLAG", "OU_ID"]).json()                                           # OU_ID is used: not recorded as left out
+    assert saved["not_migrated_added"] == 1 and saved["added"] == len(kept)
+    out = pd.read_csv(io.StringIO(client.post("/api/v1/export", files=_csv(src), data={"tables": _tables((T, kept))}).text), dtype=str)
+    assert out.ROW_ID.tolist() == [f"R{501 + i:016d}" for i in range(40)]                       # numbered from where the reviewer said
+    sql = client.post("/api/v1/sql", files=_csv(src), data={"tables": _tables((T, kept)), "staging_table": "stg"}).text
+    numbering = "'R' || LPAD(CAST(500 + ROW_NUMBER() OVER (ORDER BY 1) AS VARCHAR(26)), 16, '0')"
+    assert f"{numbering} AS ROW_ID" in sql
+    import duckdb                       # the expression alone: the statement's Oracle types (VARCHAR2, NUMBER) are not DuckDB's
+    con = duckdb.connect()
+    con.register("frame", src)
+    assert sorted(con.execute(f"SELECT {numbering} FROM frame").df().iloc[:, 0]) == out.ROW_ID.tolist()
+
+    # the generated key waits for the admin (the start is the reviewer's), and so does the column left out
+    mine = [m for m in client.get("/api/v1/mappings", headers=auth).json() if m["source_system"] == "DOCS"]
+    status = {(m["target"], m["rule"]): m["status"] for m in mine}
+    assert status[(f"{T}.ROW_ID", "sequence")] == "pending" and status[("(not migrated)", "skip")] == "pending"
+    found = lambda: client.post("/api/v1/suggest", files=_csv(src), data={"source_system": "DOCS"}).json()
+    assert found()["not_migrated"] == []
+    ids = [m["id"] for m in mine if m["rule"] in ("skip", "sequence")]
+    assert client.post("/api/v1/mappings/status", json={"ids": ids, "status": "approved"}, headers=auth).status_code == 200
+    # approved: next time the column is left out of the plan, and the numbering rule comes back as it was approved
+    assert found()["not_migrated"] == ["REQ_BY_LAW_FLAG"]
+    again = _plan(src, T, "DOCS").json()
+    assert "REQ_BY_LAW_FLAG" not in again["offered"] and not [a for a in again["assignments"] if "REQ_BY_LAW_FLAG" in a["sources"]]
+    row_id = next(a for a in again["assignments"] if a["target"] == f"{T}.ROW_ID")
+    assert (row_id["rule"], row_id["params"]["start"], row_id["basis"]) == ("sequence", "501", "approved earlier")
+    assert client.post("/api/v1/train", headers=auth).status_code == 200                          # nothing to learn from either, and no error
+    assert client.post("/api/v1/source-systems/delete", json={"source_systems": ["DOCS"]}, headers=auth).json()["mappings"] == len(mine)
+
+
+def test_glossary_and_logical_names(monkeypatch):
+    auth = _admin(monkeypatch)
+    T = "IDS_GBP_BP_DOCUMNT"
+    sim = lambda a, b: automap.header_similarity(automap._name(a), automap._name(b))
+    # the target's logical names: OLD_BP_NUM is also known as "Old BP Reference", so a header with that word finds it by name
+    mapper = main.get_mapper(T)
+    assert ("old bp reference", f"{T}.OLD_BP_NUM") in mapper.known
+    best = lambda header: max(zip(mapper._header_scores(header), mapper.name_model.classes))[1]
+
+    # the glossary: the repository's file, with the admin's edits on top
+    assert client.get("/api/v1/glossary").status_code == 401
+    rows = lambda r: {e["short"]: e for e in r.json()}
+    listed = rows(client.get("/api/v1/glossary", headers=auth))
+    assert listed["dcmnt"] == {"short": "dcmnt", "full": "document", "origin": "mined", "edited": False} and listed["bp"]["origin"] == "guess"
+    put = lambda short, full: client.put(f"/api/v1/glossary/{short}", json={"full": full}, headers=auth)
+    try:
+        before = sim("DOC_TXN_NUM", "document_transaction_number")
+        assert client.put("/api/v1/glossary/txn", json={"full": "transaction"}).status_code == 401
+        assert rows(put("TXN", "Transaction"))["txn"] == {"short": "txn", "full": "transaction", "origin": "admin", "edited": True}
+        assert sim("DOC_TXN_NUM", "document_transaction_number") == 1.0 > before               # in force at once
+        assert put("two words", "x").status_code == 422
+        # A guess can be wrong: id = reference (mined from PARTY_ID / "Party Reference") makes BANK_REFERENCE read like
+        # every ..._ID column. Switched off, the target's logical name decides.
+        assert listed["id"] == {"short": "id", "full": "reference", "origin": "guess", "edited": False}
+        assert best("BANK_REFERENCE") != f"{T}.OLD_BP_NUM"
+        put("id", "")
+        assert best("BANK_REFERENCE") == f"{T}.OLD_BP_NUM"
+        assert sim("bp_num", "customer_number") == 1.0                                          # the guess bp = customer...
+        off = rows(put("bp", ""))["bp"]
+        assert (off["full"], off["origin"], off["edited"]) == ("", "guess", True) and sim("bp_num", "customer_number") < 1.0   # ...switched off
+        back = rows(client.delete("/api/v1/glossary/bp", headers=auth))
+        assert back["bp"] == listed["bp"] and sim("bp_num", "customer_number") == 1.0           # reset: what the file says again
+        assert "txn" not in rows(client.delete("/api/v1/glossary/txn", headers=auth))           # an entry that was only the admin's goes
+    finally:
+        for short in ("txn", "bp", "id"):
+            client.delete(f"/api/v1/glossary/{short}", headers=auth)

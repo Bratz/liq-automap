@@ -89,6 +89,14 @@ structures = sa.Table(
     sa.CheckConstraint("status in ('pending', 'approved', 'rejected')"),
 )
 
+# An admin's changes to the glossary, on top of the repository's glossary.csv: a short form with its
+# full words, or with nothing, which takes a file entry out of use.
+glossary = sa.Table(
+    "glossary_entries", metadata,
+    sa.Column("short", sa.Text, primary_key=True),
+    sa.Column("full", sa.Text, nullable=False, server_default=""),
+)
+
 
 @cache
 def get_engine():
@@ -201,7 +209,7 @@ def approved_samples():
                 except KeyError:  # a structure naming a column the stored file does not have
                     frames[where] = files[upload_id]
             src = frames[where]
-            if sources and all(c in src for c in sources):  # a constant reads no column and teaches nothing
+            if rule in rules.RULES and sources and all(c in src for c in sources):  # nothing to learn from a constant or a column left out
                 values, _ = rules.apply(rule, [src[c] for c in sources], json.loads(params))
                 out.append((sources[0] if rule == "copy" else "", target, list(automap._clean(values))))
     return out
@@ -345,3 +353,19 @@ def delete_source_systems(systems):
                 for name, t in (("mappings", mappings), ("code_values", value_mappings), ("table_choices", structures))}
         gone["files"] = _drop_orphans(conn, files)
     return gone
+
+
+# ---- glossary ----------------------------------------------------------------------------
+
+def glossary_edits():
+    """{short: full} as changed by an admin; "" means the entry is switched off."""
+    with get_engine().connect() as conn:
+        return {short: full for short, full in conn.execute(sa.select(glossary.c.short, glossary.c.full)).tuples()}
+
+
+def set_glossary_edit(short, full=None):
+    """Record an admin's entry for a short form; full=None forgets the edit (back to what the file says)."""
+    with get_engine().begin() as conn:
+        conn.execute(sa.delete(glossary).where(glossary.c.short == short))
+        if full is not None:
+            conn.execute(sa.insert(glossary).values(short=short, full=full))

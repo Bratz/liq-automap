@@ -48,6 +48,11 @@ def expression(a):
     rule, params, notes = a["rule"], a.get("params") or {}, []
     if rule == "constant":
         return lit(params.get("value", "")), notes
+    if rule == "sequence":
+        width, start = int(params.get("width", 1)), int(params.get("start", 1))
+        notes.append("Running number: a staging table has no row order, so the numbers will not match the mapped file row for row; "
+                     "order by a real column if the order matters. With a repeating group every SELECT numbers from the start again.")
+        return f"{lit(params.get('prefix', ''))} || LPAD(CAST({start - 1} + ROW_NUMBER() OVER (ORDER BY 1) AS VARCHAR({width + 10})), {width}, '0')", notes
     cols = [ident(c) for c in a["sources"]]
     x = f"TRIM({cols[0]})"
     if rule == "copy":

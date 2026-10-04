@@ -27,6 +27,11 @@ COLUMNS = [
     ("OLD_INSTRMNT_ID", "NUMBER(9)", False, ""), ("OLD_BP_NUM_REF", "VARCHAR2(15)", False, ""),
     ("DOC_TXN_NUM", "NUMBER(9)", False, ""),
 ]
+# S.No 1 to 23: the specification's "Short description", the logical name of each field
+NAMES = ["Row Id", "Operational Unit", "Old BP Reference", "Document Purpose", "Document Code", "Document Status", "Remarks", "Issue date",
+         "Demand Date", "Signed Date", "Next Review Date", "Received Date", "Expiry Date", "Image Location", "Image Extension", "Scanned Date",
+         "Version Number", "Document Level Type", "Old Account no", "Old reference account no", "Old Instrument ID", "Old reference customer no",
+         "Document Txn number"]
 CODES = {
     "d_DocRqdPurpose": {1: "AccountOpening", 2: "BPOpening", 3: "PortfolioOpenin", 4: "AccOprtnByPrxy", 5: "DerivativeTradi",
                         6: "Loan", 7: "MMDeposit", 8: "RenunciationFor", 9: "InvstmntAcnt", 10: "SightAcnt"},
@@ -87,8 +92,8 @@ if __name__ == "__main__":
     out = Path(__file__).parent
     data = rows(int(sys.argv[1]) if len(sys.argv) > 1 else 1000)
     data.to_csv(out / f"{TABLE}.csv", index=False)
-    pd.DataFrame([(TABLE, c, d, code, "Y" if must else "", "Y" if c == "ROW_ID" else "") for c, d, must, code in COLUMNS],
-                 columns=["table", "column", "datatype", "code_name", "mandatory", "key"]).to_csv(out / "datatypes.csv", index=False)
+    pd.DataFrame([(TABLE, c, d, code, "Y" if must else "", "Y" if c == "ROW_ID" else "", name) for (c, d, must, code), name in zip(COLUMNS, NAMES)],
+                 columns=["table", "column", "datatype", "code_name", "mandatory", "key", "name"]).to_csv(out / "datatypes.csv", index=False)
     pd.DataFrame([(name, value, text) for name, entries in CODES.items() for value, text in entries.items()],
                  columns=["code_name", "code_value", "description"]).to_csv(out / "codes.csv", index=False)
     # self-check: the files say what the specification says

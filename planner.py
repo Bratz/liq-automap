@@ -4,6 +4,7 @@ fill it and by which rule (rules.py).
 The order of decisions:
   1. rules already approved for this source system are used as they are;
   2. numbered sibling columns (addr_line1, addr_line2 ...) are joined into the target they share;
+  3b. a mandatory target that holds running numbers (ROW_ID) and has no fitting column is generated;
   3. a column whose words or delimited parts fit different targets better than the whole fits any
      one target is split (full_name -> first_name, middle_name, last_name);
   4. every other source column gets one target and every target at most one column, best pair
@@ -32,6 +33,8 @@ PIECE_HINT = 0.3
 POSITION = {"first_word": "first", "middle_words": "middle", "last_word": "last"}
 MAX_PARTS = 5
 ISO = "YYYY-MM-DD"
+GENERATE_BELOW = 0.5     # a running-number target is generated when no source column scores this much for it
+GENERATED = "generated"  # basis of such a suggestion: the reviewer sets the start, so it is never approved automatically
 # Lookalike targets: when a column's name fits two targets equally well and they have the same
 # declared datatype (payment_date and value_date for "date"), only the value network is left to tell
 # them apart, and between lookalikes its vote is noise. The mandatory one is then taken first: it
@@ -54,7 +57,20 @@ def profile(series):
         "length": int(lengths.mode()[0]) if (lengths == lengths.mode()[0]).mean() >= 0.95 else None,
         "zero_padded": float((v.str.fullmatch(r"\d+") & v.str.startswith("0")).mean()),
         "separator": ", " if v.str.contains(", ", regex=False).mean() >= 0.5 else " ",
+        "sequence": _sequence(v),
     }
+
+
+def _sequence(v):
+    """{"prefix", "width"} if the values are one prefix followed by running numbers of one width
+    (R0000000000000001, R0000000000000002 ...), else None."""
+    parts = v.str.extract(r"^(\D*)(\d+)$")
+    if parts.isna().any().any() or parts[0].nunique() != 1 or parts[1].str.len().nunique() != 1 or len(v) < 3:
+        return None
+    numbers = parts[1].astype(int)
+    if numbers.nunique() != len(v) or numbers.max() - numbers.min() + 1 != len(v):
+        return None
+    return {"prefix": parts[0].iloc[0], "width": int(parts[1].str.len().iloc[0])}
 
 
 def key(a):
@@ -236,6 +252,13 @@ def plan(mapper, src, log, source_system=""):
         if len(chosen) >= 2 and sum(pick for *_, pick in chosen[:2]) / 2 > whole + SPLIT_MARGIN:
             for target, rule, params, s, basis, _ in chosen:
                 add(target, rule, [c], params, s, basis)
+
+    # 3b. a mandatory target that holds running numbers and that no column of the file clearly fills
+    # is generated; the reviewer sets where the numbering starts
+    for t in getattr(mapper, "mandatory", []):
+        numbering = profiles.get(t, {}).get("sequence")
+        if numbering and t not in filled and max((score[(c, t)] for c in src.columns if c not in used), default=0) < GENERATE_BELOW:
+            add(t, "sequence", [], {**numbering, "start": 1}, 1.0, GENERATED, "No source column fits: numbered in row order. Set where the numbering starts.")
 
     # 4. one target per remaining column, best pairs first; decisions already made come before scores
     rest = [c for c in src.columns if c not in used]

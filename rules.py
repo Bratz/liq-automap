@@ -37,6 +37,7 @@ RULES = {
     "date": ("format", 1, ["format"]),
     "number": ("format", 1, ["style"]),
     "constant": ("constant", 0, ["value"]),  # no source column: the same value on every row
+    "sequence": ("constant", 0, ["prefix", "width", "start"]),  # no source column: R0000000000000001, ...2, in row order
 }
 
 
@@ -64,17 +65,21 @@ def _parse_number(value, thousands, decimal):
 def apply(rule, columns, params=None, index=None):
     """(output Series, misfit Series). columns: the source columns, in order. A blank source value
     gives a blank output and is never a misfit: emptiness is the data's business, not the rule's.
-    index: the rows to produce, needed only by a constant, which reads no column."""
+    index: the rows to produce, needed only by the rules that read no column (constant, sequence)."""
     if rule not in RULES:
         raise ValueError(f"unknown rule: {rule}")
     params = params or {}
     cols = [c.fillna("").astype(str) for c in columns]
-    if rule == "constant":
+    if RULES[rule][1] == 0:
         if cols:
-            raise ValueError("a constant reads no source column")
+            raise ValueError(f"{rule} reads no source column")
         if index is None:
-            raise ValueError("a constant needs the rows to fill")
-        return pd.Series(str(params.get("value", "")), index=index), pd.Series(False, index=index)
+            raise ValueError(f"{rule} needs the rows to fill")
+        if rule == "constant":
+            return pd.Series(str(params.get("value", "")), index=index), pd.Series(False, index=index)
+        prefix, width, start = str(params.get("prefix", "")), int(params.get("width", 1)), int(params.get("start", 1))
+        out = pd.Series([f"{prefix}{start + i:0{width}d}" for i in range(len(index))], index=index, dtype=str)
+        return out, out.str.len() > len(prefix) + width  # a number that outgrew its width
     if rule != "join" and len(cols) != 1:
         raise ValueError(f"{rule} takes exactly one source column")
     if not cols:
@@ -195,7 +200,9 @@ def demo():
     assert detect_delimiter(["a, b, c", "d, e, f"]) == (",", 3) and detect_delimiter(["one two"]) is None
     out, misfit = apply("constant", [], {"value": "EUR"}, index=pd.RangeIndex(3))
     assert out.tolist() == ["EUR"] * 3 and not misfit.any()
-    for rule in set(RULES) - {"constant"}:  # every rule runs on blanks without error and never calls a blank a misfit
+    out, misfit = apply("sequence", [], {"prefix": "R", "width": 3, "start": 998}, index=pd.RangeIndex(3))
+    assert out.tolist() == ["R998", "R999", "R1000"] and misfit.tolist() == [False, False, True]
+    for rule in set(RULES) - {"constant", "sequence"}:  # every rule runs on blanks without error and never calls a blank a misfit
         out, misfit = apply(rule, [S("", "")] if rule != "join" else [S("", ""), S("", "")], {"width": 3, "index": 1, "length": 2})
         assert out.tolist() == ["", ""] and not misfit.any(), rule
     print("ok")

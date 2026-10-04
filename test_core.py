@@ -109,14 +109,16 @@ def test_declared_datatypes_are_required(tmp_path):
 
 
 def test_header_similarity():
-    sim = lambda a, b: automap.header_similarity(automap._name(a), automap._name(b))
+    sim = lambda a, b: automap.word_similarity(automap._name(a), automap._name(b))   # the matcher itself, before any glossary
     assert sim("loan_id", "loan_id") == 1.0 and sim("loanId", "loan_id") == 1.0
-    assert sim("mat_dt", "maturity_date") > 0.7 > 0.4 > sim("mat_dt", "start_date")       # abbreviations of both words
+    assert sim("mat_dt", "maturity_date") > 0.8 > 0.6 > sim("mat_dt", "start_date")       # abbreviations of both words
     assert sim("ccy", "currency") > 0.6 and sim("ccy", "customer_id") == 0.0
     assert sim("commit_amt", "commitment_amount") > 0.7 > 0.4 > sim("commit_amt", "commitment_fee_bps")
     assert sim("frst_nm", "first_name") > 0.6                                             # vowels dropped
     assert sim("drawn_amt", "utilized_amount") < 0.4                                      # a synonym is not an abbreviation
     assert sim("FIELD_7", "status") == 0.0
+    assert sim("rmrks", "remarks") == sim("nxt", "next") == 0.9                           # they sound the same
+    assert sim("addr_line_1", "addr_line_2") < 1.0 and sim("line_1", "line_2") < 0.6      # digits have no sound: 1 is not 2
 
 
 def test_sql_agrees_with_rules():
@@ -202,7 +204,24 @@ def test_mandatory_is_read_from_the_dictionary(tmp_path):
     (tmp_path / "datatypes.csv").write_text("table,column,datatype,mandatory\nloan,loan_id,VARCHAR(20),Y\nloan,status,CHAR(1),\nloan,ccy,CHAR(3),yes\n")
     assert automap.load_mandatory(tmp_path) == ["loan.loan_id", "loan.ccy"] and automap.load_keys(tmp_path) == []
     (tmp_path / "datatypes.csv").write_text("table,column,datatype,key\nloan,loan_id,VARCHAR(20),Y\nloan,status,CHAR(1),\n")
-    assert automap.load_keys(tmp_path) == ["loan.loan_id"] and automap.load_mandatory(tmp_path) == []
+    assert automap.load_keys(tmp_path) == ["loan.loan_id"] and automap.load_mandatory(tmp_path) == [] and automap.load_names(tmp_path) == {}
+    (tmp_path / "datatypes.csv").write_text("table,column,datatype,name\nloan,loan_id,VARCHAR(20),Loan Reference\nloan,status,CHAR(1),\n")
+    assert automap.load_names(tmp_path) == {"loan.loan_id": "Loan Reference"}
+
+
+def test_glossary_is_mined_and_applied():
+    import glossary
+    glossary.demo()
+    sim = lambda a, b: automap.header_similarity(automap._name(a), automap._name(b))
+    try:
+        automap.set_glossary({})
+        assert sim("DCMNT_TYPE", "DOC_TYPE") == 0.5                                       # dcmnt and doc: neither abbreviates the other
+        assert sim("licnum", "License Number") > 0.5 > sim("licnum", "Permit Reason")     # written without separators
+        assert sim("crdRte2011", "Crude Rate 2011") > sim("crdRte2011", "Crude Rate 2007")   # letters parted from digits
+        automap.set_glossary({"dcmnt": "document", "doc": "document", "ou": "operational unit"})
+        assert sim("DCMNT_TYPE", "DOC_TYPE") == 1.0 and sim("OU_CODE", "operational_unit_code") == 1.0   # both written out first
+    finally:
+        automap.set_glossary({s: f for s, (f, _) in automap.glossary_file().items()})
 
 
 def test_structure():

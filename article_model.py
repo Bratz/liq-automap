@@ -86,11 +86,12 @@ class CharModel:
 
 
 class ArticleMapper:
-    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=()):
+    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None):
         """tables: {table_name: DataFrame of target data}.
         datatypes: {"table.column": declared datatype}, for the generated SQL's casts.
         approved: (source_header, target, values) from reviewer-approved mappings, added to the learning.
-        code_links: {"table.column": code_name} for coded columns; codes: {code_name: {value: description}}."""
+        code_links: {"table.column": code_name} for coded columns; codes: {code_name: {value: description}}.
+        logical: {"table.column": logical name} from the data dictionary, where it gives one."""
         cols = [(f"{t}.{c}", df[c]) for t, df in tables.items() for c in df.columns]
         self.targets = [k for k, _ in cols]
         self.profiles = {k: planner.profile(s) for k, s in cols}  # how each target writes its values: for reformat rules
@@ -106,6 +107,7 @@ class ArticleMapper:
             values += v
             names += [key] * len(v)
         known = [(_name(k.split(".", 1)[1]), k) for k in self.targets]
+        known += [(_name(n), k) for k, n in (logical or {}).items() if k in self.datatypes]  # "old bp reference" for OLD_BP_NUM
         for header, target, vals in approved:
             if target in self.datatypes and len(vals):
                 vals = list(pd.Series(vals, dtype=str).sample(min(len(vals), TRAIN_VALUES), random_state=0))
@@ -175,9 +177,9 @@ class ArticleMapper:
         return self
 
 
-def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=()):
+def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None):
     """{table: ArticleMapper trained on that table alone}."""
-    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys) for t, df in tables.items()}
+    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical) for t, df in tables.items()}
 
 
 def save_tables(mappers, path):

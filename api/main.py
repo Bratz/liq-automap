@@ -51,14 +51,15 @@ def _train():
     their tables to either."""
     def folder(d):
         tables = automap.load_tables(d)
-        return [tables, automap.load_datatypes(d, tables), *automap.load_codes(d), automap.load_mandatory(d), automap.load_keys(d)] if tables else None
+        return [tables, automap.load_datatypes(d, tables), *automap.load_codes(d), automap.load_mandatory(d), automap.load_keys(d),
+                automap.load_names(d)] if tables else None
     demo = [automap.synthetic(), automap.SYNTHETIC_DATATYPES, automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES,
-            automap.SYNTHETIC_MANDATORY, automap.SYNTHETIC_KEYS]
-    tables, datatypes, code_links, codes, mandatory, keys = [type(part)(part) for part in folder(TARGET_DIR) or demo]  # copies: merged into below
+            automap.SYNTHETIC_MANDATORY, automap.SYNTHETIC_KEYS, {}]
+    tables, datatypes, code_links, codes, mandatory, keys, names = [type(part)(part) for part in folder(TARGET_DIR) or demo]  # copies: merged into below
     for extra in sorted(p for p in Path(EXTRA_TARGETS).glob("*") if p.is_dir()):
-        for into, part in zip((tables, datatypes, code_links, codes, mandatory, keys), folder(extra) or ()):
+        for into, part in zip((tables, datatypes, code_links, codes, mandatory, keys, names), folder(extra) or ()):
             into.update(part) if isinstance(into, dict) else into.extend(part)
-    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys)
+    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, names)
     article_model.save_tables(mappers, MODEL_DIR)
     return mappers
 
@@ -163,6 +164,10 @@ class Ids(BaseModel):
     ids: list[int]
 
 
+class GlossaryEntry(BaseModel):
+    full: str  # the words the short form stands for; empty = do not expand it
+
+
 class Decision(Ids):
     status: Literal["pending", "approved", "rejected"]  # "auto_approved" is only ever set on save
 
@@ -228,7 +233,7 @@ def _checked_assignments(mapper, table, src, assignments):
         elif any(c not in src.columns for c in a.sources):
             problem = "reads a column the source file does not have"
         elif rules.RULES[a.rule][1] == 0 and a.sources:
-            problem = "is a constant, which reads no source column"
+            problem = f"uses {a.rule}, which reads no source column"
         elif rules.RULES[a.rule][1] == 1 and len(a.sources) != 1:
             problem = f"uses {a.rule}, which reads exactly one source column"
         elif rules.RULES[a.rule][1] is None and not a.sources:
@@ -315,8 +320,22 @@ def _conflicts(report):
         raise HTTPException(422, f"rows with the same key disagree in {', '.join(bad)}: change the mapping or correct the file")
 
 
+SKIP = "skip"                  # the rule of a saved row saying a source column is deliberately not migrated...
+NOT_MIGRATED = "(not migrated)"  # ...and what that row has in place of a target
+
+
+def _not_migrated(log, system, columns):
+    """The columns of a file that an admin has approved as not migrated for this source system."""
+    if not len(log):
+        return []
+    left = log[(log.source_system == system) & (log.rule == SKIP) & log.status.isin(automap.LIVE)]
+    names = {automap._name(c) for sources in left.sources for c in sources}
+    return [c for c in columns if automap._name(c) in names]
+
+
 def _plan(job, jobs, src, log, system):
-    cols = structure.offered(get_mappers(), {j["table"]: j["spec"] for j in jobs}, job["table"], src, log, system)
+    out = set(_not_migrated(log, system, src.columns))
+    cols = [c for c in structure.offered(get_mappers(), {j["table"]: j["spec"] for j in jobs}, job["table"], src, log, system) if c not in out]
     return planner.plan(job["mapper"], job["rows"][cols], log, system), cols
 
 
@@ -329,6 +348,7 @@ def suggest(file: UploadFile, source_system: str = Form(...)):
     found = structure.suggest(get_mappers(), src, db.approved_structures(system))
     routing = [t["filter"]["column"] for t in found if t["filter"]]  # always offered, so the page can show what is suggested
     return {"tables": found, "columns": list(src.columns), "rows": int(len(src)),
+            "not_migrated": _not_migrated(db.load_log(), system, src.columns),  # approved for this system: left out of every plan
             "filter_values": structure.filter_values(src, routing), "numbered": structure.numbered(src.columns)}
 
 
@@ -443,11 +463,14 @@ def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...
 
 
 @app.post("/api/v1/mappings")
-def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(...), source_system: str = Form("")):
+def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(...), source_system: str = Form(""),
+                  not_migrated: str = Form("[]")):
     """Store one table's part of a mapping: the reviewer's assignments (with the uploaded file), their
     code-value choices (pending crosswalks) and the table's structure (pending). tables holds every
     table the file feeds, and all of them are checked first: nothing is stored while a source column
-    is unused, a mandatory column of any table is unfilled, or rows with the same key disagree. The
+    is neither used nor named in not_migrated (JSON list: the columns the reviewer leaves out on
+    purpose; stored pending, and applied to this system's next file once an admin approves), a
+    mandatory column of any table is unfilled, or rows with the same key disagree. The
     page calls this once per table, so no single request has to recompute every table's plan.
     An assignment left exactly as suggested, at or above the table's threshold and backed by both
     header and values, is approved on the spot (and listed for the admin as auto-approved); everything
@@ -459,8 +482,10 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
     src, raw, jobs = _job(file, tables)
     job = _one(jobs, table)
     report = _check(src, jobs)
-    if report["unused"]:
-        raise HTTPException(422, f"every source column must be used somewhere; not used: {', '.join(report['unused'][:8])}")
+    left_out = TypeAdapter(list[str]).validate_json(not_migrated) if not_migrated.strip() else []
+    unused = [c for c in report["unused"] if c not in left_out]
+    if unused:
+        raise HTTPException(422, f"every source column must be used somewhere or marked not migrated; neither: {', '.join(unused[:8])}")
     empty = [t for r in report["tables"] for t in r["mandatory_unfilled"]]
     if empty:
         raise HTTPException(422, f"mandatory target columns are not filled: {', '.join(empty[:8])}")
@@ -474,7 +499,8 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
         rows = []
         for a in chosen:
             s = suggested.get(planner.key(a))  # None: the reviewer changed something
-            auto = s is not None and threshold is not None and s["confidence"] >= threshold and s["basis"] not in automap.ONE_SIDED
+            auto = (s is not None and threshold is not None and s["confidence"] >= threshold
+                    and s["basis"] not in (*automap.ONE_SIDED, planner.GENERATED))
             rows.append({"source_system": system, "source_file": filename, "target": a["target"], "rule": a["rule"],
                          "sources": a["sources"], "params": a["params"],
                          "status": "auto_approved" if auto else "pending", "confidence": s["confidence"] if s else None})
@@ -485,6 +511,10 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
                             columns=["source_system", "code_name", "source_value", "target_value"])
         counts["values_added"] = db.add_value_mappings(rows)
     counts["structure_added"] = db.add_structure(system, filename, table, job["spec"], (filename, raw))
+    left_out = [c for c in left_out if c in report["unused"]]  # a column some table uses is migrated after all
+    counts["not_migrated_added"] = len(db.add_mappings(pd.DataFrame(
+        [{"source_system": system, "source_file": filename, "target": NOT_MIGRATED, "rule": SKIP, "sources": [c], "params": {},
+          "status": "pending", "confidence": None} for c in left_out]), upload=(filename, raw))) if left_out else 0
     return counts
 
 
@@ -575,6 +605,43 @@ def list_value_mappings():
 @app.get("/api/v1/structures", dependencies=[Depends(require_admin)])
 def list_structures():
     return _records(db.load_structures())
+
+
+def _glossary():
+    """The glossary in use: the repository's glossary.csv with the admin's edits on top. Each entry:
+    {"short", "full" ("" = switched off), "origin" (mined / guess / manual, or admin when the file has no such
+    entry), "edited" (an admin changed or added it)}. Applied to the matcher as a side effect."""
+    file, edits = automap.glossary_file(), db.glossary_edits()
+    rows = [{"short": s, "full": edits.get(s, file.get(s, ("",))[0]), "origin": file[s][1] if s in file else "admin", "edited": s in edits}
+            for s in sorted(set(file) | set(edits))]
+    automap.set_glossary({r["short"]: r["full"] for r in rows if r["full"]})
+    return rows
+
+
+_glossary()  # on start: the admin's edits are in force before the first request
+
+
+@app.get("/api/v1/glossary", dependencies=[Depends(require_admin)])
+def glossary():
+    return _glossary()
+
+
+@app.put("/api/v1/glossary/{short}", dependencies=[Depends(require_admin)])
+def set_glossary_entry(short: str, req: GlossaryEntry):
+    """Add or change what a short form stands for, or switch it off with an empty `full`. In force at
+    once for every suggestion; no retraining."""
+    short, full = automap._name(short), automap._name(req.full)
+    if not short or " " in short:
+        raise HTTPException(422, "the short form must be a single word, such as dcmnt")
+    db.set_glossary_edit(short, full)
+    return _glossary()
+
+
+@app.delete("/api/v1/glossary/{short}", dependencies=[Depends(require_admin)])
+def reset_glossary_entry(short: str):
+    """Forget the admin's edit: the entry goes back to what glossary.csv says, or disappears if it was only the admin's."""
+    db.set_glossary_edit(automap._name(short))
+    return _glossary()
 
 
 @app.post("/api/v1/train", dependencies=[Depends(require_admin)])

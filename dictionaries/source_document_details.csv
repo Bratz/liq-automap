@@ -1,0 +1,20 @@
+column,name
+PARTY_ID,Party Reference
+DCMNT_SBMTD_ID,Document Submitted Id
+DCMNT_TYPE,Document Type
+DCMNT_PRPS,Document purpose
+DOC_VER_NUM,Document Version Number
+DESCR,Document Description
+REQ_BY_BANK_FLAG,Required By Bank Flag
+REQ_BY_LAW_FLAG,Required By Law Flag
+DCMNT_STAT,Status
+DMND_DT,Demand Date
+SIGNED_DATE,Signed Date
+EXPRY_DT,Expiry Date
+ISSUE_DATE,Issue Date
+NEXT_RVW_DT,Next Review Date
+OU_CODE,Enitity id (Bank)
+RCVD_DT,Received Date
+RMRKS,Remarks
+LVL_TYPE,Level Type
+LEVEL_REFERENCE,Level Reference

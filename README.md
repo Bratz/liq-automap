@@ -25,6 +25,7 @@ approved mappings, with their columns from the stored uploaded files, go back in
 | `codemap.py` | Code-value mapping: matches a source column's values to a target code list's descriptions |
 | `automap.py` | Shared helpers: header similarity, applying reviewer decisions, reading source files and the target folder, simulated sources for evaluation |
 | `db.py` | Column mappings per source system (`mapping_rules`), code-value crosswalks (`value_mappings`), which tables a system's file feeds and how its rows are routed (`table_structures`), per-table auto-approval levels (`table_settings`) and the saved uploaded files (`uploads`); `DATABASE_URL` from `.env` |
+| `glossary.csv`, `glossary.py` | Short forms and what they stand for (`dcmnt` = document), written out before column names are compared. `glossary.py` mines them from the logical names in `targets/*/datatypes.csv` (`name` column) and `dictionaries/*.csv`; rows added by hand are kept. An admin can add, change or switch off entries on the Review page; those edits live in the database |
 | `targets/` | Further targets beside the main one, one folder each in the target-folder layout. `ids_gbp_bp_documnt/` is a BaNCS document table built from its interface specification, with synthetic rows (`generate.py` rewrites it) |
 | `samples/` | Three source files to try: wide rows (loans with their customers), record types (loan and payment rows), a repeating group (facilities with up to three collaterals) |
 | `api/main.py` | FastAPI over the same code — deployed to the OCI VM |
