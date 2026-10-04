@@ -840,3 +840,26 @@ def test_logical_names(monkeypatch):
         main.names._seen.clear()
         monkeypatch.setattr(main.names, "EMBED_URL", "")
         client.post("/api/v1/train", headers=auth)                                                 # the names as the files have them again
+
+
+def test_logical_names_in_bulk(monkeypatch):
+    auth = _admin(monkeypatch)
+    T = "IDS_GBP_BP_DOCUMNT"
+    send = lambda text, **kw: client.post("/api/v1/names/import", files={"file": ("names.csv", text.encode(), "text/csv")}, **kw)
+    assert send("side,table,column,name\n").status_code == 401
+    assert send("table,name\nx,y\n", headers=auth).status_code == 422                        # not the columns it needs
+    try:
+        got = send("side,table,column,name\n"
+                   f"target,{T},,Business Partner Document\n"                                  # what is already so
+                   f"target,{T},IMG_LOC,\"Image location, as  stored\"\n"                       # a change, tidied
+                   "source,source_document_details,ACCOUNT_REF,Account Reference\n"
+                   "target,loan,,Loan\n"
+                   f"target,{T},NOPE,x\nsource,no_such_object,,x\n", headers=auth).json()
+        assert (got["updated"], got["unchanged"], got["refused"]) == (3, 1, 2) and got["refused_examples"] == [f"target {T}.NOPE", "source no_such_object"]
+        table = next(t for t in got["target"] if t["table"] == T)
+        assert {"column": "IMG_LOC", "name": "Image location, as stored", "origin": "admin"} in table["columns"] and got["pending"] is True
+        assert next(t for t in got["target"] if t["table"] == "loan")["name"] == "Loan"
+    finally:
+        for side, table, column in (("target", T, "IMG_LOC"), ("source", "source_document_details", "ACCOUNT_REF"), ("target", "loan", "")):
+            client.post("/api/v1/names", json={"side": side, "table": table, "column": column, "name": None}, headers=auth)
+    assert client.get("/api/v1/names", headers=auth).json()["pending"] is False

@@ -800,18 +800,49 @@ def logical_names():
     return _names_listing()
 
 
+def _nameable(side, table, column):
+    """Is there such a table (source object) and column to give a logical name to?"""
+    if side == "target":
+        mapper = get_mappers().get(table)
+        return mapper is not None and (not column or f"{table}.{column}" in mapper.targets)
+    known = automap.dictionaries()
+    return side == "source" and table in known and (not column or column in known[table]["names"])
+
+
 @app.post("/api/v1/names", dependencies=[Depends(require_admin)])
 def set_logical_name(req: LogicalName):
     """Change a logical name, or forget the change. It counts once the models are retrained."""
-    if req.side == "target":
-        mapper = get_mapper(req.table)
-        ok = not req.column or f"{req.table}.{req.column}" in mapper.targets
-    else:
-        ok = req.table in automap.dictionaries() and (not req.column or req.column in automap.dictionaries()[req.table]["names"])
-    if not ok:
+    if not _nameable(req.side, req.table, req.column):
         raise HTTPException(422, f"no such {'column' if req.column else 'table'} on the {req.side} side: {req.table}{'.' + req.column if req.column else ''}")
     db.set_name_edit(req.side, req.table, req.column, None if req.name is None else " ".join(req.name.split()))
     return _names_listing()
+
+
+@app.post("/api/v1/names/import", dependencies=[Depends(require_admin)])
+def import_logical_names(file: UploadFile):
+    """Logical names in bulk: a CSV with the columns side, table, column, name (column empty = the table's
+    own name), as the page exports it. A row that says what is already so changes nothing; a row naming
+    a table or column that does not exist is refused and reported. Counts once the models are retrained."""
+    raw = file.file.read(MAX_UPLOAD + 1)
+    if len(raw) > MAX_UPLOAD:
+        raise HTTPException(413, f"file larger than {MAX_UPLOAD // 2**20} MB")
+    try:
+        rows = pd.read_csv(io.BytesIO(raw), dtype=str, keep_default_na=False)
+    except Exception:
+        raise HTTPException(400, "could not read the file as CSV")
+    if not {"side", "table", "column", "name"} <= set(rows.columns):
+        raise HTTPException(422, "the file needs the columns side, table, column, name")
+    now = {(side, t["table"], c["column"]): c["name"] for side in ("target", "source") for t in _names_listing()[side]
+           for c in [{"column": "", "name": t["name"]}, *t["columns"]]}
+    updated, refused = 0, []
+    for side, table, column, name in zip(rows["side"].str.strip().str.lower(), rows["table"].str.strip(), rows["column"].str.strip(), rows["name"]):
+        name = " ".join(name.split())
+        if not _nameable(side, table, column):
+            refused.append(f"{side} {table}{'.' + column if column else ''}")
+        elif now[(side, table, column)] != name:  # ponytail: one statement per changed row; a single transaction if files of many thousands are slow
+            db.set_name_edit(side, table, column, name)
+            updated += 1
+    return {**_names_listing(), "updated": updated, "unchanged": len(rows) - updated - len(refused), "refused": len(refused), "refused_examples": refused[:5]}
 
 
 @app.post("/api/v1/train", dependencies=[Depends(require_admin)])
