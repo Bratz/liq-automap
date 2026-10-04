@@ -58,13 +58,20 @@ export default function TableReview({ state, info, rules, file, system, update, 
   const mandatory = new Set(info.mandatory);
   const keys = new Set(info.keys);
   const required = targets.filter((t) => mandatory.has(t) && !byTarget.has(t)); // must be filled, and are not
-  const shownTargets = targets.filter((t) => !onlyCheck || (byTarget.has(t) ? needsCheck(byTarget.get(t)!) : mandatory.has(t)));
-  const toCheck = rows.filter(needsCheck).length;
+  // what the check of the whole file found about this table's columns
+  const blankIn = new Map(Object.entries(report?.blank_mandatory ?? {})); // target -> rows that leave it blank
+  const differs = new Set((report?.conflict_examples ?? []).flatMap((e) => Object.keys(e.differs)).map((c) => `${table}.${c}`));
+  const attention = (t: string) => blankIn.has(t) || differs.has(t) || (byTarget.has(t) ? needsCheck(byTarget.get(t)!) : mandatory.has(t));
+  const shownTargets = targets.filter((t) => !onlyCheck || attention(t));
+  const toCheck = targets.filter((t) => byTarget.has(t) && attention(t)).length;
+  const routing = structure.filter?.column; // decides which rows feed the table
   const usedHere = new Set(rows.flatMap((r) => r.sources));
   const links: DiagramLink[] = rows.flatMap((r) => r.sources.map((source) => ({ source, target: r.target, tone: toneOf(r), label: SHORT[r.rule] ?? "" })));
   const codedRows = rows.filter((r) => codeListOf(r.target));
   const broken = rows.filter((r) => r.error).length;
-  const keyNames = [...keys].map(column).join(", ");
+  // the key the conflicting rows share: the table's own, or the source's when the table's is a running number
+  const keyNames = Object.keys(report?.conflict_examples[0]?.key ?? {}).join(", ") || [...keys].map(column).join(", ");
+  const blanks = Object.entries(report?.blank_mandatory ?? {});
 
   const suggestCodes = () =>
     run(async () => {
@@ -128,7 +135,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
   };
 
   const fromCell = (r: Row) => (
-    <div className="flex min-w-[20rem] flex-wrap items-center gap-1.5">
+    <div className="flex min-w-[22.5rem] flex-wrap items-center gap-1.5">
       <select className="control-sm w-[9.25rem]" aria-label={`Rule for ${column(r.target)}`} value={r.rule}
               onChange={(e) => (e.target.value === "" ? ed.clear(r.target) : ed.setRule(r, e.target.value))}>
         {RULE_GROUPS.map((g) => (
@@ -145,7 +152,8 @@ export default function TableReview({ state, info, rules, file, system, update, 
       {r.sources.map((_, i) => (
         <span key={i} className="inline-flex items-center gap-0.5">
           <select
-            className="control-sm w-auto max-w-[10rem] font-mono text-[0.8125rem]"
+            className="control-sm w-auto max-w-[12.5rem] font-mono text-[0.8125rem]"
+            title={r.sources[i]}
             aria-label={`Source column ${i + 1} for ${column(r.target)}`}
             value={r.sources[i]}
             onChange={(e) => ed.edit(r, { sources: r.sources.map((s, j) => (j === i ? e.target.value : s)) })}
@@ -182,9 +190,15 @@ export default function TableReview({ state, info, rules, file, system, update, 
         </div>
         {r.misfits.count > 0 && (
           <div className="mt-1 text-caption text-warning-700 dark:text-warning-300" title={`e.g. ${r.misfits.examples.join(", ")}. These rows get the rule's best effort.`}>
-            {r.misfits.count} of {r.misfits.rows} rows don't fit
+            {r.misfits.count} of the {r.misfits.rows} rows read {r.misfits.count === 1 ? "does" : "do"} not fit
           </div>
         )}
+        {blankIn.has(r.target) && (
+          <div className="mt-1 text-caption text-error-700 dark:text-error-300">
+            Blank in {blankIn.get(r.target)} {blankIn.get(r.target) === 1 ? "row" : "rows"}: this column is required
+          </div>
+        )}
+        {differs.has(r.target) && <div className="mt-1 text-caption text-error-700 dark:text-error-300">Differs between rows that share the key</div>}
         {r.note && <div className="mt-1 text-caption text-warning-700 dark:text-warning-300">{r.note}</div>}
       </>
     );
@@ -202,10 +216,12 @@ export default function TableReview({ state, info, rules, file, system, update, 
     const level = levelOf(r);
     const why = r.basis === ELSEWHERE ? "Approved for another source system" : r.basis === VALUES_ONLY ? "From the values alone"
       : r.basis === HEADER_ONLY ? "From the name alone" : r.basis === GENERATED ? "Generated: set where it starts" : "";
+    // a score resting on one kind of evidence is not "High", whatever the number
+    const check = why !== "" && (level === "high" || level === "medium");
     return (
       <>
-        <Badge tone={LEVEL_TONE[level]} dot>
-          {LEVEL_LABEL[level]}
+        <Badge tone={check ? "warning" : LEVEL_TONE[level]} dot>
+          {check ? "Check" : LEVEL_LABEL[level]}
           {level !== "approved" && <span className="font-normal opacity-80">{pct(r.confidence)}</span>}
         </Badge>
         {why && <div className="mt-1 text-caption text-warning-700 dark:text-warning-300">{why}</div>}
@@ -216,10 +232,10 @@ export default function TableReview({ state, info, rules, file, system, update, 
   const otherSources = (target: string, current: string[]) => {
     const ranked = (plan.ranking[target] ?? []).filter((c) => !current.includes(c.source));
     const isOpen = expanded.has(target);
-    const shown = isOpen ? ranked : ranked.filter((c) => c.score > 0).slice(0, 2);
+    // alternatives are offered where there is doubt; a settled row keeps them one click away
+    const shown = isOpen ? ranked : attention(target) || !byTarget.has(target) ? ranked.filter((c) => c.score > 0).slice(0, 2) : [];
     return (
       <div className="flex flex-wrap items-center gap-1">
-        {shown.length === 0 && <span className="caption">—</span>}
         {shown.map((c) => (
           <button type="button" key={c.source} className={chip} title={`Fill ${column(target)} from ${c.source} instead`} onClick={() => ed.useSource(target, c.source)}>
             <span className="font-mono">{c.source}</span> <span className="text-neutral-400">{pct(c.score)}</span>
@@ -271,7 +287,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
             </Badge>
           )}
           {structure.group && <Badge>{structure.group.members.length} sets per row</Badge>}
-          {report && report.duplicates > 0 && <Badge>{report.duplicates} duplicates collapsed</Badge>}
+          {report && report.duplicates > 0 && <Badge>{report.duplicates} repeated {report.duplicates === 1 ? "row" : "rows"} written once</Badge>}
           {report && report.blank_key > 0 && <Badge tone="warning">{report.blank_key} blank key</Badge>}
           <span className="flex-1" />
           {view === "table" && (
@@ -290,8 +306,14 @@ export default function TableReview({ state, info, rules, file, system, update, 
 
         <Describe file={file} state={state} ed={ed} />
 
-        {(required.length > 0 || (report && report.conflicts > 0)) && (
+        {(required.length > 0 || blanks.length > 0 || (report && report.conflicts > 0)) && (
           <div className="space-y-2 border-b border-edge-subtle px-4 py-3">
+            {blanks.length > 0 && (
+              <Alert tone="error" role="alert">
+                <strong>Mandatory values are missing.</strong> {blanks.map(([t, n]) => `${column(t)} in ${n} ${n === 1 ? "row" : "rows"}`).join(", ")}.
+                Correct the file: the mapping cannot be saved until every row has them.
+              </Alert>
+            )}
             {report && report.conflicts > 0 && (
               <Alert tone="error" role="alert">
                 <strong>
@@ -320,18 +342,19 @@ export default function TableReview({ state, info, rules, file, system, update, 
           {view === "picture" && (
             <MappingDiagram
               // a column this table leaves alone is only a problem when no other table uses it either
-              sources={plan.sources.map((s) => ({ name: s.name, used: usedHere.has(s.name) || !loose.has(s.name) }))}
-              targets={targets.map((t) => ({
-                id: t, label: column(t), filled: byTarget.has(t), coded: !!codeListOf(t),
-                mandatory: mandatory.has(t), generated: GENERATED_TAG[byTarget.get(t)?.rule ?? ""],
-              }))}
+              sources={plan.sources.map((s) => ({ name: s.name, used: usedHere.has(s.name) || !loose.has(s.name), role: s.name === routing ? "routes rows" : undefined }))}
+              targets={targets.map((t) => {
+                const r = byTarget.get(t);
+                const flag = blankIn.has(t) ? "blank values" : differs.has(t) ? "rows disagree" : r?.error ? "cannot run" : r?.misfits.count ? "values do not fit" : undefined;
+                return { id: t, label: column(t), filled: !!r, coded: !!codeListOf(t), mandatory: mandatory.has(t), generated: GENERATED_TAG[r?.rule ?? ""], flag };
+              })}
               links={links}
               onLink={(source, target) => ed.useSource(target, source)}
               onOpen={showInTable}
             />
           )}
-          <div className="overflow-x-auto" hidden={view !== "table"}>
-            <table className="data">
+          <div className="overflow-x-auto lg:overflow-visible" hidden={view !== "table"}>
+            <table className="data pinned">
               <thead>
                 <tr>
                   <th scope="col">Target column</th>
@@ -376,7 +399,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
                       </tr>
                     );
                   return (
-                    <tr key={t} id={`row-${t}`} className={needsCheck(r) ? "attention" : undefined}>
+                    <tr key={t} id={`row-${t}`} className={attention(t) ? "attention" : undefined}>
                       <td data-label="Target column">{name}</td>
                       <td data-label="Filled by">{fromCell(r)}</td>
                       <td data-label="Result">{resultCell(r)}</td>

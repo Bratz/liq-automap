@@ -63,8 +63,10 @@ export type TableReport = {
   conflicts: number;
   conflict_examples: { key: Record<string, string>; differs: Record<string, string[]> }[];
   mandatory_unfilled: string[];
+  blank_mandatory: Record<string, number>; // mandatory target column -> rows that leave it blank
 };
-export type Check = { unused: string[]; tables: TableReport[] };
+// source_blank: columns the source's own dictionary calls mandatory -> rows of the file that leave them blank
+export type Check = { unused: string[]; tables: TableReport[]; source_blank: Record<string, number> };
 
 export type ValueRow = { source_value: string; count: number; target_value: string | null; confidence: number; basis: string };
 export type ColumnValues = { target: string; sources: string[]; code_name: string; distinct: number; too_many: boolean; values: ValueRow[] };

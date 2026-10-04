@@ -80,7 +80,13 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const required = all.flatMap(requiredOf);
   const conflicts = (report?.tables ?? []).filter((t) => t.conflicts > 0).map((t) => t.table);
   const reportOf = (table: string) => report?.tables.find((t) => t.table === table);
-  const blocking = (s: TableState) => requiredOf(s).length + (reportOf(s.table)?.conflicts ?? 0);
+  const blanksOf = (table: string) => Object.keys(reportOf(table)?.blank_mandatory ?? {}).length;
+  const blanks = all.filter((s) => blanksOf(s.table) > 0).map((s) => s.table);
+  // a blank the source's dictionary reports is said once: not here when a table already reports it for the target that column fills
+  const reported = new Set(all.flatMap((s) => s.rows.filter((r) => r.target in (reportOf(s.table)?.blank_mandatory ?? {})).flatMap((r) => r.sources)));
+  const sourceBlank = Object.entries(report?.source_blank ?? {}).filter(([c]) => !reported.has(c));
+  const routes = new Set(all.flatMap((s) => (s.structure.filter ? [s.structure.filter.column] : []))); // columns that decide which rows feed a table
+  const blocking = (s: TableState) => requiredOf(s).length + (reportOf(s.table)?.conflicts ?? 0) + blanksOf(s.table);
 
   const choiceKey = JSON.stringify([skipped, all.map((s) => [s.table, s.structure, s.rows.map(keyOf).sort(), valuePairs(s)])]);
   const skipEdited = !!found && JSON.stringify([...skipped].sort()) !== JSON.stringify([...found.not_migrated].sort());
@@ -446,6 +452,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   if (loose.size > 0) blockers.push({ text: `${plural(loose.size, "column")} unused`, detail: `Neither used nor marked not migrated: ${[...loose].join(", ")}` });
   if (required.length > 0) blockers.push({ text: `${required.length} required not filled`, detail: required.join(", ") });
   if (conflicts.length > 0) blockers.push({ text: `rows disagree in ${conflicts.join(", ")}`, detail: "Rows with the same key differ. Change the mapping or correct the file." });
+  if (blanks.length > 0) blockers.push({ text: `mandatory values missing in ${blanks.join(", ")}`, detail: "Some rows have no value for a mandatory column. Correct the file." });
   if (broken > 0) blockers.push({ text: `${plural(broken, "rule")} cannot run`, detail: "Fix or undo the rules marked in red." });
   const tabButton = (id: string, label: ReactNode) => (
     <button
@@ -463,7 +470,8 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     <>
       {rail && createPortal(railContent, rail)}
 
-      {status.text && (
+      {/* good news is not shown above a list of what blocks saving */}
+      {status.text && !(status.kind === "ok" && blockers.length > 0) && (
         <Alert tone={status.kind === "error" ? "error" : status.kind === "ok" ? "success" : "info"} role={status.kind === "error" ? "alert" : "status"} className="mb-4">
           {status.text}
         </Alert>
@@ -492,6 +500,12 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
               ))}
             </Alert>
           )}
+          {sourceBlank.length > 0 && (
+            <Alert tone="warning" className="mb-4">
+              <strong>The source's own dictionary calls these mandatory, and rows leave them blank:</strong>{" "}
+              {sourceBlank.map(([c, n]) => `${c} in ${n} ${n === 1 ? "row" : "rows"}`).join(", ")}.
+            </Alert>
+          )}
           <div className="caption mb-4 flex flex-wrap items-center gap-1.5">
             <span>Not migrated:</span>
             {skipped.length === 0 && <span>none</span>}
@@ -502,7 +516,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             ))}
             <select className="control-sm ml-1 w-auto" aria-label="Mark a source column as not migrated" value="" onChange={(e) => e.target.value && leaveOut(e.target.value)}>
               <option value="">Leave a column out…</option>
-              {found!.columns.filter((c) => !skipped.includes(c)).map((c) => (
+              {found!.columns.filter((c) => !skipped.includes(c) && !routes.has(c)).map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>
@@ -519,7 +533,8 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
                   s.table,
                   <>
                     <span className="font-mono text-[0.8125rem]">{s.table}</span>
-                    {blocking(s) > 0 ? <Badge tone="error">{blocking(s)}</Badge> : s.rows.filter(needsCheck).length > 0 ? <Badge tone="warning">{s.rows.filter(needsCheck).length}</Badge> : null}
+                    {blocking(s) > 0 ? <Badge tone="error">{blocking(s)} blocking</Badge>
+                      : s.rows.filter(needsCheck).length > 0 ? <Badge tone="warning">{s.rows.filter(needsCheck).length} to check</Badge> : null}
                   </>,
                 ),
               )}
@@ -571,7 +586,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
               </div>
               <div className="card-base p-4">
                 <MappingDiagram
-                  sources={found!.columns.map((c) => ({ name: c, used: used.has(c) }))}
+                  sources={found!.columns.map((c) => ({ name: c, used: used.has(c), role: routes.has(c) ? "routes rows" : undefined }))}
                   targets={overviewTargets}
                   links={overviewLinks}
                   onLink={link}

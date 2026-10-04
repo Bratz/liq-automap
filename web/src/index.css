@@ -47,6 +47,10 @@
   .data th { @apply label whitespace-nowrap border-b border-edge px-3 py-2 font-semibold; }
   .data td { @apply border-b border-edge-subtle px-3 py-2.5 align-top; }
   .data tbody tr:last-child td { @apply border-b-0; }
+  /* a long table keeps its headings in view, under the page's header (not on narrow screens, where rows are stacked) */
+  @media (min-width: 1024px) {
+    .data.pinned th { @apply sticky top-14 z-10 bg-surface-card; }
+  }
   .data tr.attention td { @apply bg-warning-50/60 dark:bg-warning-500/10; }
 
   /* ---- the source-to-target picture ---- */
@@ -67,16 +71,18 @@
   .lines path { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; transition: opacity var(--duration-fast); }
   .lines path.dim { opacity: 0.12; }
   .lines path.good, .key.good { stroke: #578b7a; background: #578b7a; }
-  .lines path.warn, .key.warn { stroke: #a48248; background: #a48248; }
-  .lines path.bad, .key.bad { stroke: #bb6d67; background: #bb6d67; }
+  .lines path.warn, .key.warn { stroke: #c08a1e; background: #c08a1e; }
+  /* told apart by more than colour: a line that is low or cannot run is broken */
+  .lines path.bad { stroke: #b3413a; stroke-dasharray: 5 3; }
+  .key.bad { background: repeating-linear-gradient(90deg, #b3413a 0 5px, transparent 5px 8px); }
   .lines path.info, .key.info { stroke: #1985a1; background: #1985a1; }
   .lines .rule {
-    @apply pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border border-edge
+    @apply pointer-events-none absolute right-1.5 -translate-y-1/2 whitespace-nowrap rounded-full border border-edge
            bg-surface-card px-1.5 text-[0.6875rem] leading-4 text-neutral-600 dark:text-neutral-300;
   }
   svg.rubber { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 60; }
   svg.rubber line { stroke: #1985a1; stroke-width: 1.5; stroke-dasharray: 5 4; }
-  .key { @apply mx-1 inline-block h-0.5 w-4 rounded-full align-middle; }
+  .key { @apply mx-1 inline-block h-1 w-6 rounded-full align-middle; }
 }
 
 /* Narrow screens: a data table's rows become stacked blocks labelled from data-label. */

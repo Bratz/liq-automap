@@ -3,8 +3,9 @@ import { useRef, useState, type PointerEvent } from "react";
 export type Tone = "good" | "warn" | "bad" | "info";
 export type DiagramLink = { source: string; target: string; tone: Tone; label: string };
 type Props = {
-  sources: { name: string; used: boolean }[];
-  targets: { id: string; label: string; filled: boolean; coded: boolean; mandatory?: boolean; generated?: string }[]; // generated: "constant", "number"
+  sources: { name: string; used: boolean; role?: string }[]; // role: what the column does other than fill a target ("routes rows")
+  // generated: "constant", "numbered"; flag: what is wrong with what fills it ("blank values")
+  targets: { id: string; label: string; filled: boolean; coded: boolean; mandatory?: boolean; generated?: string; flag?: string }[];
   links: DiagramLink[];
   onLink?: (source: string, target: string) => void; // absent = a read-only picture
   onOpen?: (target: string) => void; // a target was chosen with nothing picked up: show its details
@@ -17,18 +18,27 @@ const TAGS = {
   plain: `${TAG} bg-accent-50 text-accent-700 dark:bg-accent-500/15 dark:text-accent-300`,
   bad: `${TAG} bg-error-50 text-error-700 dark:bg-error-500/15 dark:text-error-300`,
   quiet: `${TAG} border border-dashed border-edge-strong text-neutral-500 dark:text-neutral-400`,
+  soft: `${TAG} text-neutral-500 dark:text-neutral-400`,
 };
 const y = (i: number) => i * ROW + BOX / 2;
 
 /** Source columns on the left, target columns on the right, a line for every source a target is filled from. */
-export default function MappingDiagram({ sources, targets, links, onLink, onOpen }: Props) {
+export default function MappingDiagram({ sources: inFileOrder, targets, links, onLink, onOpen }: Props) {
   const [picked, setPicked] = useState(""); // a source chosen by click or keyboard, waiting for its target
   const [hot, setHot] = useState(""); // the box under the pointer or focus: its lines stand out
   const [drag, setDrag] = useState<{ source: string; x0: number; y0: number; x: number; y: number; over: string } | null>(null);
   const moved = useRef(false);
 
-  const sourceRow = new Map(sources.map((s, i) => [s.name, i]));
   const targetRow = new Map(targets.map((t, i) => [t.id, i]));
+  // a source sits beside the first target it fills, so the lines run across instead of through each other;
+  // columns that fill nothing follow, in the file's order
+  const beside = new Map<string, number>();
+  for (const l of links) {
+    const row = targetRow.get(l.target);
+    if (row !== undefined) beside.set(l.source, Math.min(beside.get(l.source) ?? row, row));
+  }
+  const sources = [...inFileOrder].sort((a, b) => (beside.get(a.name) ?? 1e9) - (beside.get(b.name) ?? 1e9));
+  const sourceRow = new Map(sources.map((s, i) => [s.name, i]));
   const height = Math.max(sources.length, targets.length, 1) * ROW;
   const drawn = links.filter((l) => sourceRow.has(l.source) && targetRow.has(l.target));
   const lit = (l: DiagramLink) => hot === "" || hot === `s:${l.source}` || hot === `t:${l.target}`;
@@ -80,7 +90,7 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
                 type="button"
                 className={`box source${s.used ? "" : " loose"}${picked === s.name || drag?.source === s.name ? " picked" : ""}`}
                 aria-pressed={onLink ? picked === s.name : undefined}
-                title={s.used ? s.name : `${s.name}: not used anywhere yet`}
+                title={s.role ? `${s.name}: ${s.role}` : s.used ? s.name : `${s.name}: not used anywhere yet`}
                 onPointerDown={(e) => down(e, s.name)}
                 onPointerMove={move}
                 onPointerUp={up}
@@ -92,7 +102,7 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
                 onBlur={() => setHot("")}
               >
                 <span className="text">{s.name}</span>
-                {!s.used && <span className={TAGS.bad}>not used</span>}
+                {s.role ? <span className={TAGS.plain}>{s.role}</span> : !s.used && <span className={TAGS.bad}>not used</span>}
               </button>
             </li>
           ))}
@@ -105,13 +115,12 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
               return <path key={`${l.source}>${l.target}`} className={`${l.tone}${lit(l) ? "" : " dim"}`} d={`M0,${a} C50,${a} 50,${b} 100,${b}`} />;
             })}
           </svg>
-          {drawn
-            .filter((l) => l.label && lit(l))
-            .map((l) => (
-              <span key={`${l.source}>${l.target}`} className={`rule ${l.tone}`} style={{ top: (y(sourceRow.get(l.source)!) + y(targetRow.get(l.target)!)) / 2 }}>
-                {l.label}
-              </span>
-            ))}
+          {/* one label per target, where its line arrives: in the middle the lines cross and the labels piled up */}
+          {[...new Map(drawn.filter((l) => l.label && lit(l)).map((l) => [l.target, l])).values()].map((l) => (
+            <span key={l.target} className={`rule ${l.tone}`} style={{ top: y(targetRow.get(l.target)!) }}>
+              {l.label}
+            </span>
+          ))}
         </div>
         <ul aria-label="Target columns">
           {targets.map((t) => (
@@ -130,6 +139,8 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
                 <span className="text">{t.label}</span>
                 {t.coded && <span className={TAGS.plain}>code</span>}
                 {t.generated && <span className={TAGS.plain}>{t.generated}</span>}
+                {t.flag && <span className={TAGS.bad}>{t.flag}</span>}
+                {t.filled && t.mandatory && <span className={TAGS.soft}>required</span>}
                 {!t.filled && (t.mandatory ? <span className={TAGS.bad}>required</span> : <span className={TAGS.quiet}>not filled</span>)}
               </button>
             </li>
