@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 import planner
+import rules
 from codemap import fold
 from automap import LIVE, _clean, _name, word_similarity
 
@@ -148,6 +149,56 @@ def build(mapper, f, assignments, translate=None, source_key=()):
     report.update(rows=report["rows"] + repeats, duplicates=report["duplicates"] + repeats, conflicts=report["conflicts"] + clashes,
                   conflict_examples=report["conflict_examples"] + examples)
     return out, report
+
+
+# ---- does the output fit the declared type? ----------------------------------------------
+
+_TYPE = re.compile(r"\s*([A-Za-z_]+)\d?\s*(?:\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?")  # VARCHAR2(60), NUMBER(18,2), DATE
+_TEXT = {"char", "varchar", "nvarchar", "nchar", "text", "string"}
+_WHOLE = {"integer", "int", "smallint", "bigint", "tinyint"}
+_NUMBER = {"number", "decimal", "numeric", "float", "double", "real"}
+
+
+def misfits(values, datatype, date_format=planner.ISO):
+    """(which of the values will not go into a column of this declared type, why). Blank values go in
+    as NULL and are never a misfit; a type not known here is not checked.
+    ponytail: digits before the decimal point and length only; a database's own rounding, character
+    sets and date ranges are not modelled."""
+    v = values.fillna("").astype(str).str.strip()
+    found = _TYPE.match(datatype or "")
+    kind, size, scale = (found.group(1).lower(), found.group(2), found.group(3)) if found else ("", None, None)
+    bad, why = pd.Series(False, index=v.index), ""
+    if kind in _TEXT and size:
+        bad, why = v.str.len() > int(size), f"longer than {size} characters"
+    elif kind in _WHOLE:
+        bad, why = ~v.str.fullmatch(r"[+-]?\d+"), "not a whole number"
+    elif kind in _NUMBER:
+        number = v.str.fullmatch(r"[+-]?\d+(\.\d+)?")
+        bad, why = ~number, "not a number"
+        if size:
+            room = int(size) - int(scale or 0)
+            long = number & (v.str.replace(r"^[+-]", "", regex=True).str.split(".").str[0].str.lstrip("0").str.len() > room)
+            if long.any():
+                bad, why = bad | long, why + f", or more than {room} digits before the decimal point" if bad.any() else f"more than {room} digits before the decimal point"
+    elif kind == "date":
+        fmt = rules.DATE_FORMATS.get(date_format, rules.DATE_FORMATS[planner.ISO])
+        bad, why = pd.to_datetime(v, format=fmt, errors="coerce").isna(), f"not a date written {date_format}"
+    elif kind == "timestamp":
+        bad, why = pd.to_datetime(v, errors="coerce", format="mixed").isna(), "not a date and time"
+    return bad & (v != ""), why
+
+
+def conform(mapper, out):
+    """{target: {"count", "why", "examples"}} for the columns of a table's output that hold values the
+    declared type will not take: the load would fail on them."""
+    table, found = mapper.targets[0].split(".", 1)[0], {}
+    for column in out.columns:
+        target = f"{table}.{column}"
+        style = getattr(mapper, "profiles", {}).get(target, {})
+        bad, why = misfits(out[column], mapper.datatypes.get(target, ""), style.get("date_format") if style.get("date", 0) >= 0.9 else planner.ISO)
+        if bad.any():
+            found[target] = {"count": int(bad.sum()), "why": why, "examples": out[column][bad].astype(str).drop_duplicates().head(3).tolist()}
+    return found
 
 
 # ---- suggestions -------------------------------------------------------------------------
@@ -318,6 +369,16 @@ def offered(mappers, specs, table, src, log=None, source_system=""):
 
 
 def demo():
+    # values a declared type will not take; a blank goes in as NULL and an unknown type is not checked
+    bad = lambda values, datatype, fmt=planner.ISO: misfits(pd.Series(values), datatype, fmt)[0].tolist()
+    assert bad(["abc", "abcdef", ""], "VARCHAR2(5)") == [False, True, False]
+    assert bad(["12", "1234", "x", "-7", "012"], "NUMBER(3)") == [False, True, True, False, False]
+    assert bad(["12.50", "1234567.1", "1,200"], "DECIMAL(8,2)") == [False, True, True]
+    assert bad(["5", "5.0"], "INTEGER") == [False, True] and bad(["x"], "BLOB") == [False]
+    assert bad(["2024-03-31", "31/03/2024", ""], "DATE") == [False, True, False]
+    assert bad(["31/03/2024", "2024-03-31"], "DATE", "DD/MM/YYYY") == [False, True]
+    assert bad(["2024-03-31 10:00:00", "soon"], "TIMESTAMP") == [False, True]
+
     src = pd.DataFrame({
         "rec": ["A", "A", "B", "A"], "id": ["1", "1", "9", ""], "name": ["x", "x", "q", "z"],
         "c1_type": ["RE", "RE", "", "SEC"], "c1_val": ["10", "10", "", "5"], "c2_type": ["CASH", "", "", ""], "c2_val": ["7", "", "", ""],

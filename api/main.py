@@ -367,7 +367,8 @@ def _one(jobs, table):
 def _check(src, jobs):
     """What stands between the request and a save, across all its tables: source columns no table
     uses, and per table the mandatory columns not filled, the mandatory columns that rows leave
-    blank ("blank_mandatory": {target: rows}) and the keys whose rows disagree. "source_blank":
+    blank ("blank_mandatory": {target: rows}), the columns holding values their declared type will not
+    take ("type_misfits": {target: {count, why, examples}}) and the keys whose rows disagree. "source_blank":
     columns the source's own dictionary calls mandatory, with the rows that leave them blank. Each
     job gets its output ("out") on the way."""
     used = set().union(*[structure.used(j["spec"], j["chosen"]) for j in jobs])
@@ -377,7 +378,8 @@ def _check(src, jobs):
         filled = {a["target"] for a in j["chosen"]}
         blank = {t: _blank(j["out"][t.split(".", 1)[1]]) for t in j["mapper"].mandatory if t in filled}
         tables.append({"table": j["table"], **report, "mandatory_unfilled": [t for t in j["mapper"].mandatory if t not in filled],
-                       "blank_mandatory": {t: n for t, n in blank.items() if n}})
+                       "blank_mandatory": {t: n for t, n in blank.items() if n},
+                       "type_misfits": structure.conform(j["mapper"], j["out"])})
     source_blank = {c: _blank(src[c]) for c in jobs[0]["source"]["mandatory"] if c in src.columns}
     return {"unused": [c for c in src.columns if c not in used], "tables": tables, "source_blank": {c: n for c, n in source_blank.items() if n}}
 
@@ -584,6 +586,8 @@ def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...
                                    f" (e.g. {', '.join(repr(v) for v in loose[:3])}). Map them in the app, or the cast will fail on them.")
         heading += [f"Not filled (mandatory): {t.split('.', 1)[1]}" for t in r["mandatory_unfilled"]]
         heading += [f"{t.split('.', 1)[1]} (mandatory) is blank in {n} of the file's rows" for t, n in r["blank_mandatory"].items()]
+        heading += [f"{t.split('.', 1)[1]}: {m['count']} values the declared type will not take ({m['why']}; e.g. {', '.join(repr(v) for v in m['examples'])}). The cast will fail on them."
+                    for t, m in r["type_misfits"].items()]
         if r["duplicates"] and any(a["rule"] == "sequence" for a in chosen):
             heading.append(f"{r['duplicates']} rows of the file repeat another row: the app writes them once, this statement numbers every row it reads.")
         if report["unused"]:
@@ -626,6 +630,9 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
     blank = [f"{t.split('.', 1)[1]} in {n} {'row' if n == 1 else 'rows'}" for r in report["tables"] for t, n in r["blank_mandatory"].items()]
     if blank:
         raise HTTPException(422, f"mandatory values are missing: {', '.join(blank[:8])}; correct the file")
+    unfit = [f"{t.split('.', 1)[1]} in {m['count']} {'row' if m['count'] == 1 else 'rows'} ({m['why']})" for r in report["tables"] for t, m in r["type_misfits"].items()]
+    if unfit:
+        raise HTTPException(422, f"values the declared type will not take: {'; '.join(unfit[:8])}. Change the rule, give the values a target code, or correct the file")
     _conflicts(report)
     mapper, chosen, values = job["mapper"], job["chosen"], job["values"]
     filename = file.filename or "upload.csv"

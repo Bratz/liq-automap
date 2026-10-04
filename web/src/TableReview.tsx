@@ -61,7 +61,8 @@ export default function TableReview({ state, info, rules, file, system, update, 
   // what the check of the whole file found about this table's columns
   const blankIn = new Map(Object.entries(report?.blank_mandatory ?? {})); // target -> rows that leave it blank
   const differs = new Set((report?.conflict_examples ?? []).flatMap((e) => Object.keys(e.differs)).map((c) => `${table}.${c}`));
-  const attention = (t: string) => blankIn.has(t) || differs.has(t) || (byTarget.has(t) ? needsCheck(byTarget.get(t)!) : mandatory.has(t));
+  const unfit = new Map(Object.entries(report?.type_misfits ?? {})); // target -> values its declared type will not take
+  const attention = (t: string) => blankIn.has(t) || unfit.has(t) || differs.has(t) || (byTarget.has(t) ? needsCheck(byTarget.get(t)!) : mandatory.has(t));
   const shownTargets = targets.filter((t) => !onlyCheck || attention(t));
   const toCheck = targets.filter((t) => byTarget.has(t) && attention(t)).length;
   const routing = structure.filter?.column; // decides which rows feed the table
@@ -198,6 +199,12 @@ export default function TableReview({ state, info, rules, file, system, update, 
             Blank in {blankIn.get(r.target)} {blankIn.get(r.target) === 1 ? "row" : "rows"}: this column is required
           </div>
         )}
+        {unfit.has(r.target) && (
+          <div className="mt-1 text-caption text-error-700 dark:text-error-300" title={`e.g. ${unfit.get(r.target)!.examples.join(", ")}`}>
+            {unfit.get(r.target)!.count} {unfit.get(r.target)!.count === 1 ? "value" : "values"} will not load: {unfit.get(r.target)!.why}
+            {codeListOf(r.target) ? ". Give them a target code." : ""}
+          </div>
+        )}
         {differs.has(r.target) && <div className="mt-1 text-caption text-error-700 dark:text-error-300">Differs between rows that share the key</div>}
         {r.note && <div className="mt-1 text-caption text-warning-700 dark:text-warning-300">{r.note}</div>}
       </>
@@ -306,8 +313,14 @@ export default function TableReview({ state, info, rules, file, system, update, 
 
         <Describe file={file} state={state} ed={ed} />
 
-        {(required.length > 0 || blanks.length > 0 || (report && report.conflicts > 0)) && (
+        {(required.length > 0 || blanks.length > 0 || unfit.size > 0 || (report && report.conflicts > 0)) && (
           <div className="space-y-2 border-b border-edge-subtle px-4 py-3">
+            {unfit.size > 0 && (
+              <Alert tone="error" role="alert">
+                <strong>Values that will not load.</strong> {[...unfit].map(([t, m]) => `${column(t)}: ${m.count} (${m.why})`).join("; ")}. Change the rule,
+                give the values a target code, or correct the file: the mapping cannot be saved while the declared type will not take them.
+              </Alert>
+            )}
             {blanks.length > 0 && (
               <Alert tone="error" role="alert">
                 <strong>Mandatory values are missing.</strong> {blanks.map(([t, n]) => `${column(t)} in ${n} ${n === 1 ? "row" : "rows"}`).join(", ")}.
@@ -345,7 +358,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
               sources={plan.sources.map((s) => ({ name: s.name, used: usedHere.has(s.name) || !loose.has(s.name), role: s.name === routing ? "routes rows" : undefined }))}
               targets={targets.map((t) => {
                 const r = byTarget.get(t);
-                const flag = blankIn.has(t) ? "blank values" : differs.has(t) ? "rows disagree" : r?.error ? "cannot run" : r?.misfits.count ? "values do not fit" : undefined;
+                const flag = blankIn.has(t) ? "blank values" : unfit.has(t) ? "will not load" : differs.has(t) ? "rows disagree" : r?.error ? "cannot run" : r?.misfits.count ? "values do not fit" : undefined;
                 return { id: t, label: column(t), filled: !!r, coded: !!codeListOf(t), mandatory: mandatory.has(t), generated: GENERATED_TAG[r?.rule ?? ""], flag };
               })}
               links={links}

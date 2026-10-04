@@ -32,6 +32,7 @@ the share of columns without a target that were left unplaced.
 """
 import collections
 import itertools
+import re
 import json
 import random
 import sys
@@ -42,8 +43,10 @@ import pandas as pd
 
 import article_model
 import automap
+import codemap
 import names
 import planner
+import structure
 from automap import _name
 
 SEEDS = (0, 1, 2)
@@ -119,7 +122,10 @@ def reworded():
     return {(t, n) for t, n, a in zip(r["table"], r["renamed"], r["alike"].astype(float)) if a < TOO_CLOSE}
 
 
-def harder(src, table, links, codes, rng):
+_NUMERIC = re.compile(r"(?i)\s*(number|decimal|numeric|integer|smallint|int|bigint|float|double)")
+
+
+def harder(src, table, links, codes, rng, datatypes):
     """The same data written as another system might: codes as their labels, numbers with thousands separators."""
     out = src.copy()
     for original, c in zip(table.columns, src.columns):
@@ -127,12 +133,12 @@ def harder(src, table, links, codes, rng):
         code_list = codes.get(links.get(original))
         if code_list and how < 0.5:
             out[c] = s.map(lambda v: code_list.get(v, v))
-        elif how < 0.5 and s.str.fullmatch(r"\d{4,}(\.\d+)?").mean() > 0.5:
+        elif how < 0.5 and _NUMERIC.match(datatypes.get(original, "")) and s.str.fullmatch(r"\d{4,}(\.\d+)?").mean() > 0.5:
             out[c] = s.map(lambda v: f"{float(v):,.2f}" if v.replace(".", "", 1).isdigit() else v)
     return out
 
 
-def disguised(tables, seed, rename, values, links, codes):
+def disguised(tables, seed, rename, values, links, codes, datatypes=None):
     """automap.simulate, with the headers renamed by `rename`: (train, [(table, source, truth)])."""
     train, sources = automap.simulate(tables, seed)
     rng, out = random.Random(seed), []
@@ -146,7 +152,7 @@ def disguised(tables, seed, rename, values, links, codes):
         truth = {n: truth[old] for n, old in zip(new, src.columns)}
         src = src.set_axis(new, axis=1)
         if values == "harder":
-            src = harder(src, df.rename(columns=lambda c: f"{t}.{c}"), links, codes, rng)
+            src = harder(src, df.rename(columns=lambda c: f"{t}.{c}"), links, codes, rng, datatypes)
         out.append((t, src, truth))
     return train, out
 
@@ -157,6 +163,14 @@ def score(mapper, src, truth, **tags):
     """One record per source column: the right target's rank, the top score, whether and how it was placed."""
     plan = planner.plan(mapper, src, LOG, "bench")
     placed = {c: a["target"] for a in plan["assignments"] if a["sources"] for c in a["sources"]}
+    # will the declared type take what each placement writes? Coded columns as the page offers them: with the
+    # code suggested for each value, where there is one
+    out = structure._columns(mapper, src, plan["assignments"], {
+        a["target"]: {r["source_value"]: r["target_value"] for r in codemap.suggest_values(planner.apply(a, src)[0], mapper.codes[mapper.code_of[a["target"]]])
+                      if r["target_value"] is not None}
+        for a in plan["assignments"] if a["target"] in mapper.code_of and a["sources"]})
+    misfit = structure.conform(mapper, out)
+    fits = {c: a["target"] not in misfit for a in plan["assignments"] for c in a["sources"]}
     of = collections.defaultdict(dict)
     for t, ranked in plan["ranking"].items():
         for r in ranked:
@@ -166,7 +180,8 @@ def score(mapper, src, truth, **tags):
         order = sorted(of[c], key=lambda t: -of[c][t])
         rows.append({**tags, "column": c, "matchable": want is not None, "top": max(of[c].values(), default=0.0),
                      "rank": order.index(want) + 1 if want in order else np.inf,
-                     "placed": c in placed, "right": want is not None and placed.get(c) == want})
+                     "placed": c in placed, "right": want is not None and placed.get(c) == want,
+                     "fits": fits.get(c)})
     return rows
 
 
@@ -190,6 +205,17 @@ def summary(d, draws=1000):
             "recall@1": float((m["rank"] == 1).mean()), "recall@3": float((m["rank"] <= 3).mean()), "mrr": float((1 / m["rank"]).mean()),
             "auroc": float(roc_auc_score(d.matchable, d.top)) if 0 < len(hidden) < len(d) else np.nan,
             "no target, left unplaced": float((~hidden.placed).mean()) if len(hidden) else np.nan}
+
+
+def checks(records):
+    """What the check on declared types does to what was placed, per set: how many right placements it would
+    stop (a value the type will not take, after the suggested code values), and how many wrong ones."""
+    rows = {}
+    for key, d in records[records.placed].groupby("set", sort=False):
+        right, wrong = d[d.right], d[~d.right]
+        rows[key] = {"right": len(right), "right, blocked": int((right.fits == False).sum()),  # noqa: E712  (None = not checked)
+                     "wrong": len(wrong), "wrong, blocked": int((wrong.fits == False).sum())}  # noqa: E712
+    return rows
 
 
 def ablation(mapper, src, truth, **tags):
@@ -225,7 +251,7 @@ def simulated(tables, fit_args, kinds, seeds, with_ablation=True):
         mappers = {t: article_model.ArticleMapper().fit({t: df}, *fit_args) for t, df in train.items()}
         runs = [(k, "legacy") for k in kinds if k in rename] + ([("legacy", "harder")] if "harder values" in kinds else [])
         for kind, values in runs:
-            _, sources = disguised(tables, seed, rename[kind], values, links, codes)
+            _, sources = disguised(tables, seed, rename[kind], values, links, codes, datatypes)
             label = "harder values" if values == "harder" else kind
             for t, src, truth in sources:
                 rows = score(mappers[t], src, truth, set=label, seed=seed, table=t)
@@ -355,6 +381,7 @@ def main(argv):
     records, parts = simulated(tables, fit_args, kinds, seeds, with_ablation=not (quick or fast))
     sets = report(records, "set")
     show(f"Simulated sources, {len(tables)} tables, seeds {seeds}", sets)
+    show("The check on declared types, on what was placed (blocked: the type will not take a value)", checks(records))
     if quick:
         low = {k: round(sets[k]["f1"], 3) for k, v in FLOOR.items() if sets[k]["f1"] < v}
         assert not low, f"under the floor {FLOOR}: {low}"
@@ -363,6 +390,7 @@ def main(argv):
     real_records, real_parts = real_sets(tables, fit_args, variants=not fast)
     real_sets_ = report(real_records, ["set", "glossary"])
     show(f"Real files (logical-name terms {'on' if names.EMBED_URL else 'off: LIQ_EMBED_URL is not set'})", real_sets_)
+    show("The check on declared types, on the real files", checks(real_records[real_records.glossary == "as shipped"]))
     if "--out" in argv:
         json.dump({**sets, **real_sets_}, open(argv[argv.index("--out") + 1], "w"), indent=1)
     if fast:

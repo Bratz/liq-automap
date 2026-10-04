@@ -82,11 +82,13 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const reportOf = (table: string) => report?.tables.find((t) => t.table === table);
   const blanksOf = (table: string) => Object.keys(reportOf(table)?.blank_mandatory ?? {}).length;
   const blanks = all.filter((s) => blanksOf(s.table) > 0).map((s) => s.table);
+  const unfitOf = (table: string) => Object.keys(reportOf(table)?.type_misfits ?? {}).length;
+  const unfit = all.filter((s) => unfitOf(s.table) > 0).map((s) => s.table);
   // a blank the source's dictionary reports is said once: not here when a table already reports it for the target that column fills
   const reported = new Set(all.flatMap((s) => s.rows.filter((r) => r.target in (reportOf(s.table)?.blank_mandatory ?? {})).flatMap((r) => r.sources)));
   const sourceBlank = Object.entries(report?.source_blank ?? {}).filter(([c]) => !reported.has(c));
   const routes = new Set(all.flatMap((s) => (s.structure.filter ? [s.structure.filter.column] : []))); // columns that decide which rows feed a table
-  const blocking = (s: TableState) => requiredOf(s).length + (reportOf(s.table)?.conflicts ?? 0) + blanksOf(s.table);
+  const blocking = (s: TableState) => requiredOf(s).length + (reportOf(s.table)?.conflicts ?? 0) + blanksOf(s.table) + unfitOf(s.table);
 
   const choiceKey = JSON.stringify([skipped, all.map((s) => [s.table, s.structure, s.rows.map(keyOf).sort(), valuePairs(s)])]);
   const skipEdited = !!found && JSON.stringify([...skipped].sort()) !== JSON.stringify([...found.not_migrated].sort());
@@ -471,6 +473,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   if (required.length > 0) blockers.push({ text: `${required.length} required not filled`, detail: required.join(", ") });
   if (conflicts.length > 0) blockers.push({ text: `rows disagree in ${conflicts.join(", ")}`, detail: "Rows with the same key differ. Change the mapping or correct the file." });
   if (blanks.length > 0) blockers.push({ text: `mandatory values missing in ${blanks.join(", ")}`, detail: "Some rows have no value for a mandatory column. Correct the file." });
+  if (unfit.length > 0) blockers.push({ text: `values that will not load in ${unfit.join(", ")}`, detail: "Some values do not fit the declared type of their column. Change the rule, give them a target code, or correct the file." });
   if (broken > 0) blockers.push({ text: `${plural(broken, "rule")} cannot run`, detail: "Fix or undo the rules marked in red." });
   const tabButton = (id: string, label: ReactNode) => (
     <button

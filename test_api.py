@@ -179,11 +179,15 @@ def test_save_review_and_retrain(monkeypatch):
     # its own plan, not from the request.
     expect_auto = {a["target"] for a in suggested
                    if a["target"] != "loan.booking_branch" and a["confidence"] >= 0.8 and a["basis"] not in automap.ONE_SIDED}
-    saved = _save(chosen).json()
-    assert saved == {"added": len(chosen), "auto_approved": len(expect_auto), "pending": len(chosen) - len(expect_auto), "values_added": 0,
+    # loan.status is declared a whole number and the odd codes are not: nothing is saved until each has a target code
+    unfit = _save(chosen)
+    assert unfit.status_code == 422 and "status in 100 rows (not a whole number)" in unfit.json()["detail"]
+    codes = [{"target": "loan.status", "source_value": v, "target_value": "4"} for v in ODD]
+    saved = _save(chosen, values=codes).json()
+    assert saved == {"added": len(chosen), "auto_approved": len(expect_auto), "pending": len(chosen) - len(expect_auto), "values_added": len(ODD),
                      "structure_added": 1, "not_migrated_added": 0}                               # that this file feeds loan is stored too
     assert len(expect_auto) >= 5 and "loan.loan_id" in expect_auto
-    assert _save(chosen).json()["added"] == 0                                 # saving again adds nothing
+    assert _save(chosen, values=codes).json()["added"] == 0                   # saving again adds nothing
     # what was suggested is kept beside what was saved, with the training run that suggested it
     kept = [s for s in main.db.shown() if s["source_system"] == "SYS-A"]
     assert len(kept) == 2 and kept[0]["model_run"] == client.get("/api/v1/health").json()["model_run"] != ""
@@ -208,7 +212,7 @@ def test_save_review_and_retrain(monkeypatch):
     assert systems["SYS-A"]["mappings"] == len(chosen)
     mine = client.get("/api/v1/saved", params={"source_system": "SYS-A"}).json()
     assert {m["target"]: m["status"] for m in mine["mappings"]} == {t: m["status"] for t, m in stored.items()}
-    assert all("id" not in m for m in mine["mappings"]) and mine["code_values"] == []
+    assert all("id" not in m for m in mine["mappings"]) and len(mine["code_values"]) == len(ODD)
     assert client.get("/api/v1/saved", params={"source_system": "NOBODY"}).json()["mappings"] == []
     assert client.get("/api/v1/saved", params={"source_system": " "}).status_code == 422
 
@@ -226,7 +230,7 @@ def test_save_review_and_retrain(monkeypatch):
     assert client.put("/api/v1/settings/loan", json={"auto_approve": None}, headers=auth).status_code == 200
     tables = {t["table"]: t["auto_approve"] for t in client.get("/api/v1/tables").json()}
     assert tables["loan"] is None and tables["payment"] == 0.8               # the others keep the default
-    held = _save(_pick(_plan(system="SYS-C").json()["assignments"]) + [by_hand], system="SYS-C").json()
+    held = _save(_pick(_plan(system="SYS-C").json()["assignments"]) + [by_hand], system="SYS-C", values=codes).json()
     assert held["added"] == len(chosen) and held["auto_approved"] == 0
     assert client.put("/api/v1/settings/loan", json={"auto_approve": 0.8}, headers=auth).status_code == 200
 
@@ -290,13 +294,17 @@ def test_code_values(monkeypatch):
     assert _save(_pick(plan.values()) + [{**constants[0], "params": {"value": " "}}] + constants[1:], frame=labels, system="SYS-V").status_code == 422
     assert _save(_pick(plan.values()) + [{**constants[0], "sources": ["ref"]}] + constants[1:], frame=labels, system="SYS-V").status_code == 422
     assignments = json.dumps(_pick(plan.values()) + constants)
-    first = _save(json.loads(assignments), frame=labels, system="SYS-V").json()
-    assert first["added"] == 7 and first["pending"] >= 4                    # what a reviewer typed always waits for the admin
 
     def suggestions(system, frame):
         r = client.post("/api/v1/value-suggestions", files=_csv(frame), data={"tables": _tables(("loan", json.loads(assignments))), "source_system": system})
         return {s["target"]: {v["source_value"]: v for v in s["values"]} for s in r.json()}
     got = suggestions("SYS-V", labels)
+    # ACTIVE and USD will not go into columns declared whole numbers: saving waits until each label has its code
+    unfit = _save(json.loads(assignments), frame=labels, system="SYS-V")
+    assert unfit.status_code == 422 and "status in 100 rows (not a whole number)" in unfit.json()["detail"] and "currency" in unfit.json()["detail"]
+    coded = lambda target: [{"target": target, "source_value": v, "target_value": s["target_value"]} for v, s in got[target].items()]
+    first = _save(json.loads(assignments), frame=labels, system="SYS-V", values=coded("loan.status") + coded("loan.currency")).json()
+    assert first["added"] == 7 and first["pending"] >= 4                    # what a reviewer typed always waits for the admin
     assert set(got) == {"loan.status", "loan.currency"}                   # only coded targets
     status = got["loan.status"]
     assert status["ACTIVE"]["target_value"] == "4" and status["WRITTENOFF"]["target_value"] == "9"
@@ -306,18 +314,18 @@ def test_code_values(monkeypatch):
     numbers = labels.assign(state=labels.state.map({"ACTIVE": "10", "REPAID": "20", "PENDING": "30", "DEFAULTED": "40", "WRITTENOFF": "50"}))
     assert suggestions("SYS-W", numbers)["loan.status"]["10"]["target_value"] is None
 
-    def save(system, values):
-        return _save(json.loads(assignments), frame=numbers, system=system, values=values)
+    def save(system, values):  # the currencies are still labels, and keep the codes suggested for them
+        return _save(json.loads(assignments), frame=numbers, system=system, values=values + coded("loan.currency"))
     crosswalk = [{"target": "loan.status", "source_value": "10", "target_value": "4"},
                  {"target": "loan.status", "source_value": "20", "target_value": "5"}]
     assert save("", crosswalk).status_code == 422                          # crosswalks belong to a source system
     assert save("SYS-W", [{"target": "loan.status", "source_value": "10", "target_value": "3"}]).status_code == 422  # 3 is not a loan status
     assert save("SYS-W", [{"target": "loan.loan_id", "source_value": "x", "target_value": "4"}]).status_code == 422  # loan_id is not coded
-    assert save("SYS-W", crosswalk).json()["values_added"] == 2 and save("SYS-W", crosswalk).json()["values_added"] == 0
+    assert save("SYS-W", crosswalk).json()["values_added"] == 2 + len(got["loan.currency"]) and save("SYS-W", crosswalk).json()["values_added"] == 0
     assert suggestions("SYS-W", numbers)["loan.status"]["10"]["target_value"] is None   # code values always wait for the admin
 
     assert client.get("/api/v1/value-mappings").status_code == 401
-    stored = [m for m in client.get("/api/v1/value-mappings", headers=auth).json() if m["source_system"] == "SYS-W"]
+    stored = [m for m in client.get("/api/v1/value-mappings", headers=auth).json() if m["source_system"] == "SYS-W" and m["code_name"] == "d_LoanStatus"]
     assert {(m["code_name"], m["source_value"], m["target_value"], m["status"]) for m in stored} == {
         ("d_LoanStatus", "10", "4", "pending"), ("d_LoanStatus", "20", "5", "pending")}
     ids = [m["id"] for m in stored]
@@ -389,7 +397,7 @@ def test_one_file_several_tables(monkeypatch):
     assert keys["loan"] == ["loan.loan_id"] and keys["customer"] == ["customer.customer_id"]
 
     wide = T["loan"].head(100).merge(T["customer"][["customer_id", "legal_name", "customer_type", "country_code", "kyc_status", "tax_id"]], on="customer_id")
-    wide = pd.concat([wide, wide.head(10).assign(loan_id=lambda d: d.loan_id + "X")], ignore_index=True)   # ten customers are certainly repeated
+    wide = pd.concat([wide, wide.head(10).assign(loan_id=lambda d: d.loan_id.str[:-1] + "X")], ignore_index=True)   # ten customers are certainly repeated
     customers = wide.customer_id.nunique()
 
     # the tables are suggested from the column names: shared names (customer_id, currency) count for no one

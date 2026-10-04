@@ -283,9 +283,9 @@ def _mangle(col, rng):
 def _perturb(s, rng):
     how = rng.choice(["same", "upper", "date"])
     if how == "upper":
-        return s.astype(str).str.upper()
+        return s.where(s.isna(), s.astype(str).str.upper())  # a blank stays blank, not the text "nan"
     if how == "date":  # 2024-03-31 -> 31/03/2024
-        return s.astype(str).str.replace(r"^(\d{4})-(\d{2})-(\d{2})$", r"\3/\2/\1", regex=True)
+        return s.where(s.isna(), s.astype(str).str.replace(r"^(\d{4})-(\d{2})-(\d{2})$", r"\3/\2/\1", regex=True))
     return s
 
 

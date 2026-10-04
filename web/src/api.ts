@@ -67,6 +67,7 @@ export type TableReport = {
   conflict_examples: { key: Record<string, string>; differs: Record<string, string[]> }[];
   mandatory_unfilled: string[];
   blank_mandatory: Record<string, number>; // mandatory target column -> rows that leave it blank
+  type_misfits: Record<string, { count: number; why: string; examples: string[] }>; // target column -> values its declared type will not take
 };
 // source_blank: columns the source's own dictionary calls mandatory -> rows of the file that leave them blank
 export type Check = { unused: string[]; tables: TableReport[]; source_blank: Record<string, number> };
