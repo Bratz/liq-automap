@@ -3,6 +3,8 @@ target data only. Everything here is scored through planner.plan, as the site do
 
   python bench.py            every set: three seeds, every disguise, the real files, the ablation, the glossary
   python bench.py --quick    seed 0, two disguises; fails under FLOOR (run by the test workflow)
+  python bench.py --fast     seed 0, every disguise, the real files; no ablation, one glossary: for comparing a change
+  ... --out FILE             also write the figures as JSON (compare two with: python bench.py --compare BEFORE AFTER)
   python bench.py --renames  ask the language model (LIQ_LLM_URL) for another name of every target column;
                              prints the lines of bench/renames.csv (run on the VM, by a workflow)
 
@@ -15,6 +17,8 @@ other half is the source. Its headers are then disguised one way per run:
                at the same position of a name and its logical name), where bench_data/nameguess is there:
                  git clone --depth 1 https://github.com/amazon-science/nameguess bench_data/nameguess
   renamed      the names in bench/renames.csv, written by a language model that knows nothing of the matcher.
+               The model left many names as they were or only shortened them, so the columns it really put in
+               other words (alike under TOO_CLOSE in the file) are also reported on their own.
 "harder values" keeps the legacy headers and writes numbers with thousands separators and codes as
 their labels. The disguises after legacy come from outside the matcher's author; a figure from this
 file is still a figure on simulated sources.
@@ -44,7 +48,8 @@ from automap import _name
 
 SEEDS = (0, 1, 2)
 NAMEGUESS = Path("bench_data/nameguess/data")
-RENAMES = Path("bench/renames.csv")  # table,column,renamed
+RENAMES = Path("bench/renames.csv")  # table,column,renamed,alike
+TOO_CLOSE = 0.6  # a rename this alike to the given name (by the app's own matcher) is an abbreviation, not another name
 TRUTH = Path("bench/truth.csv")      # file,table,source_column,target
 MIN_SEEN = 2                         # a short form counts once NameGuess has it this often for the word
 # --quick fails below these (F1 of the planner, seed 0): a little under what was measured when they were set
@@ -104,6 +109,14 @@ def renamers(logical):
         given = {(t, c): n for t, c, n in zip(r["table"], r["column"], r["renamed"]) if n.strip()}
         out["renamed"] = lambda t, c, i, rng: given.get((t, c), c)
     return out
+
+
+def reworded():
+    """{(table, new header)} of the renames that are other words, not the given name again or a shortening of it."""
+    if not RENAMES.exists():
+        return set()
+    r = pd.read_csv(RENAMES, dtype=str)
+    return {(t, n) for t, n, a in zip(r["table"], r["renamed"], r["alike"].astype(float)) if a < TOO_CLOSE}
 
 
 def harder(src, table, links, codes, rng):
@@ -206,7 +219,7 @@ def ablation(mapper, src, truth, **tags):
 
 def simulated(tables, fit_args, kinds, seeds, with_ablation=True):
     datatypes, _, links, codes, *_ = fit_args
-    rename, records, parts = renamers(fit_args[6]), [], []
+    rename, records, parts, other_words = renamers(fit_args[6]), [], [], reworded()
     for seed in seeds:
         train, _ = automap.simulate(tables, seed)
         mappers = {t: article_model.ArticleMapper().fit({t: df}, *fit_args) for t, df in train.items()}
@@ -215,7 +228,10 @@ def simulated(tables, fit_args, kinds, seeds, with_ablation=True):
             _, sources = disguised(tables, seed, rename[kind], values, links, codes)
             label = "harder values" if values == "harder" else kind
             for t, src, truth in sources:
-                records += score(mappers[t], src, truth, set=label, seed=seed, table=t)
+                rows = score(mappers[t], src, truth, set=label, seed=seed, table=t)
+                records += rows
+                if kind == "renamed":
+                    records += [{**r, "set": "renamed: other words only"} for r in rows if (t, r["column"]) in other_words]
                 if with_ablation and seed == seeds[0]:
                     parts += ablation(mappers[t], src, truth, set=label)
             print(f"  seed {seed}: {label} done", flush=True)
@@ -249,7 +265,7 @@ def context(src, mappers):
             "tables": names.table_terms(known[chosen]["name"], {t: getattr(m, "table_name", "") for t, m in mappers.items()})}
 
 
-def real_sets(tables, fit_args):
+def real_sets(tables, fit_args, variants=True):
     import glossary
     mappers = article_model.fit_tables(tables, *fit_args)
     shipped = {s: f for s, (f, _) in automap.glossary_file().items()}
@@ -257,12 +273,12 @@ def real_sets(tables, fit_args):
              if "name" in d for c, n in zip(d["column"], d["name"]) if n.strip()]
     glossaries = {"as shipped": shipped, "mined from the target dictionaries only": {s: f for s, (f, _) in glossary.mine(pairs).items()}, "none": {}}
     records, parts = [], []
-    for label, entries in glossaries.items():
+    for label, entries in list(glossaries.items())[:None if variants else 1]:
         automap.set_glossary(entries)
         for name, table, src, truth in real(mappers):
             names.CONTEXT.set(context(src, mappers))
             records += score(mappers[table], src, truth, set=name, glossary=label, table=table)
-            if label == "as shipped":
+            if label == "as shipped" and variants:
                 parts += ablation(mappers[table], src, truth, set=name)
             names.CONTEXT.set(None)
     automap.set_glossary(shipped)
@@ -281,7 +297,6 @@ def report(records, by):
     return {key if isinstance(key, str) else " / ".join(key): summary(g) for key, g in records.groupby(by, sort=False)}
 
 
-TOO_CLOSE = 0.6  # a rename this alike to the given name (by the app's own matcher) is an abbreviation, not another name
 KEPT_WORDS = "id, code, date, amount, type, flag, number, name"
 
 
@@ -320,22 +335,38 @@ def renames(rounds=3):
             print(f"{t},{c},{best.get(c, c)},{alike(c, best.get(c, c)):.2f}", flush=True)
 
 
+def compare(before, after):
+    """What a change did, set by set: right, placed, F1, recall at 1, AUROC, before -> after."""
+    a, b = json.load(open(before)), json.load(open(after))
+    rows = {k: {m: f"{a[k][m]:.3f} -> {b[k][m]:.3f}" + ("" if not abs(b[k][m] - a[k][m]) >= 5e-4 else "  +" if b[k][m] > a[k][m] else "  -")
+                for m in ("right", "placed", "f1", "recall@1", "auroc", "no target, left unplaced")} for k in a if k in b}
+    show(f"{before} -> {after}", rows)
+
+
 def main(argv):
     if "--renames" in argv:
         return renames()
-    quick = "--quick" in argv
+    if "--compare" in argv:
+        return compare(*argv[argv.index("--compare") + 1:][:2])
+    quick, fast = "--quick" in argv, "--fast" in argv
+    seeds = SEEDS[:1] if quick or fast else SEEDS
     tables, fit_args = targets()
     kinds = ["legacy", "meaningless"] if quick else ["legacy", "meaningless", "numbered", "nameguess", "renamed", "harder values"]
-    records, parts = simulated(tables, fit_args, kinds, SEEDS[:1] if quick else SEEDS, with_ablation=not quick)
+    records, parts = simulated(tables, fit_args, kinds, seeds, with_ablation=not (quick or fast))
     sets = report(records, "set")
-    show(f"Simulated sources, {len(tables)} tables, seeds {SEEDS[:1] if quick else SEEDS}", sets)
+    show(f"Simulated sources, {len(tables)} tables, seeds {seeds}", sets)
     if quick:
         low = {k: round(sets[k]["f1"], 3) for k, v in FLOOR.items() if sets[k]["f1"] < v}
         assert not low, f"under the floor {FLOOR}: {low}"
         return
     show("Simulated sources by table, legacy disguise (F1)", pd.Series({t: prf(g)[2] for t, g in records[records.set == "legacy"].groupby("table")}).to_frame("f1"))
-    real_records, real_parts = real_sets(tables, fit_args)
-    show(f"Real files (logical-name terms {'on' if names.EMBED_URL else 'off: LIQ_EMBED_URL is not set'})", report(real_records, ["set", "glossary"]))
+    real_records, real_parts = real_sets(tables, fit_args, variants=not fast)
+    real_sets_ = report(real_records, ["set", "glossary"])
+    show(f"Real files (logical-name terms {'on' if names.EMBED_URL else 'off: LIQ_EMBED_URL is not set'})", real_sets_)
+    if "--out" in argv:
+        json.dump({**sets, **real_sets_}, open(argv[argv.index("--out") + 1], "w"), indent=1)
+    if fast:
+        return
     for title, p in (("simulated, seed 0, every disguise", parts), *((f"real: {s}", g) for s, g in real_parts.groupby("set", sort=False))):
         table = p.groupby("signals")["rank"].agg(**{"recall@1": lambda r: (r == 1).mean(), "mrr": lambda r: (1 / r).mean(), "columns": "size"})
         show(f"Signals counted, matcher's ranking ({title})", table.sort_values("recall@1", ascending=False))

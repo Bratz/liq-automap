@@ -224,7 +224,12 @@ def plan(mapper, src, log, source_system=""):
         joined, _ = rules.apply("join", [src[c] for c in cols], params)
         fit = mapper.match(pd.DataFrame({cols[0]: joined}), k=len(targets))
         fit = fit[fit.target == target].iloc[0]
-        add(target, "join", cols, params, fit.score, _basis(fit))
+        # Joined only when the whole fits better than the parts fit on their own: field_1, field_2 ... are
+        # numbered too, and each of those is a column of its own (measured: 12 of 138 columns right when
+        # every numbered set was joined).
+        apart = sum(max(score[(c, t)] for t in free) for c in cols) / len(cols)
+        if fit.score >= apart:
+            add(target, "join", cols, params, fit.score, _basis(fit))
 
     # 3. splits: the pieces of one column fit different targets better than the whole fits one
     for c in src.columns:
