@@ -38,6 +38,9 @@ TIMEOUT = 30
 # What a request knows of the file being matched: {"columns": {source column: logical name},
 # "tables": {target table: table term}}. Set by the API around a plan, read where pairs are scored.
 CONTEXT = ContextVar("logical names of the file being matched", default=None)
+# Set when the embedding server did not answer during a request: the terms were then left out, and
+# the scores are not the ones the same file gets when it does answer. The plan says so.
+DOWN = ContextVar("the embedding server did not answer", default=False)
 _seen = {}  # text -> unit vector: a name is embedded once per process
 
 
@@ -67,6 +70,7 @@ def alike(ours, theirs):
     try:
         a, b = _vectors(list(ours)), _vectors(list(theirs))
     except (OSError, KeyError, ValueError):
+        DOWN.set(True)
         return None
     cos = np.array([[float(x @ y) if x is not None and y is not None else np.nan for y in b] for x in a])
     with warnings.catch_warnings():
@@ -112,7 +116,14 @@ def demo():
         got = alike(["Issue date", "", "Customer name"], ["Issue Date", "Document Status", ""])
         assert got[0, 0] > 0.9 > got[0, 1] and np.isnan(got[1]).all()   # a source column without a name: no term
         assert got[0, 2] == 0 == got[2, 2]                                # a target without one: not alike at all
-        assert alike(["x"], [""]) is None
+        assert alike(["x"], [""]) is None and not DOWN.get()
+
+        def gone(texts):
+            raise OSError("no answer")
+        embed = gone
+        assert alike(["Maturity"], ["Expiry"]) is None and DOWN.get()   # the server is set and does not answer: said, not hidden
+        DOWN.set(False)
+        embed = fake
         t = table_terms("Customer", {"cust": "Customer", "br": "Branch", "unnamed": ""})
         assert t["cust"] > t["br"] and "unnamed" not in t and table_terms("Customer", {"cust": "Customer"}) == {}
         out = combine([0.6, 0.6, 0.6], np.array([1.0, 0.0, np.nan]), None)

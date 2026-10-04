@@ -440,6 +440,7 @@ def plan(file: UploadFile, table: str = Form(...), source_system: str = Form(...
     out, cols = _plan(job, jobs, src, db.load_log(), system)
     out["sources"] = [{"name": c, "sample": ", ".join(automap._clean(job["rows"][c]).head(3))} for c in job["rows"].columns]
     out["rows"], out["offered"] = int(len(job["rows"])), cols
+    out["names_unavailable"] = names.DOWN.get()  # logical names were to be compared and the server did not answer
     return out
 
 

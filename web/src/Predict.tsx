@@ -518,6 +518,12 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
               ))}
             </Alert>
           )}
+          {states.some((s) => s.plan.names_unavailable) && (
+            <Alert tone="warning" className="mb-4">
+              <strong>Logical names were not compared.</strong> The service that compares them did not answer, so these suggestions rest on
+              column names by spelling and on the values. Suggest again later for the usual scores.
+            </Alert>
+          )}
           {sourceBlank.length > 0 && (
             <Alert tone="warning" className="mb-4">
               <strong>The source's own dictionary calls these mandatory, and rows leave them blank:</strong>{" "}

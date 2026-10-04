@@ -816,7 +816,9 @@ def test_logical_names(monkeypatch):
         words = sorted({w for n in [*mapper.logical.values(), "Demand Date", "Party Reference"] for w in n.lower().split()})
         fake = lambda texts: (lambda v: v / main.names.np.linalg.norm(v, axis=1, keepdims=True))(main.names.np.array([[0.05 + t.lower().split().count(w) for w in words] for t in texts]))
         monkeypatch.setattr(main.names, "EMBED_URL", "http://embed")
+        assert _plan(src, T, "SYS-N").json()["names_unavailable"] is True    # set, and nothing answers there: the plan says so
         monkeypatch.setattr(main.names, "embed", fake)
+        assert _plan(src, T, "SYS-N").json()["names_unavailable"] is False
         main._source(src)
         after = {c: best(c) for c in before}
         assert after["DMND_DT"].target == f"{T}.DEMAND_DT" and after["DMND_DT"].score >= before["DMND_DT"]

@@ -31,6 +31,7 @@ export type Plan = {
   sources: { name: string; sample: string }[]; // the columns the table's rules can read
   rows: number; // how many rows of the file feed the table
   offered: string[]; // the columns the suggestions were made from
+  names_unavailable?: boolean; // logical names were to be compared and the service did not answer
 };
 export type RuleCatalogue = {
   rules: { rule: string; family: string; sources: number | null; params: string[] }[];
