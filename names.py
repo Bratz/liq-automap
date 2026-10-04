@@ -6,8 +6,10 @@ Two terms are added to a pair's score, each with its own weight:
   the table term  how alike the source object's and the target table's logical names are.
 Alike is meant by meaning, not spelling: the cosine of the two names' embeddings (bge-small, served by
 llama.cpp), counted from the average candidate up, because short texts score well above zero even
-when they have nothing to do with each other. A pair with a name missing on either side leaves that
-term, and its weight, out; so does everything when no embedding server is set.
+when they have nothing to do with each other. A source column without a logical name leaves the field
+term, and its weight, out; so does everything when no embedding server is set. A target without one
+counts as not alike at all (0) for a source column that has one: left out, it kept its whole score
+while its named neighbours were pulled down by theirs, and so was ranked on another scale.
 
     score = (score + W_FIELD * field + W_TABLE * table) / (1 + W_FIELD + W_TABLE)
 
@@ -57,7 +59,8 @@ def _vectors(texts):
 
 
 def alike(ours, theirs):
-    """How alike each of `ours` is to each of `theirs`, 0..1: a matrix, NaN where a name is missing.
+    """How alike each of `ours` is to each of `theirs`, 0..1: a matrix. A row of NaN where ours has no
+    name; 0 where only theirs has none.
     None when there is no embedding server, or it does not answer: the terms are then left out."""
     if not EMBED_URL or not any(ours) or not any(theirs):
         return None
@@ -69,7 +72,9 @@ def alike(ours, theirs):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # a row without any name is all NaN, and stays so
         mean = np.nanmean(cos, axis=1, keepdims=True)    # per name: the same for one column or a whole file
-    return np.clip((cos - mean) / (1 - mean + 1e-9), 0, 1)
+    out = np.clip((cos - mean) / (1 - mean + 1e-9), 0, 1)
+    out[np.isnan(out) & np.array([bool(x) for x in ours])[:, None]] = 0.0
+    return out
 
 
 def table_terms(source_object, tables):
@@ -105,7 +110,8 @@ def demo():
         assert alike(["Issue date"], ["Issue Date"]) is None and table_terms("Customer", {"a": "Customer", "b": "Branch"}) == {}
         EMBED_URL, embed = "http://embed", fake
         got = alike(["Issue date", "", "Customer name"], ["Issue Date", "Document Status", ""])
-        assert got[0, 0] > 0.9 > got[0, 1] and np.isnan(got[1]).all() and np.isnan(got[:, 2]).all()   # a missing name: no term
+        assert got[0, 0] > 0.9 > got[0, 1] and np.isnan(got[1]).all()   # a source column without a name: no term
+        assert got[0, 2] == 0 == got[2, 2]                                # a target without one: not alike at all
         assert alike(["x"], [""]) is None
         t = table_terms("Customer", {"cust": "Customer", "br": "Branch", "unnamed": ""})
         assert t["cust"] > t["br"] and "unnamed" not in t and table_terms("Customer", {"cust": "Customer"}) == {}
