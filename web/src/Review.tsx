@@ -1,7 +1,7 @@
-import { LogOut, RefreshCw, Trash2 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { Download, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures,
+  deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
 import type { GlossaryEntry, LogicalNames, Mapping, MappingStatus, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
@@ -31,7 +31,8 @@ function ReviewList<T extends Item>(props: {
   noun: string; // "mapping", "code-value mapping"
   statuses: readonly MappingStatus[]; // the filters to offer, in order
   rows: T[];
-  columns: { label: string; cell: (row: T) => string; strong?: boolean; muted?: boolean }[];
+  columns: { label: string; cell: (row: T) => string; sub?: (row: T) => string; strong?: boolean; muted?: boolean }[]; // sub: a second, quieter line
+  group?: (row: T) => string; // rows are shown under a heading per group
   describe: (row: T) => string; // for button labels read out by screen readers
   deleteNote: string;
   busy: boolean;
@@ -44,7 +45,9 @@ function ReviewList<T extends Item>(props: {
   const [toDelete, setToDelete] = useState<number[]>([]); // ids awaiting the "are you sure" step
 
   const count = (f: Filter) => (f === "all" ? rows.length : rows.filter((r) => r.status === f).length);
-  const shown = rows.filter((r) => filter === "all" || r.status === filter);
+  const by = props.group;
+  const kept = rows.filter((r) => filter === "all" || r.status === filter);
+  const shown = by ? [...kept].sort((a, b) => by(a).localeCompare(by(b))) : kept; // a stable sort: the order inside a group stays
   const picked = shown.filter((r) => selected.has(r.id)).map((r) => r.id); // only what is on screen is ever acted on
   const allPicked = shown.length > 0 && picked.length === shown.length;
   const clear = () => {
@@ -114,25 +117,36 @@ function ReviewList<T extends Item>(props: {
                     {c.label}
                   </th>
                 ))}
-                <th scope="col">Status</th>
-                <th scope="col" />
+                {filter === "all" && <th scope="col">Status</th>}
+                <th scope="col" className="sticky right-0 bg-surface-card" />
               </tr>
             </thead>
             <tbody>
-              {shown.map((m) => (
-                <tr key={m.id}>
+              {shown.map((m, i) => (
+                <Fragment key={m.id}>
+                {by && (i === 0 || by(shown[i - 1]) !== by(m)) && (
+                  <tr>
+                    <td colSpan={columns.length + (filter === "all" ? 3 : 2)} className="bg-surface-muted/50 !py-1.5 text-caption font-medium text-neutral-600 dark:text-neutral-300">
+                      {by(m)} <span className="font-normal opacity-70">· {shown.filter((r) => by(r) === by(m)).length}</span>
+                    </td>
+                  </tr>
+                )}
+                <tr>
                   <td>
                     <input type="checkbox" aria-label={`Select ${props.describe(m)}`} checked={selected.has(m.id)} onChange={() => toggle(m.id)} />
                   </td>
                   {columns.map((c) => (
-                    <td key={c.label} data-label={c.label} className={c.strong ? "ident font-medium" : c.muted ? "caption" : undefined}>
+                    <td key={c.label} data-label={c.label} className={[c.strong ? "ident font-medium" : c.muted ? "caption" : "", c.sub ? "min-w-[11rem]" : ""].join(" ")}>
                       {c.cell(m)}
+                      {c.sub?.(m) && <div className="caption font-sans font-normal">{c.sub(m)}</div>}
                     </td>
                   ))}
-                  <td data-label="Status">
-                    <Badge tone={STATUS_TONE[m.status]} dot>{LABEL[m.status]}</Badge>
-                  </td>
-                  <td>
+                  {filter === "all" && ( // under one status every row would say the same
+                    <td data-label="Status">
+                      <Badge tone={STATUS_TONE[m.status]} dot>{LABEL[m.status]}</Badge>
+                    </td>
+                  )}
+                  <td className="sticky right-0 bg-surface-card">
                     <div className="flex items-center justify-end gap-1">
                       {m.status !== "approved" && (
                         <Button size="xs" variant="ghost" aria-label={`Approve ${props.describe(m)}`} onClick={() => decide([m.id], "approved")}>
@@ -155,6 +169,7 @@ function ReviewList<T extends Item>(props: {
                     </div>
                   </td>
                 </tr>
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -274,7 +289,7 @@ function Glossary({ entries, busy, onSet, onReset }: {
           </Button>
         </form>
       </div>
-      <div className="max-h-96 overflow-auto">
+      <div className="overflow-x-auto">
         <table className="data">
           <thead>
             <tr>
@@ -330,12 +345,28 @@ function Glossary({ entries, busy, onSet, onReset }: {
 }
 
 /** What tables and columns are called in words, on the source and the target side: scored when a file is matched. */
-function Names({ names, busy, onSet }: { names: LogicalNames; busy: boolean; onSet: (side: "source" | "target", table: string, column: string, name: string | null) => void }) {
+function Names({ names, busy, onSet, onImport, onRetrain }: {
+  names: LogicalNames; busy: boolean; onSet: (side: "source" | "target", table: string, column: string, name: string | null) => void;
+  onImport: (file: File) => void; onRetrain: () => void;
+}) {
   const [side, setSide] = useState<"source" | "target">("target");
   const [table, setTable] = useState("");
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const picker = useRef<HTMLInputElement>(null);
   const tables = names[side];
-  const shown = tables.find((t) => t.table === table) ?? tables[0];
+  const named = (t: (typeof tables)[number]) => t.name !== "" || t.columns.some((c) => c.name !== "");
+  // opens on a table that has names: most tables of a new schema have none yet
+  const shown = tables.find((t) => t.table === table) ?? tables.find(named) ?? tables[0];
+  const quoted = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const exportAll = () => {
+    const lines = (["target", "source"] as const).flatMap((s) =>
+      names[s].flatMap((t) => [{ column: "", name: t.name }, ...t.columns].map((c) => [s, t.table, c.column, c.name].map(quoted).join(","))));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([["side,table,column,name", ...lines].join("\n") + "\n"], { type: "text/csv" }));
+    a.download = "logical_names.csv";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
   const rows = shown ? [{ column: "", name: shown.name, origin: shown.origin }, ...shown.columns] : [];
   const key = (column: string) => `${side}/${shown?.table}/${column}`;
   return (
@@ -347,19 +378,35 @@ function Names({ names, busy, onSet }: { names: LogicalNames; busy: boolean; onS
           on the target side, by meaning, and that counts in the score beside the technical names and the values. A column without
           a name on either side is scored without it. A change counts once the models are retrained.
         </Help>
-        {names.pending && <Badge tone="warning">Changes wait for a retrain</Badge>}
+        {names.pending && (
+          <>
+            <Badge tone="warning">Changes wait for a retrain</Badge>
+            <Button size="xs" variant="primary" disabled={busy} icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden />} onClick={onRetrain}>
+              Retrain now
+            </Button>
+          </>
+        )}
         <span className="flex-1" />
+        <Button size="xs" variant="ghost" icon={<Download className="h-3.5 w-3.5" aria-hidden />} onClick={exportAll} title="Every logical name, both sides, as a CSV">
+          Export
+        </Button>
+        <Button size="xs" variant="ghost" disabled={busy} icon={<Upload className="h-3.5 w-3.5" aria-hidden />} onClick={() => picker.current?.click()}
+                title="A CSV with the columns side, table, column, name: as exported, with the names filled in">
+          Import
+        </Button>
+        <input ref={picker} type="file" accept=".csv,text/csv" hidden aria-label="Logical names file to import"
+               onChange={(e) => { const f = e.target.files?.[0]; if (f) onImport(f); e.target.value = ""; }} />
         <Segmented label="Side" value={side} onChange={(v) => { setSide(v); setTable(""); }} options={[{ value: "target", label: "Target" }, { value: "source", label: "Source" }]} />
         <select className="control-sm w-auto" aria-label={side === "target" ? "Target table" : "Source object"} value={shown?.table ?? ""} onChange={(e) => setTable(e.target.value)}>
           {tables.map((t) => (
-            <option key={t.table}>{t.table}</option>
+            <option key={t.table} value={t.table}>{t.table}{named(t) ? "" : " (no names)"}</option>
           ))}
         </select>
       </div>
       {!shown ? (
         <p className="caption p-4">{side === "source" ? "No source dictionary is in the repository's dictionaries folder." : "No target table."}</p>
       ) : (
-        <div className="max-h-96 overflow-auto">
+        <div className="overflow-x-auto">
           <table className="data">
             <thead>
               <tr>
@@ -409,7 +456,9 @@ function Names({ names, busy, onSet }: { names: LogicalNames; busy: boolean; onS
 }
 
 /** Per table: the confidence from which an unchanged suggestion is approved on save. */
-function Thresholds({ tables, busy, onSet }: { tables: TargetTable[]; busy: boolean; onSet: (table: string, value: number | null) => void }) {
+function Thresholds({ tables, waiting, busy, onSet }: { tables: TargetTable[]; waiting: Mapping[]; busy: boolean; onSet: (table: string, value: number | null) => void }) {
+  // of the suggestions now waiting for a table (saved unchanged, with a confidence), how many a level would have approved
+  const scores = (table: string) => waiting.filter((m) => m.target.startsWith(table + ".") && m.confidence != null).map((m) => m.confidence!);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const shown = (t: TargetTable) => draft[t.table] ?? (t.auto_approve == null ? "" : String(Math.round(t.auto_approve * 100)));
   const parsed = (text: string) => (text.trim() === "" ? null : Number(text) / 100);
@@ -430,6 +479,11 @@ function Thresholds({ tables, busy, onSet }: { tables: TargetTable[]; busy: bool
           return (
             <div key={t.table} className="flex items-center gap-2">
               <span className="ident min-w-0 flex-1 truncate">{t.table}</span>
+              {scores(t.table).length > 0 && valid(text) && parsed(text) !== null && (
+                <span className="caption whitespace-nowrap" title="Of the unchanged suggestions waiting now, how many score at or above this level. One resting on the name or the values alone still waits.">
+                  {scores(t.table).filter((c) => c >= parsed(text)!).length} of {scores(t.table).length} waiting reach it
+                </span>
+              )}
               <input
                 type="number" className="control-sm w-20 text-right tabular-nums" min={0} max={100} step={5} inputMode="numeric" placeholder="off"
                 aria-label={`Automatic approval level for ${t.table}, percent`}
@@ -461,6 +515,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [names, setNames] = useState<LogicalNames | null>(null);
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<"review" | "settings">("review");
+  const [system, setSystem] = useState(""); // "" = every source system
 
   const fail = (e: unknown) => {
     const text = (e as Error).message;
@@ -573,10 +629,40 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     );
 
   const approved = rows.filter((r) => r.status === "approved" || r.status === "auto_approved").length;
+  const here = <T extends { source_system: string }>(list: T[]) => list.filter((r) => !system || r.source_system === system);
+  const mapped = here(rows).filter((m) => m.rule !== "skip");
+  const leftOut = here(rows).filter((m) => m.rule === "skip");
+  const pending = [rows, values, shapes].reduce((sum, list) => sum + list.filter((r) => r.status === "pending").length, 0);
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  // why a mapping was not approved on save
+  const why = (m: Mapping) => {
+    if (m.status !== "pending") return "";
+    if (m.confidence == null) return "changed by the reviewer";
+    if (m.rule === "sequence") return "a generated number: the reviewer set its start";
+    const line = tables.find((t) => m.target.startsWith(t.table + "."))?.auto_approve;
+    if (line == null) return "automatic approval is off for this table";
+    return m.confidence < line ? `below the table's ${pct(line)} level` : "rests on the name or the values alone";
+  };
+  const meaning = (m: ValueMapping) => tables.find((t) => t.code_lists[m.code_name])?.code_lists[m.code_name].find((c) => c.value === m.target_value)?.description ?? "";
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">{banner}</div>
+      <div className="sticky top-14 z-20 -mx-6 flex flex-wrap items-center gap-3 border-b border-edge-subtle bg-surface-page px-6 py-2">
+        <Segmented
+          label="Part of the admin page" value={tab} onChange={setTab}
+          options={[
+            { value: "review", label: <>To review <span className="tabular-nums opacity-60">{pending}</span></> },
+            { value: "settings", label: "Settings" },
+          ]}
+        />
+        {tab === "review" && systems.length > 1 && (
+          <select className="control-sm w-auto" aria-label="Show one source system" value={system} onChange={(e) => setSystem(e.target.value)}>
+            <option value="">Every source system</option>
+            {systems.map((s) => (
+              <option key={s.source_system}>{s.source_system}</option>
+            ))}
+          </select>
+        )}
+        <span className="flex-1" />
         <Button size="sm" icon={<RefreshCw className="h-4 w-4" aria-hidden />} onClick={train} loading={busy} disabled={approved === 0}
                 title={`Learn from the ${n(approved, "approved mapping")}, so similar columns under other names are recognised too`}>
           Retrain the model
@@ -585,33 +671,47 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           Sign out
         </Button>
       </div>
+      {banner}
+      {tab === "review" && (
+        <>
       <ReviewList
         title="Column mappings"
         help="An approved mapping is used whenever its source columns appear again from the same source system for the same table; a plain copy is also a hint for other systems. Auto-approved ones are already in effect: approve to confirm, reject to reverse. Rejecting stops a mapping being suggested for that system."
         {...reviewed("mapping", setStatusBulk, deleteMappings)}
         statuses={["pending", "auto_approved", "approved", "rejected"]}
-        rows={rows}
+        rows={mapped}
         columns={[
-          { label: "Source system", cell: (m) => m.source_system },
+          { label: "Source system", cell: (m) => m.source_system, sub: (m) => m.source_file },
           { label: "Target column", cell: (m) => m.target, strong: true },
           { label: "Filled by", cell: (m) => describe(m) },
-          { label: "Confidence", cell: (m) => (m.confidence == null ? "changed by user" : `${Math.round(m.confidence * 100)}%`) },
-          { label: "From file", cell: (m) => m.source_file, muted: true },
+          { label: "Confidence", cell: (m) => (m.confidence == null ? "—" : pct(m.confidence)), sub: why },
         ]}
         describe={(m) => `${m.source_system} ${m.target} from ${describe(m)}`}
         deleteNote="A table choice goes with the last mapping of its table, and the stored file with the last thing saved from it. A model already retrained on it keeps it until the next retrain."
+      />
+      <ReviewList
+        title="Columns left out"
+        help="Each row says that a source column is deliberately not migrated. Once approved, the column is left out of that source system's next file without being asked about again."
+        {...reviewed("left-out column", setStatusBulk, deleteMappings)}
+        statuses={STATUSES}
+        rows={leftOut}
+        columns={[
+          { label: "Source system", cell: (m) => m.source_system, sub: (m) => m.source_file },
+          { label: "Source column", cell: (m) => m.sources.join(", "), strong: true },
+        ]}
+        describe={(m) => `${m.source_system} ${m.sources.join(", ")} left out`}
+        deleteNote="The column is asked about again in that source system's next file."
       />
       <ReviewList
         title="Table choices"
         help="Each row says that a source system's file feeds a target table, and which of its rows do. Once approved, the table is chosen and its rows routed the same way for that system's next file."
         {...reviewed("table choice", setStructureStatus, deleteStructures)}
         statuses={STATUSES}
-        rows={shapes}
+        rows={here(shapes)}
         columns={[
-          { label: "Source system", cell: (m) => m.source_system },
+          { label: "Source system", cell: (m) => m.source_system, sub: (m) => m.source_file },
           { label: "Target table", cell: (m) => m.table_name, strong: true },
           { label: "Rows that feed it", cell: (m) => describeRows(m) },
-          { label: "From file", cell: (m) => m.source_file, muted: true },
         ]}
         describe={(m) => `${m.source_system} ${m.table_name}, ${describeRows(m)}`}
         deleteNote="The column mappings saved with it stay."
@@ -621,16 +721,20 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         help="Each row says what one value means in one source system. Once approved, it is the suggestion for that value in every target column that uses the same code list. No retraining is needed."
         {...reviewed("code-value mapping", setValueStatus, deleteValueMappings)}
         statuses={STATUSES}
-        rows={values}
+        rows={here(values)}
+        group={(m) => `${m.source_system} · ${m.code_name}`}
         columns={[
-          { label: "Source system", cell: (m) => m.source_system },
-          { label: "Code list", cell: (m) => m.code_name },
           { label: "Source value", cell: (m) => m.source_value, strong: true },
           { label: "Target code", cell: (m) => m.target_value, strong: true },
+          { label: "Which means", cell: meaning },
         ]}
         describe={(m) => `${m.source_system} ${m.code_name} ${m.source_value} to ${m.target_value}`}
         deleteNote=""
       />
+        </>
+      )}
+      {tab === "settings" && (
+        <>
       <Systems
         systems={systems}
         busy={busy}
@@ -669,10 +773,19 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
               return `${column || table}: ${name === null ? "back to what the files say" : name.trim() ? `called “${name.trim()}”` : "no logical name"}. Retrain for it to count.`;
             })
           }
+          onImport={(file) =>
+            void act(async () => {
+              const got = await importNames(token, file);
+              setNames(got);
+              return `${n(got.updated, "name")} changed, ${got.unchanged} already so${got.refused ? `, ${got.refused} refused (no such table or column: ${got.refused_examples.join(", ")})` : ""}.${got.updated ? " Retrain for them to count." : ""}`;
+            })
+          }
+          onRetrain={train}
         />
       )}
       <Thresholds
         tables={tables}
+        waiting={rows.filter((m) => m.status === "pending" && m.rule !== "skip")}
         busy={busy}
         onSet={(table, value) =>
           act(async () => {
@@ -684,6 +797,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           })
         }
       />
+        </>
+      )}
     </div>
   );
 }

@@ -206,4 +206,10 @@ export const getNames = (token: string) => call<LogicalNames>("/names", { header
 /** name null = forget the edit: back to what the files say. column "" = the table's own name. */
 export const setName = (token: string, side: "source" | "target", table: string, column: string, name: string | null) =>
   call<LogicalNames>("/names", json("POST", { side, table, column, name }, token));
+/** A CSV of side, table, column, name: every row that differs from what is so becomes an edit. */
+export const importNames = (token: string, file: File) => {
+  const body = new FormData();
+  body.append("file", file);
+  return call<LogicalNames & { updated: number; unchanged: number; refused: number; refused_examples: string[] }>("/names/import", { method: "POST", body, headers: auth(token) });
+};
 export const retrain = (token: string) => call<TargetTable[]>("/train", { method: "POST", headers: auth(token) });
