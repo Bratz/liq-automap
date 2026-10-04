@@ -160,6 +160,26 @@ DATATYPES_FILE = "datatypes.csv"
 CODES_FILE = "codes.csv"
 
 
+@lru_cache(maxsize=None)
+def _dictionaries():
+    out = []
+    for path in sorted(Path(__file__).with_name("dictionaries").glob("*.csv")):
+        d = pd.read_csv(path, dtype=str).fillna("")
+        flagged = lambda col: [c for c, v in zip(d["column"], d[col]) if v.strip()] if col in d else []
+        out.append({"columns": set(d["column"]), "key": flagged("key"), "mandatory": flagged("mandatory")})
+    return out
+
+
+def source_dictionary(columns):
+    """What the source's own data dictionary (dictionaries/*.csv: column, name, key, mandatory) says
+    about a file with these columns: {"key": [columns], "mandatory": [columns]}. The dictionary that
+    names at least four in five of the file's columns; none does: no key, nothing mandatory."""
+    best = max(_dictionaries(), key=lambda d: len(d["columns"] & set(columns)), default=None)
+    if best and len(best["columns"] & set(columns)) >= 0.8 * len(columns):
+        return best
+    return {"key": [], "mandatory": []}
+
+
 def read_source(raw):
     """Uploaded CSV bytes -> DataFrame of strings. The first row is the column names: source files
     always have headers."""

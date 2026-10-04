@@ -10,6 +10,7 @@ named exactly as in the file.
 import re
 
 import rules
+from codemap import fold
 
 _CHAR_TYPE = re.compile(r"\s*(n?var)?char|\s*text|\s*string|\s*clob", re.I)
 _MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
@@ -133,8 +134,8 @@ def statement(table, assignments, datatypes, staging, translate=None, heading=()
             sql, found = expression({**a, "sources": [rename.get(c, c) for c in a["sources"]]})
             lookup = translate.get(a["target"])
             if lookup:
-                whens = " ".join(f"WHEN {lit(k)} THEN {lit(v)}" for k, v in lookup.items())
-                sql = f"CASE TRIM({sql}) {whens} ELSE {sql} END"
+                whens = " ".join(f"WHEN {lit(fold(k))} THEN {lit(v)}" for k, v in lookup.items())
+                sql = f"CASE LOWER(TRIM({sql})) {whens} ELSE {sql} END"  # RECEIVED and Received are one value
                 found.append(f"{len(lookup)} source values are translated to target codes; any other value is passed through unchanged.")
             if keyed and column in keys:
                 key_sql.append(sql)

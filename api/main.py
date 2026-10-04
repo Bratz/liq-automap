@@ -291,7 +291,10 @@ def _job(file, tables):
         translate = {}
         for target, _, source_value, target_value in values:
             translate.setdefault(target, {})[source_value] = target_value
-        jobs.append({"table": s.table, "mapper": mapper, "spec": spec, "rows": rows, "chosen": chosen, "values": values, "translate": translate})
+        # a repeating group gives several rows per row of the file: the source's key says nothing about those
+        source_key = [] if spec["group"] else automap.source_dictionary(list(src.columns))["key"]
+        jobs.append({"table": s.table, "mapper": mapper, "spec": spec, "rows": rows, "chosen": chosen, "values": values, "translate": translate,
+                     "source_key": source_key})
     return src, raw, jobs
 
 
@@ -304,15 +307,24 @@ def _one(jobs, table):
 
 def _check(src, jobs):
     """What stands between the request and a save, across all its tables: source columns no table
-    uses, and per table the mandatory columns not filled and the keys whose rows disagree. Each job
-    gets its output ("out") on the way."""
+    uses, and per table the mandatory columns not filled, the mandatory columns that rows leave
+    blank ("blank_mandatory": {target: rows}) and the keys whose rows disagree. "source_blank":
+    columns the source's own dictionary calls mandatory, with the rows that leave them blank. Each
+    job gets its output ("out") on the way."""
     used = set().union(*[structure.used(j["spec"], j["chosen"]) for j in jobs])
     tables = []
     for j in jobs:
-        j["out"], report = structure.build(j["mapper"], j["rows"], j["chosen"], j["translate"])
+        j["out"], report = structure.build(j["mapper"], j["rows"], j["chosen"], j["translate"], j["source_key"])
         filled = {a["target"] for a in j["chosen"]}
-        tables.append({"table": j["table"], **report, "mandatory_unfilled": [t for t in j["mapper"].mandatory if t not in filled]})
-    return {"unused": [c for c in src.columns if c not in used], "tables": tables}
+        blank = {t: _blank(j["out"][t.split(".", 1)[1]]) for t in j["mapper"].mandatory if t in filled}
+        tables.append({"table": j["table"], **report, "mandatory_unfilled": [t for t in j["mapper"].mandatory if t not in filled],
+                       "blank_mandatory": {t: n for t, n in blank.items() if n}})
+    source_blank = {c: _blank(src[c]) for c in automap.source_dictionary(list(src.columns))["mandatory"] if c in src.columns}
+    return {"unused": [c for c in src.columns if c not in used], "tables": tables, "source_blank": {c: n for c, n in source_blank.items() if n}}
+
+
+def _blank(column):
+    return int((column.fillna("").astype(str).str.strip() == "").sum())
 
 
 def _conflicts(report):
@@ -501,11 +513,15 @@ def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...
             code_name = mapper.code_of.get(a["target"])
             if code_name:  # a value that is neither translated nor already a code will not survive the cast
                 values = automap._clean(planner.apply(a, j["rows"])[0])
-                loose = sorted(set(values) - set(j["translate"].get(a["target"], {})) - set(mapper.codes[code_name]))
+                mapped = {codemap.fold(k) for k in j["translate"].get(a["target"], {})}
+                loose = sorted(v for v in set(values) - set(mapper.codes[code_name]) if codemap.fold(v) not in mapped)
                 if loose:
                     heading.append(f"{a['target'].split('.', 1)[1]}: uses code list {code_name}, and {len(loose)} values in the file have no target code"
                                    f" (e.g. {', '.join(repr(v) for v in loose[:3])}). Map them in the app, or the cast will fail on them.")
         heading += [f"Not filled (mandatory): {t.split('.', 1)[1]}" for t in r["mandatory_unfilled"]]
+        heading += [f"{t.split('.', 1)[1]} (mandatory) is blank in {n} of the file's rows" for t, n in r["blank_mandatory"].items()]
+        if r["duplicates"] and any(a["rule"] == "sequence" for a in chosen):
+            heading.append(f"{r['duplicates']} rows of the file repeat another row: the app writes them once, this statement numbers every row it reads.")
         if report["unused"]:
             heading.append(f"Source columns not used by any table: {', '.join(report['unused'])}")
         try:
@@ -543,6 +559,9 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
     empty = [t for r in report["tables"] for t in r["mandatory_unfilled"]]
     if empty:
         raise HTTPException(422, f"mandatory target columns are not filled: {', '.join(empty[:8])}")
+    blank = [f"{t.split('.', 1)[1]} in {n} {'row' if n == 1 else 'rows'}" for r in report["tables"] for t, n in r["blank_mandatory"].items()]
+    if blank:
+        raise HTTPException(422, f"mandatory values are missing: {', '.join(blank[:8])}; correct the file")
     _conflicts(report)
     mapper, chosen, values = job["mapper"], job["chosen"], job["values"]
     filename = file.filename or "upload.csv"

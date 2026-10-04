@@ -56,13 +56,26 @@ def coverage(values, code_list):
     return hit / sum(counts.values())
 
 
+def fold(value):
+    """What makes two source values the same value: case and surrounding spaces do not."""
+    return str(value).strip().casefold()
+
+
 def suggest_values(values, code_list, approved=None):
     """One row per distinct source value, most frequent first:
     {source_value, count, target_value, confidence, basis}. approved: {norm(source value): code}
     from crosswalks an admin approved for this source system and code list."""
     approved = approved or {}
     rows = []
-    for value, count in Counter(str(v).strip() for v in values).most_common():
+    spelt = Counter(str(v).strip() for v in values)
+    total = Counter()
+    for value, count in spelt.items():
+        total[fold(value)] += count
+    shown = {}  # per value, its most frequent spelling
+    for value, _ in spelt.most_common():
+        shown.setdefault(fold(value), value)
+    for key, count in total.most_common():
+        value = shown[key]
         if norm(value) in approved and approved[norm(value)] in code_list:
             target, conf, basis = approved[norm(value)], 1.0, "approved earlier"
         else:

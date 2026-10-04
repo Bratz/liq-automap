@@ -40,6 +40,10 @@ GENERATED = "generated"  # basis of such a suggestion: the reviewer sets the sta
 # and which came first then depended on the training run. Measured through the planner on simulated
 # sources of all twelve tables: 409 of 414 columns placed right against 403, none placed wrongly.
 NAME_FIRST = automap.SOUNDS_ALIKE
+# A column is not placed on a target it scores less than this for: it is left for the reviewer to fill or
+# mark not migrated. On 81 columns the app did not place at 70%, every wrong placement but one scored
+# 0.17 or less and every right one 0.44 or more: with this line 73 are handled right against 70.
+PLACE_FROM = 0.3
 # Lookalike targets: when a column's name fits two targets equally well and they have the same
 # declared datatype (payment_date and value_date for "date"), only the value network is left to tell
 # them apart, and between lookalikes its vote is noise. The mandatory one is then taken first: it
@@ -293,7 +297,7 @@ def plan(mapper, src, log, source_system=""):
     pairs = sorted(((score[(c, t)], c, t) for c in rest if c not in used for t in targets if t not in filled and (c, t) not in rejected),
                    key=lambda x: -pick[(x[1], x[2])])
     for s, c, t in pairs:
-        if c not in used and t not in filled:
+        if c not in used and t not in filled and s >= PLACE_FROM:
             add(t, "copy", [c], {}, s, _basis(pair[(c, t)]))
 
     # 5. reformat where the source writes the same thing differently

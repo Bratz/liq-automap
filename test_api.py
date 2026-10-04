@@ -71,7 +71,8 @@ def test_health_and_plan():
     filled = {a["target"]: a for a in plan["assignments"]}
     assert len(filled) == len(plan["assignments"])              # each target is filled at most once...
     used = [c for a in plan["assignments"] for c in a["sources"]]
-    assert sorted(used) == sorted(SRC.columns) and plan["unused"] == []   # ...and each source column used once
+    # ...and each source column used once, except the column of odd codes: nothing it could fill scores enough to place it
+    assert sorted(used) == sorted(c for c in SRC.columns if c != "flag_cd") and plan["unused"] == ["flag_cd"] and "loan.status" in plan["unfilled"]
     assert filled["loan.start_date"]["sources"] == ["strt_dt"] and filled["loan.loan_id"]["sources"] == ["loan_id"]
     assert filled["loan.loan_id"]["sample"] == LOAN.loan_id.head(3).tolist() and filled["loan.loan_id"]["misfits"]["count"] == 0
     assert all(t.startswith("loan.") for t in filled)           # only the chosen table's columns
@@ -156,9 +157,10 @@ def test_save_review_and_retrain(monkeypatch):
     monkeypatch.setattr(main, "ALLOW_WRITES", False)   # the defaults, whatever a local .env says
     monkeypatch.setattr(main, "ADMIN_PASSWORD", "")
     suggested = _plan().json()["assignments"]
-    assert {a["target"]: a["sources"] for a in suggested}["loan.status"] == ["flag_cd"]   # the one column left for the one target left
-    # the reviewer accepts every suggestion except one, whose rule they change
-    chosen = _pick(suggested)
+    assert "loan.status" not in {a["target"] for a in suggested}               # the odd codes look like nothing: left for the reviewer
+    by_hand = {"target": "loan.status", "rule": "copy", "sources": ["flag_cd"], "params": {}}
+    # the reviewer places that column by hand and accepts every suggestion except one, whose rule they change
+    chosen = _pick(suggested) + [by_hand]
     branch = next(a for a in chosen if a["target"] == "loan.booking_branch")
     branch["rule"] = "upper"
     assert _save(chosen).status_code == 403                                   # saving is off by default
@@ -219,7 +221,7 @@ def test_save_review_and_retrain(monkeypatch):
     assert client.put("/api/v1/settings/loan", json={"auto_approve": None}, headers=auth).status_code == 200
     tables = {t["table"]: t["auto_approve"] for t in client.get("/api/v1/tables").json()}
     assert tables["loan"] is None and tables["payment"] == 0.8               # the others keep the default
-    held = _save(_pick(_plan(system="SYS-C").json()["assignments"]), system="SYS-C").json()
+    held = _save(_pick(_plan(system="SYS-C").json()["assignments"]) + [by_hand], system="SYS-C").json()
     assert held["added"] == len(chosen) and held["auto_approved"] == 0
     assert client.put("/api/v1/settings/loan", json={"auto_approve": 0.8}, headers=auth).status_code == 200
 
@@ -744,3 +746,34 @@ def test_rules_from_instructions(monkeypatch):
     assert main.describe.messages(main.get_mapper(T), T, src, "", "x")[0]["content"].startswith("The data is from a bank.\nTurn the instruction")
     assert schema["anyOf"][0]["properties"]["target"]["enum"][0] == "ROW_ID" and "RMRKS" in schema["anyOf"][0]["properties"]["sources"]["items"]["enum"]
     assert ask("x" * 301).status_code == 422 and client.get("/api/v1/describe/nope").status_code == 404
+
+
+def test_an_extract_with_repeats_blank_mandatory_values_and_mixed_case(monkeypatch):
+    monkeypatch.setattr(main, "ALLOW_WRITES", True)
+    T = "IDS_GBP_BP_DOCUMNT"
+    raw = open("samples/bancs_document_details_extract.csv", "rb").read()
+    files = lambda: _csv(raw, "extract.csv")
+    plan = client.post("/api/v1/plan", files=files(), data={"table": T, "source_system": "EXTRACT"}).json()
+    job = json.dumps([{"table": T, "assignments": [{k: a[k] for k in ("target", "rule", "sources", "params")} for a in plan["assignments"]]}])
+    check = client.post("/api/v1/check", files=files(), data={"tables": job}).json()
+    r = check["tables"][0]
+    # the row the extract wrote twice is written once, and the numbering has no gap
+    assert (r["rows"], r["written"], r["duplicates"]) == (62, 61, 1)
+    # the document entered again with another remark: the source's own key (from its dictionary) shows it
+    assert r["conflicts"] == 1 and r["conflict_examples"][0]["key"] == {"PARTY_ID": "991516540", "DCMNT_SBMTD_ID": "10000018", "LEVEL_REFERENCE": "991516540"}
+    assert r["conflict_examples"][0]["differs"] == {"REMARKS": ["Original sighted at branch", "Re-keyed after branch merger"]}
+    # rows without a mandatory value, in the target and as the source's dictionary sees it
+    assert r["blank_mandatory"] == {f"{T}.ISSUE_DT": 1, f"{T}.VRSN_NUM": 1} and check["source_blank"] == {"DOC_VER_NUM": 1, "ISSUE_DATE": 1}
+    save = client.post("/api/v1/mappings", files=files(), data={"tables": job, "table": T, "source_system": "EXTRACT", "not_migrated": json.dumps(plan["unused"])})
+    assert save.status_code == 422 and "mandatory values are missing: ISSUE_DT in 1 row, VRSN_NUM in 1 row" in save.json()["detail"]
+    # RECEIVED, Received and "Received   " are one value to map, and one mapping covers them all
+    values = client.post("/api/v1/value-suggestions", files=files(), data={"tables": job, "source_system": "EXTRACT"}).json()
+    status = next(v for v in values if v["target"] == f"{T}.DOC_STAT")
+    assert [(v["source_value"], v["count"], v["target_value"]) for v in status["values"]] == [("Received", 51, "7"), ("Expired", 11, "3")]
+    mapped = json.loads(job)
+    mapped[0]["value_mappings"] = [{"target": f"{T}.DOC_STAT", "source_value": v["source_value"], "target_value": v["target_value"]} for v in status["values"]]
+    out = pd.read_csv(io.BytesIO(client.post("/api/v1/export", files=_csv(open("samples/bancs_document_details.csv", "rb").read()), data={"tables": json.dumps(mapped)}).content), dtype=str)
+    assert set(out.DOC_STAT) == {"7", "3"} and out.ROW_ID.iloc[-1] == "R0000000000000060"
+    frame = main.automap.read_source(raw)
+    built, _ = main.structure.build(main.get_mapper(T), frame, json.loads(job)[0]["assignments"], {f"{T}.DOC_STAT": {"received": "7", "EXPIRED": "3"}})
+    assert set(built.DOC_STAT) == {"7", "3"} and list(built.ROW_ID)[-1] == "R0000000000000061"

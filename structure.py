@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 import planner
+from codemap import fold
 from automap import LIVE, _clean, _name, word_similarity
 
 MATCHED = 0.6         # header similarity from which a source column is said to name a target column
@@ -102,18 +103,50 @@ def finish(out, keys):
     return result.reset_index(drop=True), report
 
 
-def build(mapper, f, assignments, translate=None):
-    """(the table's output, report): every assignment applied to f, the rows that feed the table
-    (frame()), coded values replaced by their chosen codes, then one row per key."""
+def _columns(mapper, f, assignments, translate):
+    """Every assignment applied to f, coded values replaced by their chosen codes whatever their case."""
     out = {}
     for a in sorted(assignments, key=lambda a: mapper.targets.index(a["target"])):
         column = planner.apply(a, f)[0]
-        lookup = (translate or {}).get(a["target"])
+        lookup = {fold(k): v for k, v in (translate or {}).get(a["target"], {}).items()}
         if lookup:
-            stripped = column.str.strip()
-            column = stripped.map(lookup).where(stripped.isin(list(lookup)), column)
+            same = column.map(fold)
+            column = same.map(lookup).where(same.isin(list(lookup)), column)
         out[a["target"].split(".", 1)[1]] = column
-    return finish(pd.DataFrame(out, index=f.index), [k.split(".", 1)[1] for k in getattr(mapper, "keys", [])])
+    return pd.DataFrame(out, index=f.index)
+
+
+def _clashes(f, body, key):
+    """(how many values of the source's key have rows that differ, up to three of them): the file
+    holds the same thing twice, entered differently. body: the output without its running numbers,
+    identical rows already dropped."""
+    whole = (f[key].fillna("").astype(str).apply(lambda s: s.str.strip()) != "").all(axis=1)
+    groups = [(k, rows) for k, rows in body[whole].groupby([f.loc[whole, c].astype(str) for c in key], sort=False) if len(rows) > 1]
+    examples = [{"key": dict(zip(key, k if isinstance(k, tuple) else (k,))),
+                 "differs": {c: rows[c].fillna("").astype(str).drop_duplicates().head(3).tolist() for c in [c for c in rows.columns if rows[c].nunique(dropna=False) > 1][:4]}}
+                for k, rows in groups[:3]]
+    return len(groups), examples
+
+
+def build(mapper, f, assignments, translate=None, source_key=()):
+    """(the table's output, report): every assignment applied to f, the rows that feed the table
+    (frame()), coded values replaced by their chosen codes, then one row per key.
+    Where a column is a running number every row has its own key, so there the rows are compared
+    without it: rows alike in everything else are written once, and rows that share the source's
+    own key (source_key: columns of the file, from its data dictionary) but differ are a conflict."""
+    numbered = [a for a in assignments if a["rule"] == "sequence"]
+    rest = [a for a in assignments if a["rule"] != "sequence"]
+    repeats, clashes, examples = 0, 0, []
+    if numbered and rest:
+        body = _columns(mapper, f, rest, translate)
+        again = body.duplicated()
+        repeats, f, body = int(again.sum()), f[~again], body[~again]
+        if source_key and all(k in f.columns for k in source_key):
+            clashes, examples = _clashes(f, body, list(source_key))
+    out, report = finish(_columns(mapper, f, assignments, translate), [k.split(".", 1)[1] for k in getattr(mapper, "keys", [])])
+    report.update(rows=report["rows"] + repeats, duplicates=report["duplicates"] + repeats, conflicts=report["conflicts"] + clashes,
+                  conflict_examples=report["conflict_examples"] + examples)
+    return out, report
 
 
 # ---- suggestions -------------------------------------------------------------------------
