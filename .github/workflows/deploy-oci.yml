@@ -34,9 +34,11 @@ jobs:
         with:
           python-version: "3.10"  # same line as the image
       # Tests use a throwaway SQLite file: no Postgres here.
-      - run: pip install -r api/requirements.txt pytest==9.0.2 httpx==0.28.1 duckdb==1.5.6  # duckdb: runs the generated SQL in tests
+      # duckdb: runs the generated SQL in tests; scikit-learn: the bench's metrics (neither is in the image)
+      - run: pip install -r api/requirements.txt pytest==9.0.2 httpx==0.28.1 duckdb==1.5.6 scikit-learn==1.7.2
       - run: python article_model.py
       - run: python -m pytest -q
+      - run: python bench.py --quick  # fails when the planner's F1 on simulated sources falls under the floor
 
   deploy:
     needs: test

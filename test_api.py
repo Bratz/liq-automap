@@ -58,7 +58,7 @@ def _admin(monkeypatch):
 
 
 def test_health_and_plan():
-    assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 12, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD), "describe": False, "logical_names": False}
+    assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 12, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD), "describe": False, "logical_names": False, "model_run": main._run()}
     loan = next(t for t in client.get("/api/v1/tables").json() if t["table"] == "loan")
     assert loan["targets"] == ["loan." + c for c in LOAN.columns]
     assert "loan.loan_id" in loan["mandatory"] and "loan.booking_branch" not in loan["mandatory"]
@@ -184,6 +184,11 @@ def test_save_review_and_retrain(monkeypatch):
                      "structure_added": 1, "not_migrated_added": 0}                               # that this file feeds loan is stored too
     assert len(expect_auto) >= 5 and "loan.loan_id" in expect_auto
     assert _save(chosen).json()["added"] == 0                                 # saving again adds nothing
+    # what was suggested is kept beside what was saved, with the training run that suggested it
+    kept = [s for s in main.db.shown() if s["source_system"] == "SYS-A"]
+    assert len(kept) == 2 and kept[0]["model_run"] == client.get("/api/v1/health").json()["model_run"] != ""
+    assert {a["target"] for a in kept[0]["plan"]["shown"]} == {a["target"] for a in suggested}
+    assert next(a for a in kept[0]["plan"]["saved"] if a["target"] == "loan.booking_branch")["rule"] == "upper"
 
     # review needs the admin to sign in
     assert client.get("/api/v1/mappings").status_code == 401
@@ -567,6 +572,7 @@ def test_delete_a_source_system(monkeypatch):
     assert gone == {"mappings": 6, "code_values": 1, "table_choices": 1, "files": 1}
     left = {s["source_system"] for s in client.get("/api/v1/source-systems").json()}
     assert "KEEP" in left and not left & {"WIPE-A", "WIPE-B"}
+    assert {s["source_system"] for s in main.db.shown()} & {"WIPE-A", "WIPE-B", "KEEP"} == {"KEEP"}
     assert client.get("/api/v1/saved", params={"source_system": "WIPE-A"}).json()["mappings"] == []
     assert len(client.get("/api/v1/saved", params={"source_system": "KEEP"}).json()["mappings"]) == 6
 

@@ -1,0 +1,329 @@
+"""Measurement: how well the app maps a source it has not seen, as far as that can be measured with
+target data only. Everything here is scored through planner.plan, as the site does it.
+
+  python bench.py            every set: three seeds, every disguise, the real files, the ablation, the glossary
+  python bench.py --quick    seed 0, two disguises; fails under FLOOR (run by the test workflow)
+  python bench.py --renames  ask the language model (LIQ_LLM_URL) for another name of every target column;
+                             prints the lines of bench/renames.csv (run on the VM, by a workflow)
+
+Simulated sets: automap.simulate fits on half of each table's rows and hides one column in eight; the
+other half is the source. Its headers are then disguised one way per run:
+  legacy       the four renamings of automap._mangle (what the earlier figures used);
+  meaningless  five letters that name nothing (xqzjk): only the values are left;
+  numbered     field_1, field_2 ...: the same, as some extracts really name their columns;
+  nameguess    each word shortened as people shortened it in the NameGuess benchmark (word and short form
+               at the same position of a name and its logical name), where bench_data/nameguess is there:
+                 git clone --depth 1 https://github.com/amazon-science/nameguess bench_data/nameguess
+  renamed      the names in bench/renames.csv, written by a language model that knows nothing of the matcher.
+"harder values" keeps the legacy headers and writes numbers with thousands separators and codes as
+their labels. The disguises after legacy come from outside the matcher's author; a figure from this
+file is still a figure on simulated sources.
+
+Real sets: bench/truth.csv names the right target of each column of a sample file (blank = no target).
+
+Reported per set: precision, recall and F1 of what the planner placed, with an interval from
+resampling whole tables; recall at 1 and at 3 and the mean reciprocal rank of the right target in the
+matcher's ranking; how well the top score tells a column with a target from one without (AUROC); and
+the share of columns without a target that were left unplaced.
+"""
+import collections
+import itertools
+import json
+import random
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+import article_model
+import automap
+import names
+import planner
+from automap import _name
+
+SEEDS = (0, 1, 2)
+NAMEGUESS = Path("bench_data/nameguess/data")
+RENAMES = Path("bench/renames.csv")  # table,column,renamed
+TRUTH = Path("bench/truth.csv")      # file,table,source_column,target
+MIN_SEEN = 2                         # a short form counts once NameGuess has it this often for the word
+# --quick fails below these (F1 of the planner, seed 0): a little under what was measured when they were set
+FLOOR = {"legacy": 0.96, "meaningless": 0.65}
+LOG = pd.DataFrame(columns=["source_system", "source_column", "target", "status", "rule", "sources", "params"])  # nothing approved
+SIGNALS = ("votes", "name", "labels", "field", "table")
+
+
+def targets():
+    """Everything fit() takes, for the demo schema and every folder under targets/."""
+    tables, datatypes = automap.synthetic(), dict(automap.SYNTHETIC_DATATYPES)
+    links, codes = dict(automap.SYNTHETIC_CODE_LINKS), dict(automap.SYNTHETIC_CODES)
+    mandatory, keys, logical, table_names = list(automap.SYNTHETIC_MANDATORY), list(automap.SYNTHETIC_KEYS), {}, {}
+    for d in sorted(p for p in Path("targets").glob("*") if p.is_dir()):
+        more = automap.load_tables(d)
+        tables.update(more)
+        datatypes.update(automap.load_datatypes(d, more))
+        l, c = automap.load_codes(d)
+        links.update(l), codes.update(c)
+        mandatory += automap.load_mandatory(d)
+        keys += automap.load_keys(d)
+        logical.update(automap.load_names(d))
+        table_names.update(automap.load_table_names(d))
+    return tables, (datatypes, (), links, codes, mandatory, keys, logical, table_names)
+
+
+# ---- disguises -----------------------------------------------------------------------------
+
+def short_forms():
+    """{word: [(short form, times seen)]} from NameGuess, by position: no matcher decides what is an abbreviation."""
+    seen = collections.defaultdict(collections.Counter)
+    for path in sorted(NAMEGUESS.glob("eval_*.json")):
+        for item in json.load(open(path, encoding="utf-8")):
+            for technical, label in zip(item["technical_name"], item["gt_label"]):
+                tokens, words = _name(technical).split(), _name(label).split()
+                if len(tokens) == len(words):
+                    for t, w in zip(tokens, words):
+                        if t != w and w.isalpha() and t.isalnum():
+                            seen[w][t] += 1
+    return {w: [(t, n) for t, n in c.items() if n >= MIN_SEEN] for w, c in seen.items() if any(n >= MIN_SEEN for n in c.values())}
+
+
+def renamers(logical):
+    """{kind: rename(table, column, position, rng) -> header} for the disguises there is data for."""
+    out = {"legacy": lambda t, c, i, rng: automap._mangle(c, rng),
+           "meaningless": lambda t, c, i, rng: "x" + "".join(rng.choices("qzjkvw", k=4)),  # no target word starts with x
+           "numbered": lambda t, c, i, rng: f"field_{i + 1}"}
+    forms = short_forms()
+    if forms:
+        def nameguess(t, c, i, rng):
+            words = _name(logical.get(f"{t}.{c}") or c).split()  # shortened from the full words, where the dictionary gives them
+            pick = lambda w: rng.choices(*zip(*forms[w]))[0] if w in forms else w
+            return "_".join(pick(w) for w in words)
+        out["nameguess"] = nameguess
+    if RENAMES.exists():
+        r = pd.read_csv(RENAMES, dtype=str).fillna("")
+        given = {(t, c): n for t, c, n in zip(r["table"], r["column"], r["renamed"]) if n.strip()}
+        out["renamed"] = lambda t, c, i, rng: given.get((t, c), c)
+    return out
+
+
+def harder(src, table, links, codes, rng):
+    """The same data written as another system might: codes as their labels, numbers with thousands separators."""
+    out = src.copy()
+    for original, c in zip(table.columns, src.columns):
+        s, how = out[c].astype(str), rng.random()
+        code_list = codes.get(links.get(original))
+        if code_list and how < 0.5:
+            out[c] = s.map(lambda v: code_list.get(v, v))
+        elif how < 0.5 and s.str.fullmatch(r"\d{4,}(\.\d+)?").mean() > 0.5:
+            out[c] = s.map(lambda v: f"{float(v):,.2f}" if v.replace(".", "", 1).isdigit() else v)
+    return out
+
+
+def disguised(tables, seed, rename, values, links, codes):
+    """automap.simulate, with the headers renamed by `rename`: (train, [(table, source, truth)])."""
+    train, sources = automap.simulate(tables, seed)
+    rng, out = random.Random(seed), []
+    for (t, df), (src, truth) in zip(tables.items(), sources):
+        new = []
+        for i, (c, old) in enumerate(zip(df.columns, src.columns)):  # simulate keeps the table's column order
+            name = rename(t, c, i, rng)
+            while name in new:
+                name += "_2"
+            new.append(name)
+        truth = {n: truth[old] for n, old in zip(new, src.columns)}
+        src = src.set_axis(new, axis=1)
+        if values == "harder":
+            src = harder(src, df.rename(columns=lambda c: f"{t}.{c}"), links, codes, rng)
+        out.append((t, src, truth))
+    return train, out
+
+
+# ---- scoring -------------------------------------------------------------------------------
+
+def score(mapper, src, truth, **tags):
+    """One record per source column: the right target's rank, the top score, whether and how it was placed."""
+    plan = planner.plan(mapper, src, LOG, "bench")
+    placed = {c: a["target"] for a in plan["assignments"] if a["sources"] for c in a["sources"]}
+    of = collections.defaultdict(dict)
+    for t, ranked in plan["ranking"].items():
+        for r in ranked:
+            of[r["source"]][t] = r["score"]
+    rows = []
+    for c, want in truth.items():
+        order = sorted(of[c], key=lambda t: -of[c][t])
+        rows.append({**tags, "column": c, "matchable": want is not None, "top": max(of[c].values(), default=0.0),
+                     "rank": order.index(want) + 1 if want in order else np.inf,
+                     "placed": c in placed, "right": want is not None and placed.get(c) == want})
+    return rows
+
+
+def prf(d):
+    placed, n, right = d.placed.sum(), d.matchable.sum(), d.right.sum()
+    p, r = right / max(placed, 1), right / max(n, 1)
+    return p, r, 2 * p * r / max(p + r, 1e-9)
+
+
+def summary(d, draws=1000):
+    """The figures of one set; the interval of F1 from resampling whole tables (columns of a table are not independent)."""
+    from sklearn.metrics import roc_auc_score
+    p, r, f1 = prf(d)
+    by_table, rng = [g for _, g in d.groupby("table")], np.random.default_rng(0)
+    f1s = [prf(pd.concat([by_table[i] for i in rng.integers(len(by_table), size=len(by_table))]))[2] for _ in range(draws)] if len(by_table) > 1 else [f1]
+    m, hidden = d[d.matchable], d[~d.matchable]
+    return {"columns": len(d), "with a target": len(m), "right": int(d.right.sum()), "placed": int(d.placed.sum()),
+            "precision": p, "recall": r, "f1": f1,
+            "f1 low": float(np.percentile(f1s, 2.5)) if len(by_table) > 1 else np.nan,  # one table: nothing to resample
+            "f1 high": float(np.percentile(f1s, 97.5)) if len(by_table) > 1 else np.nan,
+            "recall@1": float((m["rank"] == 1).mean()), "recall@3": float((m["rank"] <= 3).mean()), "mrr": float((1 / m["rank"]).mean()),
+            "auroc": float(roc_auc_score(d.matchable, d.top)) if 0 < len(hidden) < len(d) else np.nan,
+            "no target, left unplaced": float((~hidden.placed).mean()) if len(hidden) else np.nan}
+
+
+def ablation(mapper, src, truth, **tags):
+    """One record per (source column that has a target, combination of signals): the right target's rank
+    with only those signals counted. The matcher's ranking, before the planner."""
+    read, _ = planner.read(src, getattr(mapper, "profiles", {}))
+    classes, rows = list(mapper.name_model.classes), []
+    for col, votes, name, labels, field, table in mapper.signals(read):
+        if truth.get(col) is None:
+            continue
+        zero = np.zeros(len(classes))
+        for on in itertools.product((True, False), repeat=len(SIGNALS)):
+            use = dict(zip(SIGNALS, on))
+            if (not use["field"] and field is None) or (not use["table"] and table is None):
+                continue  # switching off a term that is not there is the same run again
+            _, total = article_model.score(votes if use["votes"] else zero, name if use["name"] else zero, labels if use["labels"] else zero,
+                                           field if use["field"] else None, table if use["table"] else None)
+            mine = total[classes.index(truth[col])]
+            # a tie is no answer: the right target shares the places of everything that scores the same
+            better = (total > mine).sum() + ((total == mine).sum() - 1) / 2
+            rows.append({**tags, "signals": " + ".join(s for s in SIGNALS if use[s] and not (s == "field" and field is None) and not (s == "table" and table is None)) or "none",
+                         "rank": better + 1})
+    return rows
+
+
+# ---- the sets ------------------------------------------------------------------------------
+
+def simulated(tables, fit_args, kinds, seeds, with_ablation=True):
+    datatypes, _, links, codes, *_ = fit_args
+    rename, records, parts = renamers(fit_args[6]), [], []
+    for seed in seeds:
+        train, _ = automap.simulate(tables, seed)
+        mappers = {t: article_model.ArticleMapper().fit({t: df}, *fit_args) for t, df in train.items()}
+        runs = [(k, "legacy") for k in kinds if k in rename] + ([("legacy", "harder")] if "harder values" in kinds else [])
+        for kind, values in runs:
+            _, sources = disguised(tables, seed, rename[kind], values, links, codes)
+            label = "harder values" if values == "harder" else kind
+            for t, src, truth in sources:
+                records += score(mappers[t], src, truth, set=label, seed=seed, table=t)
+                if with_ablation and seed == seeds[0]:
+                    parts += ablation(mappers[t], src, truth, set=label)
+            print(f"  seed {seed}: {label} done", flush=True)
+    return pd.DataFrame(records), pd.DataFrame(parts)
+
+
+FACILITY = {"facility_id": "fac_ref", "customer_id": "cust_no", "facility_type": "fac_type", "currency": "ccy",
+            "commitment_amount": "commit_amt", "utilized_amount": "drawn_amt", "available_amount": "undrawn_amt",
+            "signing_date": "sign_dt", "effective_date": "eff_dt", "maturity_date": "mat_dt", "margin_bps": "margin",
+            "agent_bank": "agent", "syndicated_flag": "synd", "status": "state"}  # hand-abbreviated, as in article_model.demo
+
+
+def real(mappers):
+    """[(set, table, source, truth)]: the files of bench/truth.csv, and the facility file with hand-abbreviated headers."""
+    fac = automap.synthetic(coded=False, seed=7)["facility"][list(FACILITY)].rename(columns=FACILITY).head(60)
+    out = [("facility file", "facility", fac, {h: f"facility.{c}" for c, h in FACILITY.items()})]
+    t = pd.read_csv(TRUTH, dtype=str).fillna("")
+    for (file, table), g in t.groupby(["file", "table"], sort=False):
+        src = pd.read_csv(file, dtype=str, keep_default_na=False)
+        out.append((Path(file).stem, table, src, {c: f"{table}.{x}" if x else None for c, x in zip(g.source_column, g.target)}))
+    return out
+
+
+def context(src, mappers):
+    """What the API tells the matcher about a file: its dictionary's logical names and the table terms (api/main._source)."""
+    known = automap.dictionaries()
+    chosen = max(known, key=lambda o: len(set(known[o]["names"]) & set(src.columns)), default="")
+    if not chosen or len(set(known[chosen]["names"]) & set(src.columns)) < 0.8 * len(src.columns):
+        return None
+    return {"columns": {c: n for c, n in known[chosen]["names"].items() if n},
+            "tables": names.table_terms(known[chosen]["name"], {t: getattr(m, "table_name", "") for t, m in mappers.items()})}
+
+
+def real_sets(tables, fit_args):
+    import glossary
+    mappers = article_model.fit_tables(tables, *fit_args)
+    shipped = {s: f for s, (f, _) in automap.glossary_file().items()}
+    pairs = [(c, n) for p in sorted(Path("targets").glob("*/datatypes.csv")) for d in [pd.read_csv(p, dtype=str).fillna("")]
+             if "name" in d for c, n in zip(d["column"], d["name"]) if n.strip()]
+    glossaries = {"as shipped": shipped, "mined from the target dictionaries only": {s: f for s, (f, _) in glossary.mine(pairs).items()}, "none": {}}
+    records, parts = [], []
+    for label, entries in glossaries.items():
+        automap.set_glossary(entries)
+        for name, table, src, truth in real(mappers):
+            names.CONTEXT.set(context(src, mappers))
+            records += score(mappers[table], src, truth, set=name, glossary=label, table=table)
+            if label == "as shipped":
+                parts += ablation(mappers[table], src, truth, set=name)
+            names.CONTEXT.set(None)
+    automap.set_glossary(shipped)
+    return pd.DataFrame(records), pd.DataFrame(parts)
+
+
+# ---- output --------------------------------------------------------------------------------
+
+def show(title, rows):
+    print(f"\n{title}")
+    frame = pd.DataFrame(rows).T if isinstance(rows, dict) else rows
+    print(frame.to_string(float_format=lambda x: f"{x:.3f}"))
+
+
+def report(records, by):
+    return {key if isinstance(key, str) else " / ".join(key): summary(g) for key, g in records.groupby(by, sort=False)}
+
+
+def renames():
+    """Ask the language model for another name of every target column; print bench/renames.csv."""
+    import describe
+    tables, fit_args = targets()
+    logical, table_names = fit_args[6], fit_args[7]
+    system = ("You name the columns of a bank's legacy core system. For each field given, write the column name such a system would "
+              "use for the same thing: other words where bankers use another term, shortened the way legacy systems shorten names. "
+              "Do not repeat the given name. Answer in JSON: {\"names\": [one name per field, in the same order]}.")
+    print("table,column,renamed")
+    for t, df in tables.items():
+        cols = list(df.columns)
+        fields = "\n".join(f"{i}. {c}" + (f" ({logical[f'{t}.{c}']})" if logical.get(f"{t}.{c}") else "") for i, c in enumerate(cols, 1))
+        ask = [{"role": "system", "content": system},
+               {"role": "user", "content": f"Table: {t}" + (f" ({table_names[t]})" if table_names.get(t) else "") + f"\nFields:\n{fields}"}]
+        shape = {"type": "object", "required": ["names"], "additionalProperties": False,
+                 "properties": {"names": {"type": "array", "items": {"type": "string"}, "minItems": len(cols), "maxItems": len(cols)}}}
+        got = json.loads(describe.chat(ask, shape, max_tokens=16 * len(cols) + 40), strict=False)["names"]
+        for c, n in zip(cols, got):
+            print(f"{t},{c},{_name(n).replace(' ', '_')}", flush=True)
+
+
+def main(argv):
+    if "--renames" in argv:
+        return renames()
+    quick = "--quick" in argv
+    tables, fit_args = targets()
+    kinds = ["legacy", "meaningless"] if quick else ["legacy", "meaningless", "numbered", "nameguess", "renamed", "harder values"]
+    records, parts = simulated(tables, fit_args, kinds, SEEDS[:1] if quick else SEEDS, with_ablation=not quick)
+    sets = report(records, "set")
+    show(f"Simulated sources, {len(tables)} tables, seeds {SEEDS[:1] if quick else SEEDS}", sets)
+    if quick:
+        low = {k: round(sets[k]["f1"], 3) for k, v in FLOOR.items() if sets[k]["f1"] < v}
+        assert not low, f"under the floor {FLOOR}: {low}"
+        return
+    show("Simulated sources by table, legacy disguise (F1)", pd.Series({t: prf(g)[2] for t, g in records[records.set == "legacy"].groupby("table")}).to_frame("f1"))
+    real_records, real_parts = real_sets(tables, fit_args)
+    show(f"Real files (logical-name terms {'on' if names.EMBED_URL else 'off: LIQ_EMBED_URL is not set'})", report(real_records, ["set", "glossary"]))
+    for title, p in (("simulated, seed 0, every disguise", parts), *((f"real: {s}", g) for s, g in real_parts.groupby("set", sort=False))):
+        table = p.groupby("signals")["rank"].agg(**{"recall@1": lambda r: (r == 1).mean(), "mrr": lambda r: (1 / r).mean(), "columns": "size"})
+        show(f"Signals counted, matcher's ranking ({title})", table.sort_values("recall@1", ascending=False))
+        if p.set.nunique() > 1:
+            show("... recall@1 by disguise", p.assign(hit=p["rank"] == 1).pivot_table(index="signals", columns="set", values="hit", aggfunc="mean", sort=False))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

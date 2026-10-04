@@ -22,3 +22,6 @@ deploy/oci/target/
 /model/
 
 .vercel
+
+# Benchmark data downloaded on demand (bench.py says from where)
+/bench_data/

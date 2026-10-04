@@ -89,6 +89,19 @@ structures = sa.Table(
     sa.CheckConstraint("status in ('pending', 'approved', 'rejected')"),
 )
 
+# What the app suggested for a table when a file was saved, beside what the reviewer saved: the
+# labels a later measurement needs (was the suggestion kept?), and which training run made it.
+shown_plans = sa.Table(
+    "shown_plans", metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("upload_id", sa.ForeignKey("uploads.id"), nullable=False),
+    sa.Column("source_system", sa.Text, nullable=False),
+    sa.Column("table_name", sa.Text, nullable=False),
+    sa.Column("model_run", sa.Text, nullable=False, server_default=""),
+    sa.Column("plan", sa.Text, nullable=False),  # JSON {"shown": [assignments], "unused": [columns], "saved": [assignments], "not_migrated": [columns]}
+    sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+)
+
 # An admin's changes to the glossary, on top of the repository's glossary.csv: a short form with its
 # full words, or with nothing, which takes a file entry out of use.
 glossary = sa.Table(
@@ -165,6 +178,21 @@ def add_mappings(rows, upload=None):
     return new
 
 
+def add_shown(upload, source_system, table, model_run, plan):
+    """Keep what was suggested and what was saved for one table of one file. upload: (filename, raw bytes)."""
+    with get_engine().begin() as conn:
+        conn.execute(sa.insert(shown_plans).values(upload_id=_upload_id(conn, upload), source_system=source_system,
+                                                   table_name=table, model_run=model_run, plan=json.dumps(plan)))
+
+
+def shown():
+    """Every kept suggestion, oldest first: [{"source_system", "table", "model_run", "file", "plan"}]."""
+    q = (sa.select(shown_plans.c.source_system, shown_plans.c.table_name, shown_plans.c.model_run, uploads.c.filename, shown_plans.c.plan)
+         .join(uploads).order_by(shown_plans.c.id))
+    with get_engine().connect() as conn:
+        return [{"source_system": s, "table": t, "model_run": r, "file": f, "plan": json.loads(p)} for s, t, r, f, p in conn.execute(q).tuples()]
+
+
 def set_status(ids, status):
     if ids:
         with get_engine().begin() as conn:
@@ -176,6 +204,8 @@ def _drop_orphans(conn, files):
     files = {f for f in files if f is not None}
     still_used = {u for t in (mappings, structures) for u in conn.execute(sa.select(t.c.upload_id).where(t.c.upload_id.in_(files))).scalars()}
     orphans = files - still_used
+    if orphans:
+        conn.execute(sa.delete(shown_plans).where(shown_plans.c.upload_id.in_(orphans)))
     return conn.execute(sa.delete(uploads).where(uploads.c.id.in_(orphans))).rowcount if orphans else 0
 
 
@@ -361,6 +391,7 @@ def delete_source_systems(systems):
                  for u in conn.execute(sa.select(t.c.upload_id).where(t.c.source_system.in_(systems))).scalars()}
         gone = {name: conn.execute(sa.delete(t).where(t.c.source_system.in_(systems))).rowcount
                 for name, t in (("mappings", mappings), ("code_values", value_mappings), ("table_choices", structures))}
+        conn.execute(sa.delete(shown_plans).where(shown_plans.c.source_system.in_(systems)))
         gone["files"] = _drop_orphans(conn, files)
     return gone
 

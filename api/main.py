@@ -2,6 +2,7 @@
 
   uvicorn api.main:app --port 8070      (from the repo root; also serves a built web/dist at http://localhost:8070)
 """
+import hashlib
 import hmac
 import io
 import json
@@ -64,6 +65,11 @@ def _train():
             into.update(part) if isinstance(into, dict) else into.extend(part)
     field_names, table_names = _target_names()
     mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, field_names, table_names)
+    # which training this is: when, and a mark of the glossary and the names it was trained with
+    told = json.dumps([sorted(automap._glossary.items()), sorted(field_names.items()), sorted(table_names.items())])
+    run = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{hashlib.sha256(told.encode()).hexdigest()[:8]}"
+    for m in mappers.values():
+        m.run = run
     article_model.save_tables(mappers, MODEL_DIR)
     return mappers
 
@@ -102,6 +108,11 @@ def get_mappers():
             _mappers = article_model.load_tables(MODEL_DIR) or _train()
             _sources = _source_names()
         return _mappers
+
+
+def _run():
+    """The training run the models in use came from; empty for models saved before runs were marked."""
+    return next((getattr(m, "run", "") for m in get_mappers().values()), "")
 
 
 def get_mapper(table):
@@ -205,7 +216,7 @@ class Decision(Ids):
 @app.get("/api/v1/health")
 def health():
     return {"status": "ok", "tables": len(get_mappers()), "writes": ALLOW_WRITES, "admin": bool(ADMIN_PASSWORD), "describe": bool(describe.LLM_URL),
-            "logical_names": bool(names.EMBED_URL)}
+            "logical_names": bool(names.EMBED_URL), "model_run": _run()}
 
 
 @app.get("/api/v1/rules")
@@ -619,7 +630,8 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
     filename = file.filename or "upload.csv"
     counts = {"added": 0, "auto_approved": 0, "pending": 0, "values_added": 0}
     if chosen:
-        suggested = {planner.key(a): a for a in _plan(job, jobs, src, db.load_log(), system)[0]["assignments"]}
+        shown = _plan(job, jobs, src, db.load_log(), system)[0]
+        suggested = {planner.key(a): a for a in shown["assignments"]}
         threshold = _threshold(table)
         rows = []
         for a in chosen:
@@ -631,6 +643,10 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
                          "status": "auto_approved" if auto else "pending", "confidence": s["confidence"] if s else None})
         new = db.add_mappings(pd.DataFrame(rows), upload=(filename, raw))
         counts.update(added=len(new), auto_approved=int((new.status == "auto_approved").sum()), pending=int((new.status == "pending").sum()))
+        keep = lambda a: {k: a[k] for k in ("target", "rule", "sources", "params", "confidence", "basis") if k in a}
+        db.add_shown((filename, raw), system, table, _run(),
+                     {"shown": [keep(a) for a in shown["assignments"]], "unused": shown["unused"],
+                      "saved": [keep(a) for a in chosen], "not_migrated": left_out})
     if values:
         rows = pd.DataFrame([(system, name, sv, tv) for _, name, sv, tv in values],
                             columns=["source_system", "code_name", "source_value", "target_value"])

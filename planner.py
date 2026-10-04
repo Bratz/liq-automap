@@ -150,6 +150,19 @@ def _reformat(source_values, target_profile, coded, style):
     return None
 
 
+def read(src, profiles):
+    """(the file with dates and numbers written as the target writes them, {column: the style it was read from or None}).
+    Scoring is done on these values; the file itself keeps what it holds."""
+    formats = [p["date_format"] for p in profiles.values() if p.get("date", 0) >= 0.9 and p.get("date_format")]
+    table_dates = max(set(formats), key=formats.count) if formats else ISO  # how most of the table's date columns are written
+    styles = {c: _style(src[c], table_dates) for c in src.columns}
+    out = src.copy()
+    for c, style in styles.items():
+        if style:
+            out[c] = rules.apply(style[0], [src[c]], style[1])[0]
+    return out, styles
+
+
 def _basis(row):
     """automap.suggest's one-sided flags, for a (source, target) pair taken from match()."""
     if row["evidence"] < automap.VALUES_DISAGREE:
@@ -168,15 +181,7 @@ def plan(mapper, src, log, source_system=""):
                 "unused": list(src.columns), "ranking": {t: [] for t in targets}}
     log = log[log.target.isin(targets)] if len(log) else log
     by_name = {_name(c): c for c in src.columns}
-    # Scoring is done on the values as the target would write them; `src` keeps what the file holds.
-    formats = [p["date_format"] for p in profiles.values() if p.get("date", 0) >= 0.9 and p.get("date_format")]
-    table_dates = max(set(formats), key=formats.count) if formats else ISO  # how most of the table's date columns are written
-    styles = {c: _style(src[c], table_dates) for c in src.columns}
-    read = src.copy()
-    for c, style in styles.items():
-        if style:
-            read[c] = rules.apply(style[0], [src[c]], style[1])[0]
-    raw, src = src, read
+    raw, (src, styles) = src, read(src, profiles)
     ranked = mapper.match(src, k=len(targets))                     # every (source, target) pair, scored
     pair = {(r["source_column"], r["target"]): r for r in ranked.to_dict("records")}
     score = {k: float(r["score"]) for k, r in pair.items()}

@@ -1,0 +1,34 @@
+# ============================================================================
+# Write bench/renames.csv, run by hand (Actions → Bench: rename target columns → Run workflow).
+# The bench (bench.py) needs every target column named as another system might name it, by something
+# that knows nothing of the app's matcher: the language model on the VM is asked, table by table.
+# The lines are printed between RENAMES-BEGIN and RENAMES-END; copy them into bench/renames.csv.
+# Nothing on the site changes. The rule builder waits while this runs (one answer at a time).
+# ============================================================================
+name: "Bench: rename target columns"
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  renames:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: SSH into VM and ask the model
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          command_timeout: 55m
+          script: |
+            set -e
+            cd ~/liq-automap/deploy/oci
+            echo RENAMES-BEGIN
+            sudo docker compose exec -T liq-api python - --renames < ../../bench.py 2>/dev/null
+            echo RENAMES-END

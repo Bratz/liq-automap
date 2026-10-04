@@ -86,6 +86,16 @@ class CharModel:
         return np.bincount(probs.argmax(axis=1), minlength=probs.shape[1]) / len(values)
 
 
+def score(votes, name, labels, field=None, table=None):
+    """(evidence, score) over the targets, from what each signal says about one source column.
+    votes, name, labels: arrays over the targets; field, table: as names.combine takes them."""
+    # The more of the column is labels of some code list, the less the vote counts: the value
+    # network was trained on code numbers and votes confidently and wrongly on ACTIVE or USD.
+    evidence = (1 - labels.max()) * votes + labels
+    w = W_HEADER * name.max()
+    return evidence, names.combine((1 - w) * evidence + w * name, field, table)
+
+
 class ArticleMapper:
     def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None):
         """tables: {table_name: DataFrame of target data}.
@@ -138,10 +148,9 @@ class ArticleMapper:
         share = {name: codemap.coverage(values, entries) for name, entries in self.codes.items()}
         return np.array([share.get(self.code_of.get(t), 0.0) for t in self.name_model.classes])
 
-    def match(self, src, k=3):
-        """One row per (source column, rank), sorted best first."""
+    def signals(self, src):
+        """Per source column: (column, votes, name, labels, field, table), what score() takes."""
         classes = self.name_model.classes
-        rows = []
         # the logical names: of this file's columns (what the request knows) against this table's (as trained)
         known, field, table = names.CONTEXT.get(), None, None
         if known:
@@ -152,19 +161,22 @@ class ArticleMapper:
             v = _clean(src[col])
             v = list(v.sample(min(len(v), PREDICT_VALUES), random_state=0))
             votes = self.name_model.votes(v)
-            name = self._header_scores(col)
-            labels = self._code_evidence(v)
-            # The more of the column is labels of some code list, the less the vote counts: the value
-            # network was trained on code numbers and votes confidently and wrongly on ACTIVE or USD.
-            evidence = (1 - labels.max()) * votes + labels
-            w = W_HEADER * name.max()
-            score = names.combine((1 - w) * evidence + w * name, None if field is None else field[i], table)
-            for rank, j in enumerate(np.argsort(-score)[:k], 1):
+            yield col, votes, self._header_scores(col), self._code_evidence(v), None if field is None else field[i], table
+
+    def match(self, src, k=3):
+        """One row per (source column, rank), sorted best first."""
+        classes = self.name_model.classes
+        rows = []
+        for col, votes, name, labels, mine, table in self.signals(src):
+            evidence, total = score(votes, name, labels, mine, table)
+            for rank, j in enumerate(np.argsort(-total)[:k], 1):
                 rows.append({
                     "source_column": col, "rank": rank,
-                    "target": classes[j], "score": round(float(score[j]), 3),
+                    "target": classes[j], "score": round(float(total[j]), 3),
                     "votes": round(float(votes[j]), 2), "name": round(float(name[j]), 2),
                     "labels": round(float(labels[j]), 2), "evidence": round(float(evidence[j]), 2),
+                    # the two logical-name terms as they went into the score; NaN = left out
+                    "field": np.nan if mine is None else float(mine[j]), "table": np.nan if table is None else float(table),
                 })
         return pd.DataFrame(rows)
 
