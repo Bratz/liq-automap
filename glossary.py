@@ -54,7 +54,7 @@ def dictionaries():
     pairs = []
     for path in [*sorted(Path("targets").glob("*/datatypes.csv")), *sorted(Path("dictionaries").glob("*.csv"))]:
         d = pd.read_csv(path, dtype=str).fillna("")
-        if "name" in d:
+        if "name" in d and "column" in d:
             pairs += [(c, n) for c, n in zip(d["column"], d["name"]) if n.strip()]
     return pairs
 

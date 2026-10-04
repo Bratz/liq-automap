@@ -157,27 +157,40 @@ def suggest(mapper, src, log, source_system=""):
 
 
 DATATYPES_FILE = "datatypes.csv"
+TABLES_FILE = "tables.csv"
 CODES_FILE = "codes.csv"
 
 
+OBJECTS_FILE = "objects.csv"  # in dictionaries/: object,name - what each source object is called in words
+
+
 @lru_cache(maxsize=None)
-def _dictionaries():
-    out = []
-    for path in sorted(Path(__file__).with_name("dictionaries").glob("*.csv")):
+def dictionaries():
+    """{source object: {"name": its logical name, "names": {column: logical name or ""}, "key": [columns],
+    "mandatory": [columns]}} from dictionaries/<object>.csv (column, name, key, mandatory)."""
+    folder = Path(__file__).with_name("dictionaries")
+    called = {}
+    if (folder / OBJECTS_FILE).exists():
+        o = pd.read_csv(folder / OBJECTS_FILE, dtype=str).fillna("")
+        called = dict(zip(o["object"], o["name"].str.strip()))
+    out = {}
+    for path in sorted(folder.glob("*.csv")):
         d = pd.read_csv(path, dtype=str).fillna("")
+        if "column" not in d:
+            continue
         flagged = lambda col: [c for c, v in zip(d["column"], d[col]) if v.strip()] if col in d else []
-        out.append({"columns": set(d["column"]), "key": flagged("key"), "mandatory": flagged("mandatory")})
+        out[path.stem] = {"name": called.get(path.stem, ""), "names": dict(zip(d["column"], d["name"].str.strip() if "name" in d else [""] * len(d))),
+                          "key": flagged("key"), "mandatory": flagged("mandatory")}
     return out
 
 
-def source_dictionary(columns):
-    """What the source's own data dictionary (dictionaries/*.csv: column, name, key, mandatory) says
-    about a file with these columns: {"key": [columns], "mandatory": [columns]}. The dictionary that
-    names at least four in five of the file's columns; none does: no key, nothing mandatory."""
-    best = max(_dictionaries(), key=lambda d: len(d["columns"] & set(columns)), default=None)
-    if best and len(best["columns"] & set(columns)) >= 0.8 * len(columns):
-        return best
-    return {"key": [], "mandatory": []}
+def load_table_names(target_dir):
+    """{table: logical name} from the optional tables.csv (table, name) of a target folder."""
+    path = Path(target_dir) / TABLES_FILE
+    if not path.exists():
+        return {}
+    d = pd.read_csv(path, dtype=str).fillna("")
+    return {t.strip(): n.strip() for t, n in zip(d["table"], d["name"]) if n.strip()}
 
 
 def read_source(raw):
@@ -190,7 +203,7 @@ def read_source(raw):
 
 def load_tables(target_dir):
     return {p.stem: pd.read_csv(p, dtype=str) for p in sorted(Path(target_dir).glob("*.csv"))
-            if p.name not in (DATATYPES_FILE, CODES_FILE)}
+            if p.name not in (DATATYPES_FILE, CODES_FILE, TABLES_FILE)}
 
 
 def load_datatypes(target_dir, tables):

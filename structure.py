@@ -29,6 +29,7 @@ EXCLUSIVE = 0.1       # ...and by this much more than in any other table, to cou
 NAMES_TABLE = 0.75    # ...and from which a record-type value is said to name a table (PEN is not payment)
 LEANS = 0.3           # below MATCHED but from here up, a column still goes to the table its name is closest to
 MAX_FILTER_VALUES = 20  # a column with more distinct values than this is not offered as a row filter
+NAMED_TABLE = 0.5       # the table term from which a table counts as the one the source object is named after
 FILTER_REPEATS = 3      # ...nor one whose values do not each cover this many rows on average
 
 
@@ -187,7 +188,7 @@ def filter_values(src, keep=()):
     return out
 
 
-def suggest(mappers, src, approved=()):
+def suggest(mappers, src, approved=(), table_terms=None):
     """What the file seems to feed. One entry per table, most likely first:
     {"table", "suggested", "basis", "matched", "own": [source columns], "filter", "group"}.
     approved: [{"table", "filter", "group"}] already approved for this source system, used as they are
@@ -197,7 +198,9 @@ def suggest(mappers, src, approved=()):
       - at least two columns match two of its columns by name better than they match any other table (shared names
         such as customer_id or currency count for no one); one such column is enough when every
         mandatory column of the table is matched. The key need not be among them: it is often named
-        differently (loan_ref), and the plan or the reviewer finds it."""
+        differently (loan_ref), and the plan or the reviewer finds it;
+      - or one such column, when the table's logical name is the closest of all to the source object's
+        (table_terms: {table: how alike the two logical names are}, from names.table_terms)."""
     columns = list(src.columns)
     sim = similarity(mappers, columns)
     best = {t: s.max(axis=1) if s.size else np.zeros(len(columns)) for t, s in sim.items()}
@@ -224,8 +227,11 @@ def suggest(mappers, src, approved=()):
         own = [c for i, c in enumerate(columns) if best[t][i] >= MATCHED and best[t][i] - others[i] >= EXCLUSIVE]
         complete = all(hit[classes.index(k)] for k in getattr(m, "mandatory", []))
         named = {int(sim[t][columns.index(c)].argmax()) for c in own}  # two columns that name the same target count once
-        likely = len(named) >= 2 or (len(named) == 1 and complete)
-        entry = {"table": t, "suggested": bool(likely), "basis": "column names",
+        terms = table_terms or {}
+        closest = bool(terms) and terms.get(t, 0) >= NAMED_TABLE and terms.get(t, 0) == max(terms.values())
+        by_columns = len(named) >= 2 or (len(named) == 1 and complete)
+        likely = by_columns or (closest and len(named) >= 1)
+        entry = {"table": t, "suggested": bool(likely), "basis": "column names" if by_columns or not likely else "table name",
                  "matched": int(hit.sum()), "own": own, "filter": None, "group": None}
         if t in routes.get("named", {}):
             entry.update(suggested=True, basis="record type", filter={"column": routes["column"], "values": routes["named"][t]})

@@ -97,6 +97,16 @@ glossary = sa.Table(
     sa.Column("full", sa.Text, nullable=False, server_default=""),
 )
 
+# An admin's changes to logical names, on top of the files (datatypes.csv, tables.csv, dictionaries/):
+# side "source" or "target"; column "" = the table's (or source object's) own name.
+logical_names = sa.Table(
+    "logical_names", metadata,
+    sa.Column("side", sa.Text, primary_key=True),
+    sa.Column("table_name", sa.Text, primary_key=True),
+    sa.Column("column_name", sa.Text, primary_key=True),
+    sa.Column("name", sa.Text, nullable=False, server_default=""),
+)
+
 
 @cache
 def get_engine():
@@ -369,3 +379,21 @@ def set_glossary_edit(short, full=None):
         conn.execute(sa.delete(glossary).where(glossary.c.short == short))
         if full is not None:
             conn.execute(sa.insert(glossary).values(short=short, full=full))
+
+
+# ---- logical names -------------------------------------------------------------------------
+
+def name_edits():
+    """{(side, table, column): logical name} as changed by an admin; "" = no name."""
+    t = logical_names
+    with get_engine().connect() as conn:
+        return {(side, table, column): name for side, table, column, name in conn.execute(sa.select(t.c.side, t.c.table_name, t.c.column_name, t.c.name))}
+
+
+def set_name_edit(side, table, column, name=None):
+    """Record an admin's logical name; name=None forgets the edit (back to what the files say)."""
+    t = logical_names
+    with get_engine().begin() as conn:
+        conn.execute(sa.delete(t).where(t.c.side == side, t.c.table_name == table, t.c.column_name == column))
+        if name is not None:
+            conn.execute(sa.insert(t).values(side=side, table_name=table, column_name=column, name=name))

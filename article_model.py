@@ -25,6 +25,7 @@ import pandas as pd
 
 import automap
 import codemap
+import names
 import planner
 from automap import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, _clean, _name, header_similarity
 
@@ -86,12 +87,13 @@ class CharModel:
 
 
 class ArticleMapper:
-    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None):
+    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None):
         """tables: {table_name: DataFrame of target data}.
         datatypes: {"table.column": declared datatype}, for the generated SQL's casts.
         approved: (source_header, target, values) from reviewer-approved mappings, added to the learning.
         code_links: {"table.column": code_name} for coded columns; codes: {code_name: {value: description}}.
-        logical: {"table.column": logical name} from the data dictionary, where it gives one."""
+        logical: {"table.column": logical name} from the data dictionary, where it gives one.
+        table_names: {table: logical name}. Both are kept as they are at training: a change needs retraining."""
         cols = [(f"{t}.{c}", df[c]) for t, df in tables.items() for c in df.columns]
         self.targets = [k for k, _ in cols]
         self.profiles = {k: planner.profile(s) for k, s in cols}  # how each target writes its values: for reformat rules
@@ -100,22 +102,24 @@ class ArticleMapper:
         self.mandatory = [k for k in self.targets if k in set(mandatory) | set(keys)]  # a key cannot be left empty
         self.code_of = {k: n for k, n in (code_links or {}).items() if k in self.targets}
         self.codes = {n: dict((codes or {})[n]) for n in set(self.code_of.values())}
-        values, names = [], []
+        self.logical = {k: n for k, n in (logical or {}).items() if k in self.datatypes and n}
+        self.table_name = (table_names or {}).get(next(iter(tables)), "") if len(tables) == 1 else ""
+        values, labels = [], []
         for key, s in cols:
             v = _clean(s)
             v = list(v.sample(min(len(v), TRAIN_VALUES), random_state=0))
             values += v
-            names += [key] * len(v)
+            labels += [key] * len(v)
         known = [(_name(k.split(".", 1)[1]), k) for k in self.targets]
         known += [(_name(n), k) for k, n in (logical or {}).items() if k in self.datatypes]  # "old bp reference" for OLD_BP_NUM
         for header, target, vals in approved:
             if target in self.datatypes and len(vals):
                 vals = list(pd.Series(vals, dtype=str).sample(min(len(vals), TRAIN_VALUES), random_state=0))
                 values += vals
-                names += [target] * len(vals)
+                labels += [target] * len(vals)
                 if header:  # a plain copy teaches the header too; a split or join only teaches the values
                     known.append((_name(header), target))
-        self.name_model = CharModel().fit(values, names)
+        self.name_model = CharModel().fit(values, labels)
         # header-name model: the names known for each target (its own, plus approved source headers)
         self.known = known
         return self
@@ -138,7 +142,13 @@ class ArticleMapper:
         """One row per (source column, rank), sorted best first."""
         classes = self.name_model.classes
         rows = []
-        for col in src.columns:
+        # the logical names: of this file's columns (what the request knows) against this table's (as trained)
+        known, field, table = names.CONTEXT.get(), None, None
+        if known:
+            mine = getattr(self, "logical", {})
+            field = names.alike([known["columns"].get(c, "") for c in src.columns], [mine.get(t, "") for t in classes])
+            table = known["tables"].get(classes[0].split(".", 1)[0])
+        for i, col in enumerate(src.columns):
             v = _clean(src[col])
             v = list(v.sample(min(len(v), PREDICT_VALUES), random_state=0))
             votes = self.name_model.votes(v)
@@ -148,7 +158,7 @@ class ArticleMapper:
             # network was trained on code numbers and votes confidently and wrongly on ACTIVE or USD.
             evidence = (1 - labels.max()) * votes + labels
             w = W_HEADER * name.max()
-            score = (1 - w) * evidence + w * name
+            score = names.combine((1 - w) * evidence + w * name, None if field is None else field[i], table)
             for rank, j in enumerate(np.argsort(-score)[:k], 1):
                 rows.append({
                     "source_column": col, "rank": rank,
@@ -177,9 +187,9 @@ class ArticleMapper:
         return self
 
 
-def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None):
+def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None):
     """{table: ArticleMapper trained on that table alone}."""
-    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical) for t, df in tables.items()}
+    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical, table_names) for t, df in tables.items()}
 
 
 def save_tables(mappers, path):

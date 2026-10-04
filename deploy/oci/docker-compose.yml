@@ -38,6 +38,7 @@ services:
       LIQ_API_ALLOW_WRITES: ${LIQ_API_ALLOW_WRITES:-0}  # off switch: users save without signing in, and a save stores the uploaded file
       LIQ_ADMIN_PASSWORD: ${LIQ_ADMIN_PASSWORD:-}       # admin sign-in for review and retraining; empty = disabled
       LIQ_LLM_URL: http://liq-llm:8080                  # rules from instructions in words; remove to switch the feature off
+      LIQ_EMBED_URL: http://liq-embed:8080              # logical names are compared by meaning; remove to leave those terms out
       # what the data is about, in one sentence, put first in the model's prompt; set LIQ_LLM_DOMAIN= (empty) in .env for none
       LIQ_LLM_DOMAIN: "${LIQ_LLM_DOMAIN-The source and target are banking systems: customers (also called business partners), accounts, loans, deposits, collateral and the documents held for them.}"
     volumes:
@@ -65,6 +66,20 @@ services:
       - liq_llm:/models
     expose: ["8080"]
     mem_limit: 10g  # the VM has no swap: a runaway model must not take the siblings down with it
+    restart: unless-stopped
+
+  # The embedding model that says how alike two logical names are (names.py). Only liq-api talks to it.
+  # bge-small: about 35 MB on disk (fetched on the first start, kept in the liq_llm volume) and 150 MB of memory.
+  liq-embed:
+    <<: *logging
+    image: ghcr.io/ggml-org/llama.cpp:server
+    command: ["-hf", "CompendiumLabs/bge-small-en-v1.5-gguf:Q8_0", "--embeddings", "--host", "0.0.0.0", "--port", "8080", "-c", "512", "-t", "1"]
+    environment:
+      LLAMA_CACHE: /models
+    volumes:
+      - liq_llm:/models
+    expose: ["8080"]
+    mem_limit: 1g
     restart: unless-stopped
 
 volumes:

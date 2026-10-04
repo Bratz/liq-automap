@@ -58,7 +58,7 @@ def _admin(monkeypatch):
 
 
 def test_health_and_plan():
-    assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 12, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD), "describe": False}
+    assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 12, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD), "describe": False, "logical_names": False}
     loan = next(t for t in client.get("/api/v1/tables").json() if t["table"] == "loan")
     assert loan["targets"] == ["loan." + c for c in LOAN.columns]
     assert "loan.loan_id" in loan["mandatory"] and "loan.booking_branch" not in loan["mandatory"]
@@ -777,3 +777,66 @@ def test_an_extract_with_repeats_blank_mandatory_values_and_mixed_case(monkeypat
     frame = main.automap.read_source(raw)
     built, _ = main.structure.build(main.get_mapper(T), frame, json.loads(job)[0]["assignments"], {f"{T}.DOC_STAT": {"received": "7", "EXPIRED": "3"}})
     assert set(built.DOC_STAT) == {"7", "3"} and list(built.ROW_ID)[-1] == "R0000000000000061"
+
+
+def test_logical_names(monkeypatch):
+    auth = _admin(monkeypatch)
+    T = "IDS_GBP_BP_DOCUMNT"
+    src = pd.read_csv("samples/bancs_document_details.csv", dtype=str, keep_default_na=False)
+    mapper = main.get_mapper(T)
+    best = lambda col: mapper.match(src[[col]], k=1).iloc[0]
+
+    # what there is to edit, and where each name comes from
+    assert client.get("/api/v1/names").status_code == 401
+    listed = client.get("/api/v1/names", headers=auth).json()
+    target = next(t for t in listed["target"] if t["table"] == T)
+    assert (target["name"], target["origin"]) == ("Business Partner Document", "file") and {"column": "DOC_STAT", "name": "Document Status", "origin": "file"} in target["columns"]
+    source = next(o for o in listed["source"] if o["table"] == "source_document_details")
+    assert source["name"] == "Document Details" and {"column": "DCMNT_STAT", "name": "Status", "origin": "file"} in source["columns"]
+    assert next(t for t in listed["target"] if t["table"] == "loan")["name"] == "" and listed["pending"] is False
+
+    # the file is recognised as that source object; the uploader may name another, and an unknown one is ignored
+    found = client.post("/api/v1/suggest", files=_csv(src), data={"source_system": "SYS-N"}).json()
+    assert found["source_object"] == "source_document_details" and {"object": "source_document_details", "name": "Document Details"} in found["source_objects"]
+    assert client.post("/api/v1/suggest", files=_csv(src), data={"source_system": "SYS-N", "source_object": "nope"}).json()["source_object"] == "source_document_details"
+    assert client.post("/api/v1/suggest", files=_csv(SRC), data={"source_system": "SYS-N"}).json()["source_object"] == ""   # no dictionary names these columns
+
+    try:
+        # no embedding server: the terms are left out
+        main._source(src)
+        before = {c: float(best(c).score) for c in ("DMND_DT", "PARTY_ID", "BANK_REFERENCE")}
+        # with one (here: names that share words are alike), a pair whose logical names agree gains,
+        # a column whose logical name fits no target loses, and a column without a logical name is left alone
+        words = sorted({w for n in [*mapper.logical.values(), "Demand Date", "Party Reference"] for w in n.lower().split()})
+        fake = lambda texts: (lambda v: v / main.names.np.linalg.norm(v, axis=1, keepdims=True))(main.names.np.array([[0.05 + t.lower().split().count(w) for w in words] for t in texts]))
+        monkeypatch.setattr(main.names, "EMBED_URL", "http://embed")
+        monkeypatch.setattr(main.names, "embed", fake)
+        main._source(src)
+        after = {c: best(c) for c in before}
+        assert after["DMND_DT"].target == f"{T}.DEMAND_DT" and after["DMND_DT"].score >= before["DMND_DT"]
+        assert after["PARTY_ID"].score < before["PARTY_ID"] and after["BANK_REFERENCE"].score == before["BANK_REFERENCE"]
+
+        # the admin gives a column a logical name: it waits for a retrain, then counts
+        put = lambda **body: client.post("/api/v1/names", json=body, headers=auth)
+        assert client.post("/api/v1/names", json={"side": "source", "table": "source_document_details", "column": "BANK_REFERENCE", "name": "x"}).status_code == 401
+        assert put(side="source", table="source_document_details", column="NOPE", name="x").status_code == 422
+        assert put(side="target", table=T, column="NOPE", name="x").status_code == 422
+        changed = put(side="source", table="source_document_details", column="BANK_REFERENCE", name="  Old BP   Reference ").json()
+        row = next(c for c in changed["source"][0]["columns"] if c["column"] == "BANK_REFERENCE")
+        assert row == {"column": "BANK_REFERENCE", "name": "Old BP Reference", "origin": "admin"} and changed["pending"] is True
+        main._source(src)
+        assert float(best("BANK_REFERENCE").score) == before["BANK_REFERENCE"]                     # not yet
+        assert put(side="target", table=T, column="", name="BP Document").json()["pending"] is True
+        assert client.post("/api/v1/train", headers=auth).status_code == 200
+        assert client.get("/api/v1/names", headers=auth).json()["pending"] is False and main.get_mapper(T).table_name == "BP Document"
+        mapper = main.get_mapper(T)
+        main._source(src)
+        again = best("BANK_REFERENCE")
+        assert again.target == f"{T}.OLD_BP_NUM" and again.score > before["BANK_REFERENCE"]     # "Old BP Reference" on both sides
+    finally:
+        for body in ({"side": "source", "table": "source_document_details", "column": "BANK_REFERENCE"}, {"side": "target", "table": T, "column": ""}):
+            client.post("/api/v1/names", json={**body, "name": None}, headers=auth)
+        main.names.CONTEXT.set(None)
+        main.names._seen.clear()
+        monkeypatch.setattr(main.names, "EMBED_URL", "")
+        client.post("/api/v1/train", headers=auth)                                                 # the names as the files have them again

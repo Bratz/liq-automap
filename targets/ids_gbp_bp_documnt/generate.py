@@ -1,5 +1,5 @@
 """Synthetic target data for the BaNCS table of IDS_GBP_BP_DOCUMNT_V1.0 (BP documents), in the layout
-LIQ_TARGET_DIR expects: the table's CSV, datatypes.csv and codes.csv, written next to this file.
+LIQ_TARGET_DIR expects: the table's CSV, datatypes.csv, codes.csv and tables.csv, written next to this file.
 
 Column names, datatypes, lengths, mandatory flags and code lists are the specification's. The values
 are invented: the specification gives formats only for ROW_ID and the dates (YYYYMMDD).
@@ -14,6 +14,7 @@ from pathlib import Path
 import pandas as pd
 
 TABLE = "IDS_GBP_BP_DOCUMNT"
+TABLE_NAME = "Business Partner Document"  # what the table is called in words
 # (column, datatype, mandatory, code list) in the specification's order, S.No 1 to 23
 COLUMNS = [
     ("ROW_ID", "VARCHAR2(20)", True, ""), ("OU_ID", "VARCHAR2(15)", True, ""), ("OLD_BP_NUM", "VARCHAR2(60)", True, ""),
@@ -94,6 +95,7 @@ if __name__ == "__main__":
     data.to_csv(out / f"{TABLE}.csv", index=False)
     pd.DataFrame([(TABLE, c, d, code, "Y" if must else "", "Y" if c == "ROW_ID" else "", name) for (c, d, must, code), name in zip(COLUMNS, NAMES)],
                  columns=["table", "column", "datatype", "code_name", "mandatory", "key", "name"]).to_csv(out / "datatypes.csv", index=False)
+    pd.DataFrame([(TABLE, TABLE_NAME)], columns=["table", "name"]).to_csv(out / "tables.csv", index=False)
     pd.DataFrame([(name, value, text) for name, entries in CODES.items() for value, text in entries.items()],
                  columns=["code_name", "code_value", "description"]).to_csv(out / "codes.csv", index=False)
     # self-check: the files say what the specification says
