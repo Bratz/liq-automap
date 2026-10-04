@@ -4,7 +4,7 @@ import { valueSuggestions } from "./api";
 import type { RuleCatalogue, TableReport, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
 import {
-  edited, editor, ELSEWHERE, HEADER_ONLY, jobOf, LEVEL_LABEL, levelOf, needsCheck, pct, toneOf, valueLevel, VALUES_ONLY,
+  edited, editor, ELSEWHERE, GENERATED, HEADER_ONLY, jobOf, LEVEL_LABEL, levelOf, needsCheck, pct, toneOf, valueLevel, VALUES_ONLY,
   type Level, type Row, type TableState, type Update,
 } from "./planState";
 import { RULE_GROUPS, SHORT } from "./ruleText";
@@ -26,6 +26,7 @@ type Props = {
   onDownload: (kind: "file" | "sql") => void;
 };
 
+export const GENERATED_TAG: Record<string, string | undefined> = { constant: "constant", sequence: "numbered" }; // rules that read no column
 const LEVEL_TONE: Record<Level, Tone> = { approved: "accent", high: "success", medium: "warning", low: "error" };
 const chip = "inline-flex h-6 items-center gap-1 rounded-full border border-edge px-2 text-caption transition-colors hover:border-accent-500 hover:text-accent-700 dark:hover:text-accent-300";
 const link = "text-caption font-medium text-accent-700 hover:underline dark:text-accent-300";
@@ -118,6 +119,8 @@ export default function TableReview({ state, info, rules, file, system, update, 
         return pick("style", "read as", rules?.number_styles ?? []);
       case "constant":
         return text("value", "value", 16);
+      case "sequence":
+        return <>{text("prefix", "prefix", 4)}{num("width", "digits")}{num("start", "from")}</>;
       default:
         return null;
     }
@@ -196,7 +199,8 @@ export default function TableReview({ state, info, rules, file, system, update, 
         </span>
       );
     const level = levelOf(r);
-    const why = r.basis === ELSEWHERE ? "Approved for another source system" : r.basis === VALUES_ONLY ? "From the values alone" : r.basis === HEADER_ONLY ? "From the name alone" : "";
+    const why = r.basis === ELSEWHERE ? "Approved for another source system" : r.basis === VALUES_ONLY ? "From the values alone"
+      : r.basis === HEADER_ONLY ? "From the name alone" : r.basis === GENERATED ? "Generated: set where it starts" : "";
     return (
       <>
         <Badge tone={LEVEL_TONE[level]} dot>
@@ -316,7 +320,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
               sources={plan.sources.map((s) => ({ name: s.name, used: usedHere.has(s.name) || !loose.has(s.name) }))}
               targets={targets.map((t) => ({
                 id: t, label: column(t), filled: byTarget.has(t), coded: !!codeListOf(t),
-                mandatory: mandatory.has(t), constant: byTarget.get(t)?.rule === "constant",
+                mandatory: mandatory.has(t), generated: GENERATED_TAG[byTarget.get(t)?.rule ?? ""],
               }))}
               links={links}
               onLink={(source, target) => ed.useSource(target, source)}
@@ -359,6 +363,9 @@ export default function TableReview({ state, info, rules, file, system, update, 
                             </select>
                             <Button size="xs" variant="ghost" aria-label={`Fill ${column(t)} with a constant`} onClick={() => ed.fillConstant(t)}>
                               Use a constant
+                            </Button>
+                            <Button size="xs" variant="ghost" aria-label={`Fill ${column(t)} with a running number`} onClick={() => ed.fillSequence(t)}>
+                              Number the rows
                             </Button>
                           </span>
                         </td>

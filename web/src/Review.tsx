@@ -1,10 +1,10 @@
 import { LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getMappings, getSourceSystems, getStructures, getValueMappings,
-  login, retrain, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
+  deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getSourceSystems, getStructures,
+  getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
-import type { Mapping, MappingStatus, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
+import type { GlossaryEntry, Mapping, MappingStatus, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
 
@@ -241,6 +241,94 @@ function Systems({ systems, busy, onDelete }: { systems: SourceSystem[]; busy: b
   );
 }
 
+const ORIGIN: Record<string, { label: string; tone: Tone }> = {
+  mined: { label: "From the dictionaries", tone: "neutral" },
+  guess: { label: "Guess", tone: "warning" },
+  manual: { label: "Added by hand", tone: "neutral" },
+  admin: { label: "Added here", tone: "info" },
+};
+
+/** Short forms and what they stand for: written out before column names are compared. */
+function Glossary({ entries, busy, onSet, onReset }: {
+  entries: GlossaryEntry[]; busy: boolean; onSet: (short: string, full: string) => void; onReset: (short: string) => void;
+}) {
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [short, setShort] = useState("");
+  const [full, setFull] = useState("");
+  const forget = (key: string) => setDraft(({ [key]: _, ...rest }) => rest);
+  return (
+    <section className="card-base">
+      <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+        <h2 className="section-title">Glossary</h2>
+        <Help label="About the glossary">
+          Short forms are written out before column names are compared, so DCMNT_TYPE and DOC_TYPE both read "document type". The
+          entries come from the data dictionaries in the repository; a guess is what was left over in a name and may be wrong. A
+          change here applies to every suggestion at once, with no retraining, and stays until it is reset.
+        </Help>
+        <span className="flex-1" />
+        <form className="flex flex-wrap items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); onSet(short, full); setShort(""); setFull(""); }}>
+          <input type="text" className="control-sm w-24 font-mono" placeholder="short" aria-label="New short form" value={short} onChange={(e) => setShort(e.target.value)} />
+          <input type="text" className="control-sm w-44" placeholder="stands for" aria-label="What the new short form stands for" value={full} onChange={(e) => setFull(e.target.value)} />
+          <Button size="xs" type="submit" disabled={busy || !short.trim() || !full.trim()}>
+            Add
+          </Button>
+        </form>
+      </div>
+      <div className="max-h-96 overflow-auto">
+        <table className="data">
+          <thead>
+            <tr>
+              <th scope="col">Short form</th>
+              <th scope="col">Stands for</th>
+              <th scope="col">Origin</th>
+              <th scope="col" />
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((e) => {
+              const text = draft[e.short] ?? e.full;
+              return (
+                <tr key={e.short} className={e.full ? undefined : "opacity-60"}>
+                  <td data-label="Short form" className="ident font-medium">{e.short}</td>
+                  <td data-label="Stands for">
+                    <input type="text" className="control-sm w-56" aria-label={`What ${e.short} stands for`} placeholder="switched off" value={text}
+                           onChange={(ev) => setDraft({ ...draft, [e.short]: ev.target.value })} />
+                  </td>
+                  <td data-label="Origin">
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <Badge tone={ORIGIN[e.origin]?.tone ?? "neutral"}>{ORIGIN[e.origin]?.label ?? e.origin}</Badge>
+                      {e.edited && e.origin !== "admin" && <Badge tone="info">{e.full ? "Changed" : "Switched off"}</Badge>}
+                    </span>
+                  </td>
+                  <td>
+                    <div className="flex items-center justify-end gap-1">
+                      {text.trim() !== e.full && (
+                        <Button size="xs" variant="primary" disabled={busy} onClick={() => { onSet(e.short, text); forget(e.short); }}>
+                          Save
+                        </Button>
+                      )}
+                      {e.full && (
+                        <Button size="xs" variant="ghost" disabled={busy} aria-label={`Switch off ${e.short}`} onClick={() => { onSet(e.short, ""); forget(e.short); }}>
+                          Switch off
+                        </Button>
+                      )}
+                      {e.edited && (
+                        <Button size="xs" variant="ghost" disabled={busy} aria-label={`Reset ${e.short}`} onClick={() => { onReset(e.short); forget(e.short); }}>
+                          {e.origin === "admin" ? "Remove" : "Reset"}
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 /** Per table: the confidence from which an unchanged suggestion is approved on save. */
 function Thresholds({ tables, busy, onSet }: { tables: TargetTable[]; busy: boolean; onSet: (table: string, value: number | null) => void }) {
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -290,6 +378,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [values, setValues] = useState<ValueMapping[]>([]);
   const [shapes, setShapes] = useState<StoredStructure[]>([]);
   const [systems, setSystems] = useState<SourceSystem[]>([]);
+  const [glossary, setGlossary] = useState<GlossaryEntry[]>([]);
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
 
@@ -306,6 +395,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     getValueMappings(token).then(setValues).catch(fail);
     getStructures(token).then(setShapes).catch(fail);
     getSourceSystems().then(setSystems).catch(fail);
+    getGlossary(token).then(setGlossary).catch(fail);
   };
   useEffect(() => {
     if (token && visible) load();
@@ -470,6 +560,22 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           });
           if (deleted) train(); // so the model forgets what it learned from them
         }}
+      />
+      <Glossary
+        entries={glossary}
+        busy={busy}
+        onSet={(short, full) =>
+          void act(async () => {
+            setGlossary(await setGlossaryEntry(token, short, full));
+            return full.trim() ? `${short} now stands for ${full.trim()}.` : `${short} is switched off.`;
+          })
+        }
+        onReset={(short) =>
+          void act(async () => {
+            setGlossary(await resetGlossaryEntry(token, short));
+            return `${short} is back to what the repository's glossary says.`;
+          })
+        }
       />
       <Thresholds
         tables={tables}

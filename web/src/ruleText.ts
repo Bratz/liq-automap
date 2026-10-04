@@ -16,7 +16,7 @@ export const RULE_GROUPS: { label: string; rules: [string, string][] }[] = [
   },
   { label: "Join", rules: [["join", "Join columns"]] },
   { label: "Format", rules: [["date", "Date format"], ["number", "Number format"]] },
-  { label: "No source column", rules: [["constant", "Constant value"]] },
+  { label: "No source column", rules: [["constant", "Constant value"], ["sequence", "Running number"]] },
 ];
 const LABEL = Object.fromEntries(RULE_GROUPS.flatMap((g) => g.rules));
 
@@ -29,6 +29,7 @@ export const DEFAULT_PARAMS: Record<string, Params> = {
   date: { format: "DD/MM/YYYY" },
   number: { style: "1,234.56" },
   constant: { value: "" },
+  sequence: { prefix: "", width: 10, start: 1 },
 };
 
 /** A few words for a line in the picture; nothing for a plain copy. */
@@ -48,6 +49,10 @@ export function describe(a: Pick<Assignment, "rule" | "sources" | "params">): st
       return from;
     case "constant":
       return `the constant ${quote(p.value ?? "")} on every row`;
+    case "sequence":
+      return `a running number from ${p.prefix ?? ""}${String(p.start ?? 1).padStart(Number(p.width ?? 1), "0")}`;
+    case "skip":
+      return `${from} is not migrated`;
     case "join":
       return `${from}, joined with ${quote(p.separator ?? " ")}`;
     case "split_part":

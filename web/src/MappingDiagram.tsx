@@ -4,7 +4,7 @@ export type Tone = "good" | "warn" | "bad" | "info";
 export type DiagramLink = { source: string; target: string; tone: Tone; label: string };
 type Props = {
   sources: { name: string; used: boolean }[];
-  targets: { id: string; label: string; filled: boolean; coded: boolean; mandatory?: boolean; constant?: boolean }[];
+  targets: { id: string; label: string; filled: boolean; coded: boolean; mandatory?: boolean; generated?: string }[]; // generated: "constant", "number"
   links: DiagramLink[];
   onLink?: (source: string, target: string) => void; // absent = a read-only picture
   onOpen?: (target: string) => void; // a target was chosen with nothing picked up: show its details
@@ -129,7 +129,7 @@ export default function MappingDiagram({ sources, targets, links, onLink, onOpen
               >
                 <span className="text">{t.label}</span>
                 {t.coded && <span className={TAGS.plain}>code</span>}
-                {t.constant && <span className={TAGS.plain}>constant</span>}
+                {t.generated && <span className={TAGS.plain}>{t.generated}</span>}
                 {!t.filled && (t.mandatory ? <span className={TAGS.bad}>required</span> : <span className={TAGS.quiet}>not filled</span>)}
               </button>
             </li>

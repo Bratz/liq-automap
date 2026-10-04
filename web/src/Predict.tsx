@@ -1,15 +1,15 @@
-import { Download, FileSpreadsheet, Save, Search, Table2, Upload, Wand2 } from "lucide-react";
+import { Download, FileSpreadsheet, Save, Search, Table2, Upload, Wand2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { check, exportFile, getPlan, saveMappings, sqlFile, suggestTables } from "./api";
 import type { Check, Group, Numbered, RuleCatalogue, Structure, Suggestion, TableJob, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
 import {
-  APPROVED, canonical, edited, editor, jobOf, needsCheck, ONE_SIDED, pct, toneOf, usedColumns, valuePairs, valuesEdited,
+  APPROVED, canonical, edited, editor, GENERATED, jobOf, needsCheck, ONE_SIDED, pct, toneOf, usedColumns, valuePairs, valuesEdited,
   type Row, type TableState, type Update,
 } from "./planState";
 import { describe, keyOf, SHORT } from "./ruleText";
-import TableReview from "./TableReview";
+import TableReview, { GENERATED_TAG } from "./TableReview";
 import { Alert, Badge, Button, cn, Help } from "./ui";
 
 type Status = { kind: "" | "ok" | "error"; text: string };
@@ -18,6 +18,7 @@ type Pending = { what: string; apply: () => void; file?: boolean };
 type Props = { tables: TargetTable[]; rules: RuleCatalogue | null; writes: boolean; rail: HTMLElement | null };
 
 const WHY: Record<string, string> = { "column names": "by column names", "record type": "by record type", "approved earlier": "approved" };
+const chip = "inline-flex h-6 items-center gap-1 rounded-full border border-edge px-2 text-caption transition-colors hover:border-accent-500";
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 /** The repeating group made of the ticked numbered columns: one member per number they all have. */
@@ -41,6 +42,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const [found, setFound] = useState<Suggestion | null>(null); // what the file seems to feed
   const [picked, setPicked] = useState<Record<string, Structure>>({}); // the tables ticked, each with its rows
   const [states, setStates] = useState<TableState[] | null>(null); // the plans being reviewed
+  const [skipped, setSkipped] = useState<string[]>([]); // source columns left out on purpose ("not migrated")
   const [report, setReport] = useState<Check | null>(null); // null = being worked out, or a rule cannot run
   const [tab, setTab] = useState("overview"); // "overview" or a table
   const [open, setOpen] = useState<{ table: string; target: string } | null>(null);
@@ -73,15 +75,16 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const broken = all.reduce((n, s) => n + s.rows.filter((r) => r.error).length, 0);
   const filled = all.reduce((n, s) => n + s.rows.length, 0);
   const used = new Set(all.flatMap((s) => [...usedColumns(s)]));
-  const loose = new Set((found?.columns ?? []).filter((c) => !used.has(c))); // columns of the file no table uses
+  const loose = new Set((found?.columns ?? []).filter((c) => !used.has(c) && !skipped.includes(c))); // neither used nor left out
   const requiredOf = (s: TableState) => info(s.table).mandatory.filter((t) => !s.rows.some((r) => r.target === t));
   const required = all.flatMap(requiredOf);
   const conflicts = (report?.tables ?? []).filter((t) => t.conflicts > 0).map((t) => t.table);
   const reportOf = (table: string) => report?.tables.find((t) => t.table === table);
   const blocking = (s: TableState) => requiredOf(s).length + (reportOf(s.table)?.conflicts ?? 0);
 
-  const choiceKey = JSON.stringify(all.map((s) => [s.table, s.structure, s.rows.map(keyOf).sort(), valuePairs(s)]));
-  const dirty = all.some((s) => s.rows.some(edited) || valuesEdited(s)) && choiceKey !== kept; // edits neither saved nor downloaded
+  const choiceKey = JSON.stringify([skipped, all.map((s) => [s.table, s.structure, s.rows.map(keyOf).sort(), valuePairs(s)])]);
+  const skipEdited = !!found && JSON.stringify([...skipped].sort()) !== JSON.stringify([...found.not_migrated].sort());
+  const dirty = !!states && (skipEdited || all.some((s) => s.rows.some(edited) || valuesEdited(s))) && choiceKey !== kept; // edits neither saved nor downloaded
 
   useEffect(() => {
     if (!dirty) return;
@@ -132,6 +135,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     run(async () => {
       const got = await suggestTables(f, system.trim());
       setFound(got);
+      setSkipped(got.not_migrated);
       setPicked(Object.fromEntries(got.tables.filter((t) => t.suggested).map((t) => [t.table, { filter: t.filter, group: t.group }])));
       setStates(null);
       const n = got.tables.filter((t) => t.suggested).length;
@@ -183,6 +187,18 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
       return `${plural(n, "target column")} filled in ${plural(next.length, "table")}.${left ? ` ${plural(left, "source column")} to place by hand.` : ""}`;
     });
 
+  // ---- columns left out on purpose ----
+  // Leaving a column out empties the targets it alone filled, and takes it out of a join.
+  const leaveOut = (column: string) => {
+    for (const s of all)
+      for (const r of s.rows.filter((x) => x.sources.includes(canonical(s.structure, column)))) {
+        const ed = editor(file!, s, update, arity);
+        if (r.sources.length === 1) ed.clear(r.target);
+        else ed.edit(r, { sources: r.sources.filter((c) => c !== canonical(s.structure, column)) });
+      }
+    setSkipped((now) => [...now, column]);
+  };
+
   // ---- the overview across all tables ----
   const overviewTargets = all.flatMap((s) => {
     const t = info(s.table);
@@ -192,7 +208,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     return t.targets
       .filter((id) => by.has(id) || mandatory.has(id))
       .map((id) => ({
-        id, label: id, filled: by.has(id), coded: !!t.coded[id], mandatory: mandatory.has(id), constant: by.get(id)?.rule === "constant",
+        id, label: id, filled: by.has(id), coded: !!t.coded[id], mandatory: mandatory.has(id), generated: GENERATED_TAG[by.get(id)?.rule ?? ""],
       }));
   });
   const overviewLinks: DiagramLink[] = all.flatMap((s) =>
@@ -214,7 +230,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   // ---- save and downloads ----
   const willAutoApprove = (s: TableState, r: Row) => {
     const threshold = info(s.table).auto_approve;
-    return !edited(r) && ![APPROVED, ...ONE_SIDED].includes(r.basis) && threshold !== null && r.confidence >= threshold;
+    return !edited(r) && ![APPROVED, GENERATED, ...ONE_SIDED].includes(r.basis) && threshold !== null && r.confidence >= threshold;
   };
   const autoCount = all.reduce((n, s) => n + s.rows.filter((r) => willAutoApprove(s, r)).length, 0);
   const knownCount = all.reduce((n, s) => n + s.rows.filter((r) => !edited(r) && r.basis === APPROVED).length, 0);
@@ -225,16 +241,17 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
 
   const save = () =>
     run(async () => {
-      const total = { added: 0, auto_approved: 0, pending: 0, values_added: 0, structure_added: 0 };
+      const total = { added: 0, auto_approved: 0, pending: 0, values_added: 0, structure_added: 0, not_migrated_added: 0 };
       for (const [i, s] of all.entries()) {
         setStatus({ kind: "", text: `Saving ${s.table} (${i + 1} of ${all.length})…` });
-        const r = await saveMappings(file!, jobs, s.table, system.trim());
+        const r = await saveMappings(file!, jobs, s.table, system.trim(), skipped);
         for (const k of Object.keys(total) as (keyof typeof total)[]) total[k] += r[k];
       }
       setKept(choiceKey);
       const parts = [`${total.auto_approved} approved straight away`, `${total.pending} waiting for an admin`];
       if (total.values_added) parts.push(`${plural(total.values_added, "code value")} waiting`);
       if (total.structure_added) parts.push(`${plural(total.structure_added, "table choice")} waiting`);
+      if (total.not_migrated_added) parts.push(`${plural(total.not_migrated_added, "column")} left out, waiting`);
       const earlier = filled - total.added;
       return `Saved: ${parts.join(", ")}.${earlier ? ` ${earlier} were already saved.` : ""}`;
     });
@@ -426,7 +443,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
 
   // ---- the action bar ----
   const blockers: { text: string; detail: string }[] = [];
-  if (loose.size > 0) blockers.push({ text: `${plural(loose.size, "column")} unused`, detail: `Not used by any table: ${[...loose].join(", ")}` });
+  if (loose.size > 0) blockers.push({ text: `${plural(loose.size, "column")} unused`, detail: `Neither used nor marked not migrated: ${[...loose].join(", ")}` });
   if (required.length > 0) blockers.push({ text: `${required.length} required not filled`, detail: required.join(", ") });
   if (conflicts.length > 0) blockers.push({ text: `rows disagree in ${conflicts.join(", ")}`, detail: "Rows with the same key differ. Change the mapping or correct the file." });
   if (broken > 0) blockers.push({ text: `${plural(broken, "rule")} cannot run`, detail: "Fix or undo the rules marked in red." });
@@ -467,9 +484,33 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
         <div className="pb-24">
           {loose.size > 0 && (
             <Alert tone="warning" className="mb-4">
-              <strong>Not used by any table:</strong> <span className="font-mono">{[...loose].join(", ")}</span>
+              <strong>Not used by any table.</strong> Fill a target from each, or leave it out:{" "}
+              {[...loose].map((c) => (
+                <button key={c} type="button" className={cn(chip, "ml-1 bg-surface-card")} title={`Mark ${c} as not migrated`} onClick={() => leaveOut(c)}>
+                  <span className="font-mono">{c}</span> not migrated
+                </button>
+              ))}
             </Alert>
           )}
+          <div className="caption mb-4 flex flex-wrap items-center gap-1.5">
+            <span>Not migrated:</span>
+            {skipped.length === 0 && <span>none</span>}
+            {skipped.map((c) => (
+              <button key={c} type="button" className={chip} title={`Migrate ${c} after all`} onClick={() => setSkipped(skipped.filter((x) => x !== c))}>
+                <span className="font-mono">{c}</span> <X className="h-3 w-3" aria-hidden />
+              </button>
+            ))}
+            <select className="control-sm ml-1 w-auto" aria-label="Mark a source column as not migrated" value="" onChange={(e) => e.target.value && leaveOut(e.target.value)}>
+              <option value="">Leave a column out…</option>
+              {found!.columns.filter((c) => !skipped.includes(c)).map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+            <Help label="About columns that are not migrated">
+              Every column of the file must either fill a target or be marked not migrated. Leaving a column out empties the targets
+              it alone filled. The choice is saved, and once an admin approves it the column is left out of this source system's next file.
+            </Help>
+          </div>
           {all.length > 1 && (
             <div role="tablist" aria-label="Target tables" className="mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-edge">
               {tabButton("overview", "Overview")}

@@ -16,6 +16,7 @@ export const HEADER_ONLY = "header only"; // chosen from the header while the va
 export const VALUES_ONLY = "values only"; // chosen by the value network alone: the header matches nothing
 export const APPROVED = "approved earlier"; // already approved for this source system
 export const ELSEWHERE = "approved for another source system"; // a hint, not a rule
+export const GENERATED = "generated"; // a running number where no source column fits: the reviewer sets its start
 export const ONE_SIDED = [HEADER_ONLY, VALUES_ONLY];
 // Column suggestions. Measured on the demo schema (article_model.confidence_table, 315 simulated
 // columns): 100% right at 0.6 and above, 73% below. On a file with abbreviated headers everything
@@ -41,7 +42,7 @@ export type Update = (table: string, change: (s: TableState) => TableState) => v
 
 export const edited = (r: Row) => !r.suggested || keyOf(r) !== keyOf(r.suggested);
 export const needsCheck = (r: Row) =>
-  !!r.error || r.misfits.count > 0 || (!edited(r) && (["medium", "low"].includes(levelOf(r)) || [...ONE_SIDED, ELSEWHERE].includes(r.basis)));
+  !!r.error || r.misfits.count > 0 || (!edited(r) && (["medium", "low"].includes(levelOf(r)) || [...ONE_SIDED, ELSEWHERE, GENERATED].includes(r.basis)));
 /** The colour of a line in the picture. */
 export const toneOf = (r: Row): Tone => {
   if (r.error) return "bad";
@@ -120,6 +121,7 @@ export function editor(file: File, s: TableState, update: Update, arity: (rule: 
       edit(r, { rule, params: DEFAULT_PARAMS[rule] ?? {}, sources: arity(rule) === 0 ? [] : arity(rule) === 1 ? from.slice(0, 1) : from });
     },
     setParam: (r: Row, name: string, value: string | number) => edit(r, { params: { ...r.params, [name]: value } }),
+    fillSequence: (target: string) => put({ target, rule: "sequence", sources: [], params: DEFAULT_PARAMS.sequence, ...BLANK }),
     // nothing to ask the server until a value is typed, so the row starts out asking for one
     fillConstant: (target: string) =>
       set((cur) => ({

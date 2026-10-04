@@ -50,6 +50,7 @@ export type Suggestion = {
   tables: SuggestedTable[]; // every target table, the likely ones first
   columns: string[];
   rows: number;
+  not_migrated: string[]; // columns an admin approved as left out for this source system
   filter_values: Record<string, string[]>; // columns that could route rows, with their values
   numbered: Numbered[]; // columns that differ only in a number: candidates for a repeating group
 };
@@ -128,9 +129,9 @@ export const valueSuggestions = (file: File, job: TableJob, sourceSystem: string
   call<ColumnValues[]>("/value-suggestions", upload(file, { tables: tables([job]), source_system: sourceSystem }));
 
 /** Stores one table's part; every table is checked first. The backend keeps the whole upload, as in the article, for retraining. */
-export const saveMappings = (file: File, jobs: TableJob[], table: string, sourceSystem: string) =>
-  call<{ added: number; auto_approved: number; pending: number; values_added: number; structure_added: number }>(
-    "/mappings", upload(file, { tables: tables(jobs), table, source_system: sourceSystem }));
+export const saveMappings = (file: File, jobs: TableJob[], table: string, sourceSystem: string, notMigrated: string[]) =>
+  call<{ added: number; auto_approved: number; pending: number; values_added: number; structure_added: number; not_migrated_added: number }>(
+    "/mappings", upload(file, { tables: tables(jobs), table, source_system: sourceSystem, not_migrated: JSON.stringify(notMigrated) }));
 
 /** The file in the targets' shape: a CSV for one table, a zip of CSVs for several. */
 export const exportFile = async (file: File, jobs: TableJob[]) => (await request("/export", upload(file, { tables: tables(jobs) }))).blob();
@@ -172,4 +173,11 @@ export const deleteStructures = (token: string, ids: number[]) => call<{ deleted
 export const deleteSourceSystems = (token: string, sourceSystems: string[]) =>
   call<{ mappings: number; code_values: number; table_choices: number; files: number }>(
     "/source-systems/delete", json("POST", { source_systems: sourceSystems }, token));
+// The glossary: short forms written out before column names are compared (dcmnt = document)
+export type GlossaryEntry = { short: string; full: string; origin: string; edited: boolean }; // full "" = switched off
+export const getGlossary = (token: string) => call<GlossaryEntry[]>("/glossary", { headers: auth(token) });
+export const setGlossaryEntry = (token: string, short: string, full: string) =>
+  call<GlossaryEntry[]>(`/glossary/${encodeURIComponent(short)}`, json("PUT", { full }, token));
+export const resetGlossaryEntry = (token: string, short: string) =>
+  call<GlossaryEntry[]>(`/glossary/${encodeURIComponent(short)}`, { method: "DELETE", headers: auth(token) });
 export const retrain = (token: string) => call<TargetTable[]>("/train", { method: "POST", headers: auth(token) });
