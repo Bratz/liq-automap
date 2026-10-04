@@ -1,10 +1,11 @@
 import { Download, GitBranch, Plus, Table2, Undo2, Wand2, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import Describe from "./Describe";
 import { valueSuggestions } from "./api";
 import type { RuleCatalogue, TableReport, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
 import {
-  edited, editor, ELSEWHERE, GENERATED, HEADER_ONLY, jobOf, LEVEL_LABEL, levelOf, needsCheck, pct, toneOf, valueLevel, VALUES_ONLY,
+  DESCRIBED, edited, editor, ELSEWHERE, GENERATED, HEADER_ONLY, jobOf, LEVEL_LABEL, levelOf, needsCheck, pct, toneOf, valueLevel, VALUES_ONLY,
   type Level, type Row, type TableState, type Update,
 } from "./planState";
 import { RULE_GROUPS, SHORT } from "./ruleText";
@@ -192,7 +193,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
     if (edited(r))
       return (
         <span className="inline-flex items-center gap-1.5">
-          <Badge tone="info">Changed</Badge>
+          <Badge tone={r.basis === DESCRIBED ? "warning" : "info"}>{r.basis === DESCRIBED ? "From your words" : "Changed"}</Badge>
           <button type="button" className="rounded-sm p-1 text-neutral-400 hover:text-primary-900 dark:hover:text-neutral-50" aria-label={`Undo the change to ${column(r.target)}`} onClick={() => ed.undo(r)}>
             <Undo2 className="h-3.5 w-3.5" aria-hidden />
           </button>
@@ -286,6 +287,8 @@ export default function TableReview({ state, info, rules, file, system, update, 
             ]}
           />
         </div>
+
+        <Describe file={file} state={state} ed={ed} />
 
         {(required.length > 0 || (report && report.conflicts > 0)) && (
           <div className="space-y-2 border-b border-edge-subtle px-4 py-3">

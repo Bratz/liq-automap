@@ -5,7 +5,7 @@ export const STATUSES = ["pending", "approved", "rejected"] as const;
 export type Status = (typeof STATUSES)[number]; // what an admin can set
 export type MappingStatus = Status | "auto_approved"; // auto_approved is only ever set on save
 
-export type Health = { status: string; tables: number; writes: boolean; admin: boolean };
+export type Health = { status: string; tables: number; writes: boolean; admin: boolean; describe: boolean }; // describe: rules can be built from words
 export type Code = { value: string; description: string };
 export type TargetTable = {
   table: string;
@@ -124,6 +124,13 @@ export const preview = (file: File, job: TableJob) => call<({ target: string } &
 
 /** Across all tables: source columns nothing uses, rows read and written, keys whose rows disagree. */
 export const check = (file: File, jobs: TableJob[]) => call<Check>("/check", upload(file, { tables: tables(jobs) }));
+
+// Rules from instructions in words: a request starts a job (the model takes seconds per line), then its progress is asked for.
+export type Described = { lines: { line: string; status: "ok" | "unsupported" | "failed"; assignment?: Assignment; message?: string }[]; total: number; done: boolean };
+/** No instructions: only has the model read this table and file, so the first real answer comes sooner. */
+export const startDescribe = (file: File, job: TableJob, instructions: string) =>
+  call<{ id: string }>("/describe", upload(file, { table: job.table, tables: tables([job]), instructions }));
+export const getDescribed = (id: string) => call<Described>(`/describe/${id}`);
 
 export const valueSuggestions = (file: File, job: TableJob, sourceSystem: string) =>
   call<ColumnValues[]>("/value-suggestions", upload(file, { tables: tables([job]), source_system: sourceSystem }));

@@ -17,6 +17,8 @@ export const VALUES_ONLY = "values only"; // chosen by the value network alone: 
 export const APPROVED = "approved earlier"; // already approved for this source system
 export const ELSEWHERE = "approved for another source system"; // a hint, not a rule
 export const GENERATED = "generated"; // a running number where no source column fits: the reviewer sets its start
+export const DESCRIBED = "described"; // built by the language model from the reviewer's words: to be checked
+const DOUBT_SCORE = 0.3; // a described rule is questioned when the app's own matching scores its column under this for the target
 export const ONE_SIDED = [HEADER_ONLY, VALUES_ONLY];
 // Column suggestions. Measured on the demo schema (article_model.confidence_table, 315 simulated
 // columns): 100% right at 0.6 and above, 73% below. On a file with abbreviated headers everything
@@ -42,7 +44,7 @@ export type Update = (table: string, change: (s: TableState) => TableState) => v
 
 export const edited = (r: Row) => !r.suggested || keyOf(r) !== keyOf(r.suggested);
 export const needsCheck = (r: Row) =>
-  !!r.error || r.misfits.count > 0 || (!edited(r) && (["medium", "low"].includes(levelOf(r)) || [...ONE_SIDED, ELSEWHERE, GENERATED].includes(r.basis)));
+  !!r.error || r.misfits.count > 0 || r.basis === DESCRIBED || (!edited(r) && (["medium", "low"].includes(levelOf(r)) || [...ONE_SIDED, ELSEWHERE, GENERATED].includes(r.basis)));
 /** The colour of a line in the picture. */
 export const toneOf = (r: Row): Tone => {
   if (r.error) return "bad";
@@ -107,7 +109,7 @@ export function editor(file: File, s: TableState, update: Update, arity: (rule: 
   };
   const used = new Set(s.rows.flatMap((r) => r.sources));
   const spare = () => (s.plan.sources.find((c) => !used.has(c.name)) ?? s.plan.sources[0]).name; // a column this table does not use yet
-  const edit = (r: Row, change: Partial<Assignment>) => put({ ...r, ...change, error: undefined });
+  const edit = (r: Row, change: Partial<Assignment>) => put({ ...r, ...change, basis: r.basis === DESCRIBED ? "" : r.basis, error: undefined });
   const clear = (target: string) => set((cur) => ({ ...cur, codes: null, rows: cur.rows.filter((r) => r.target !== target) }));
   const fill = (target: string, source: string) => put({ target, rule: "copy", sources: [source], params: {}, ...BLANK });
   return {
@@ -121,6 +123,17 @@ export function editor(file: File, s: TableState, update: Update, arity: (rule: 
       edit(r, { rule, params: DEFAULT_PARAMS[rule] ?? {}, sources: arity(rule) === 0 ? [] : arity(rule) === 1 ? from.slice(0, 1) : from });
     },
     setParam: (r: Row, name: string, value: string | number) => edit(r, { params: { ...r.params, [name]: value } }),
+    /** A rule built from the reviewer's words: it replaces what filled the target and is marked until it is changed. */
+    apply: (a: Assignment) => {
+      const was = s.rows.find((r) => r.target === a.target)?.suggested;
+      // the same rule the planner suggested: that suggestion stands, with its own confidence
+      // a second opinion from the app's own matching (names and values): the column the words picked scores low for this target
+      const ranked = a.sources.length === 1 ? s.plan.ranking[a.target] ?? [] : [];
+      const at = ranked.findIndex((c) => c.source === a.sources[0]);
+      const note = at >= 0 && ranked[at].score < DOUBT_SCORE
+        ? `${a.sources[0]} does not look like this target to the app's own matching (${pct(ranked[at].score)}): check the column` : "";
+      put(was && keyOf(was) === keyOf(a) ? { ...was, suggested: was } : { ...BLANK, ...a, basis: DESCRIBED, note, suggested: was });
+    },
     fillSequence: (target: string) => put({ target, rule: "sequence", sources: [], params: DEFAULT_PARAMS.sequence, ...BLANK }),
     // nothing to ask the server until a value is typed, so the row starts out asking for one
     fillConstant: (target: string) =>
