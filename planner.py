@@ -17,7 +17,9 @@ Before any of that, dates and numbers written in another style are read into the
 import json
 import re
 
+import numpy as np
 import pandas as pd
+from scipy.optimize import linear_sum_assignment
 
 import automap
 import rules
@@ -304,11 +306,15 @@ def plan(mapper, src, log, source_system=""):
     for (c, t), r in pair.items():
         if r["name"] >= NAME_FIRST:
             pick[(c, t)] += 1  # RMRKS for REMARKS goes ahead of a column that only holds similar values
-    pairs = sorted(((score[(c, t)], c, t) for c in rest if c not in used for t in targets if t not in filled and (c, t) not in rejected),
-                   key=lambda x: -pick[(x[1], x[2])])
-    for s, c, t in pairs:
-        if c not in used and t not in filled and s >= PLACE_FROM:
-            add(t, "copy", [c], {}, s, _basis(pair[(c, t)]))
+    # the placement worth most in all, not the best pair first: two columns that both fit one target best
+    # are each put where the pair of them fits best
+    cols, free = [c for c in rest if c not in used], [t for t in targets if t not in filled]
+    allowed = lambda c, t: (c, t) not in rejected and score[(c, t)] >= PLACE_FROM
+    if cols and free:
+        worth = np.array([[pick[(c, t)] if allowed(c, t) else 0.0 for t in free] for c in cols])
+        for i, j in zip(*linear_sum_assignment(worth, maximize=True)):
+            if allowed(cols[i], free[j]):
+                add(free[j], "copy", [cols[i]], {}, score[(cols[i], free[j])], _basis(pair[(cols[i], free[j])]))
 
     # 5. reformat where the source writes the same thing differently
     coded = getattr(mapper, "code_of", {})

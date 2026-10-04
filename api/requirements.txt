@@ -7,6 +7,7 @@ pandas==2.3.3
 numpy==2.2.6
 joblib==1.5.3
 jellyfish==1.2.1  # Metaphone, for column names that sound alike
+scipy==1.15.3  # the placement worth most in all (planner)
 # The VM is ARM (Ampere A1): `tensorflow` ships an aarch64 wheel (269 MB, CPU-only); `tensorflow-cpu` has none.
 # On x86 (GitHub's runners) the CPU-only package is 261 MB against 546 MB for `tensorflow`.
 tensorflow==2.21.0; platform_machine != "x86_64" and platform_machine != "AMD64"

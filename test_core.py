@@ -29,10 +29,13 @@ def test_mapping_store():
     assert dict(zip(mine.target, mine.status)) == {"t.a": "auto_approved", "t.b": "pending", "t.w": "approved"}
     assert mine.sources.tolist() == [["a"], ["b"], ["a"]] and mine.params.tolist()[2] == {"n": "1"} and mine.source_column.tolist()[0] == "a"
     assert mine.confidence.tolist()[0] == 0.93 and pd.isna(mine.confidence.tolist()[1])
-    # Only mappings in effect feed retraining: auto-approved counts, pending does not. A rule's
-    # output is what is learned, and only a plain copy teaches the header.
+    # Only what an admin approved feeds retraining: not what was approved automatically (the model's own
+    # answer), nor what is pending. A rule's output is what is learned, and only a plain copy teaches the header.
     learned = db.approved_samples()
-    assert ("a", "t.a", ["1 x", "2"]) in learned and ("", "t.w", ["1", "2"]) in learned and not any(t == "t.b" for _, t, _ in learned)
+    assert ("", "t.w", ["1", "2"]) in learned and not any(t in ("t.a", "t.b") for _, t, _ in learned)
+    db.set_status(mine.id.tolist()[:1], "approved")
+    assert ("a", "t.a", ["1 x", "2"]) in db.approved_samples()
+    db.set_status(mine.id.tolist()[:1], "auto_approved")
     with db.get_engine().connect() as conn:  # the whole file is kept, unmapped columns included, once
         stored = conn.execute(db.sa.select(db.uploads.c.content).where(db.uploads.c.filename == "f.csv")).scalars().all()
     assert stored == [upload[1]]

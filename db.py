@@ -15,7 +15,7 @@ import structure
 
 load_dotenv()
 
-LIVE = ("approved", "auto_approved")  # statuses that take effect: used as rules and in retraining
+LIVE = ("approved", "auto_approved")  # statuses that take effect: used as rules
 DEFAULT_THRESHOLD = 0.8                # auto-approval threshold of a table the admin has not set
 
 metadata = sa.MetaData()
@@ -227,12 +227,14 @@ def delete_mappings(ids):
 
 
 def approved_samples():
-    """(source header, target, values) for every mapping in effect, produced by applying its rule
+    """(source header, target, values) for every mapping an admin approved, produced by applying its rule
     to the stored upload: what retraining learns from. The header is given only for a plain copy.
+    A mapping approved automatically is the model's own answer, which nobody has looked at: it applies
+    as a rule for its source system, and is not learned from.
     The rule is applied to the rows that fed its table when it was saved (the structure saved from the
     same file, whatever its status: it is what the mapping was written against)."""
     q = (sa.select(mappings.c.rule, mappings.c.sources, mappings.c.params, mappings.c.target, uploads.c.id, uploads.c.content)
-         .join(uploads).where(mappings.c.status.in_(LIVE)).order_by(mappings.c.id))
+         .join(uploads).where(mappings.c.status == "approved").order_by(mappings.c.id))
     files, frames, out = {}, {}, []
     with get_engine().connect() as conn:
         shapes = {(u, t): {"filter": json.loads(f) if f else None, "group": json.loads(g) if g else None}
