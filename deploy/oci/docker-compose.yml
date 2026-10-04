@@ -38,6 +38,8 @@ services:
       LIQ_API_ALLOW_WRITES: ${LIQ_API_ALLOW_WRITES:-0}  # off switch: users save without signing in, and a save stores the uploaded file
       LIQ_ADMIN_PASSWORD: ${LIQ_ADMIN_PASSWORD:-}       # admin sign-in for review and retraining; empty = disabled
       LIQ_LLM_URL: http://liq-llm:8080                  # rules from instructions in words; remove to switch the feature off
+      # what the data is about, in one sentence, put first in the model's prompt; set LIQ_LLM_DOMAIN= (empty) in .env for none
+      LIQ_LLM_DOMAIN: "${LIQ_LLM_DOMAIN-The source and target are banking systems: customers (also called business partners), accounts, loans, deposits, collateral and the documents held for them.}"
     volumes:
       # Target schema data, one CSV per table, copied to the VM by hand (never in git or the image).
       # An empty folder means the API serves the synthetic demo schema.
@@ -54,7 +56,7 @@ services:
     <<: *logging
     image: ghcr.io/ggml-org/llama.cpp:server
     command: ["-hf", "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:Q4_K_M", "--host", "0.0.0.0", "--port", "8080",
-              "-c", "8192",        # the examples, a table's specification and a file's columns: about 3,600 tokens for IDS_GBP_BP_DOCUMNT
+              "-c", "8192",        # the rules, a table's specification and a file's columns: about 2,000 tokens for IDS_GBP_BP_DOCUMNT
               "-np", "1",          # one answer at a time: liq-api queues the requests
               "-t", "${LIQ_LLM_THREADS:-3}"]  # of the VM's 4 cores: one is left for vam-portal, uc05 and the API
     environment:

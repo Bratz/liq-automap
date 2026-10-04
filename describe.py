@@ -6,11 +6,13 @@ column of the table, a rule, source columns of the file and that rule's paramete
 can read from the data it reads itself: the date format, number style and delimiter of the source,
 and how the target writes dates. An answer is a suggestion for the reviewer, never approved by itself.
 
-Measured with Qwen2.5-Coder 7B (Q4_K_M) on 26 instructions for IDS_GBP_BP_DOCUMNT: every target
-right, 21 whole answers right. Smaller models were not good enough (1.5B: 16 of 35 rules against
-31). The misses that were left are what `tidy` and the copy example below are for.
+The prompt is short on purpose and carries no worked examples: the rules in a few lines, then the
+table and the file. With examples, Qwen2.5-Coder 7B (Q4_K_M) got 23 of 26 instructions for
+IDS_GBP_BP_DOCUMNT right; smaller models were not good enough (1.5B: 16 of 35 rules against 31).
+`tidy` is what stands between a wrong answer and the reviewer.
 
-  LIQ_LLM_URL   where the model server listens (http://liq-llm:8080); unset = the feature is off
+  LIQ_LLM_URL      where the model server listens (http://liq-llm:8080); unset = the feature is off
+  LIQ_LLM_DOMAIN   one sentence saying what the data is about, put first in the prompt; unset = none
 """
 import json
 import os
@@ -32,35 +34,20 @@ PARAMS = {"lpad": {"width": INT, "fill": STR}, "split_part": {"index": INT}, "su
 UNSUPPORTED = "unsupported"
 CONDITION = re.compile(r"\b(if|when|unless|otherwise|else)\b", re.I)  # an instruction with one of these is not a constant
 
-SYSTEM = """You turn one instruction into one transformation rule for a data migration. Answer with JSON only: {"target": ..., "rule": ..., "sources": [...], "params": {...}}.
-target: the target column the instruction is about, chosen from the target table columns.
-Rules:
-- copy: the value unchanged. trim: remove surrounding spaces. upper / lower: change case.
-- lpad: pad on the left. params: width (total length), fill (one character).
-- first_word / last_word / middle_words: a part of a name written as words.
-- split_part: one piece of a delimited value. params: index (1 = first piece).
-- substring: by position. params: start (1 = first character), length (number of characters).
-- join: several source columns into one. params: separator. sources: the columns, in order.
-- date: rewrite a date. number: make a number plain (1234.56). No params: formats are detected from the data.
-- constant: the same value on every row. params: value. sources: [].
-- sequence: a running number. params: prefix, width (digits), start. sources: [].
-- unsupported: none of the rules can do it (conditions, arithmetic, comparing columns, lookups in other tables). sources: [], params: {}.
-Use only the listed source columns."""
-
-# Worked examples: (instruction, source columns, target, rule, sources, params). Without them the model
-# refused one out-of-catalogue instruction in four; without the copy example it refused plain copies.
-SHOTS = [
-    ("The legal name comes from the customer name.", {"CUST_NM": ["Asha Rao", "Li Wei", "Omar Aziz", "Jo Kim"], "SEGMENT": ["RET", "SME", "RET", "CORP"]}, "LEGAL_NAME VARCHAR2(60)", "copy", ["CUST_NM"], {}),
-    ("Family name only.", {"CONTACT": ["Priya Nair", "Tom Becker", "Ana Lima", "Ken Ito"]}, "FAMILY_NAME VARCHAR2(30)", "last_word", ["CONTACT"], {}),
-    ("The serial is the last of the three slash-separated pieces.", {"CODE": ["LN/2021/0045", "DP/2020/0102", "LN/2019/0007", "FX/2022/0311"]}, "SERIAL CHAR(4)", "split_part", ["CODE"], {"index": 3}),
-    ("First two characters of the IBAN.", {"IBAN": ["GB29NWBK60161331926819", "DE89370400440532013000", "FR1420041010050500013M02606", "GB82WEST12345698765432"]}, "IBAN_COUNTRY CHAR(2)", "substring", ["IBAN"], {"start": 1, "length": 2}),
-    ("Opening date.", {"OPEN_DT": ["03/28/2018", "11/02/2019", "07/15/2020", "12/30/2021"]}, "OPEN_DATE DATE", "date", ["OPEN_DT"], {}),
-    ("The fee as a plain number.", {"FEE": ["2.500,00", "310,75", "1.020,10", "95,00"]}, "FEE_AMT NUMBER(12,2)", "number", ["FEE"], {}),
-    ("House number and street in one field.", {"HOUSE_NO": ["12", "7B", "301", "4"], "STREET": ["King St", "Rue Cler", "MG Road", "Elm Ave"], "CITY": ["Leeds", "Paris", "Pune", "Austin"]}, "ADDRESS_LINE VARCHAR2(80)", "join", ["HOUSE_NO", "STREET"], {"separator": " "}),
-    ("The channel is always 3.", {"CUST_NM": ["Asha Rao", "Li Wei", "Omar Aziz", "Jo Kim"]}, "CHANNEL NUMBER(2)", "constant", [], {"value": "3"}),
-    ("Age in years from the date of birth.", {"DOB": ["1980-02-11", "1975-10-30", "1992-06-05", "1968-12-24"]}, "AGE NUMBER(3)", UNSUPPORTED, [], {}),
-    ("Use the mobile number, or the landline when the mobile is blank.", {"MOBILE": ["07700900123", "", "07700900456", ""], "LANDLINE": ["", "02079460958", "01134960000", "01614960111"]}, "PHONE VARCHAR2(20)", UNSUPPORTED, [], {}),
-]
+DOMAIN = os.environ.get("LIQ_LLM_DOMAIN", "").strip()  # "The source and target are banking systems: ..."; with it the model got 44 of 50 instructions right against 42
+SYSTEM = """Turn the instruction into one rule for a data migration. Answer in JSON: {"target", "rule", "sources", "params"}.
+target: the target column the instruction is about.
+Rules, with their params:
+copy, trim, upper, lower
+lpad: width, fill
+first_word, last_word, middle_words
+split_part: index (from 1)
+substring: start (from 1), length
+join: separator; several sources
+date, number: no params
+constant: value; no sources
+sequence: prefix, width, start; no sources
+unsupported: a condition, a calculation, a choice between columns or a lookup; no sources, no params"""
 
 
 def specification(table, folders):
@@ -85,16 +72,11 @@ def _ask(targets, columns, line):
 def messages(mapper, table, rows, spec, line):
     """The conversation for one instruction. Everything but the instruction is the same for a table
     and a file, so the model server reads it once and reuses it for the next line."""
-    out = [{"role": "system", "content": SYSTEM}]
-    for ask, columns, target, rule, sources, params in SHOTS:
-        others = f"- {target}\n- CREATED_BY VARCHAR2(30)\n- BRANCH_NAME VARCHAR2(60)"
-        answer = {"target": target.split()[0], "rule": rule, "sources": sources, "params": params}
-        out += [{"role": "user", "content": _ask(others, columns, ask)}, {"role": "assistant", "content": json.dumps(answer)}]
     targets = "\n".join(f"- {t.split('.', 1)[1]} {mapper.datatypes.get(t, '')}".rstrip() for t in mapper.targets)
     if spec:
         targets += "\nSpecification of the target table:\n" + spec
     columns = {c: _values(rows, c)[:SAMPLES] for c in rows.columns}
-    return out + [{"role": "user", "content": _ask(targets, columns, line)}]
+    return [{"role": "system", "content": f"{DOMAIN}\n{SYSTEM}".strip()}, {"role": "user", "content": _ask(targets, columns, line)}]
 
 
 def schema(targets, columns):

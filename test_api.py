@@ -739,5 +739,8 @@ def test_rules_from_instructions(monkeypatch):
     # the model is given the specification, every target and every source column, and held to them
     prompt, schema = seen[-1]
     assert "Defaulted to 41" in prompt[-1]["content"] and "- ROW_ID VARCHAR2(20)" in prompt[-1]["content"] and '- RMRKS: ["Received by post"' in prompt[-1]["content"]
+    assert len(prompt) == 2 and prompt[0]["content"].startswith("Turn the instruction")                                # the rules and the question: no examples, no domain unless set
+    monkeypatch.setattr(main.describe, "DOMAIN", "The data is from a bank.")
+    assert main.describe.messages(main.get_mapper(T), T, src, "", "x")[0]["content"].startswith("The data is from a bank.\nTurn the instruction")
     assert schema["anyOf"][0]["properties"]["target"]["enum"][0] == "ROW_ID" and "RMRKS" in schema["anyOf"][0]["properties"]["sources"]["items"]["enum"]
     assert ask("x" * 301).status_code == 422 and client.get("/api/v1/describe/nope").status_code == 404
