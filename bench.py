@@ -281,25 +281,43 @@ def report(records, by):
     return {key if isinstance(key, str) else " / ".join(key): summary(g) for key, g in records.groupby(by, sort=False)}
 
 
-def renames():
-    """Ask the language model for another name of every target column; print bench/renames.csv."""
+TOO_CLOSE = 0.6  # a rename this alike to the given name (by the app's own matcher) is an abbreviation, not another name
+KEPT_WORDS = "id, code, date, amount, type, flag, number, name"
+
+
+def renames(rounds=3):
+    """Ask the language model for another name of every target column, in other words; print bench/renames.csv.
+    A name that is only a shortening of the given one is asked for again, up to `rounds` times; `alike` says
+    how alike the last answer still is (to the column's name or its logical name, whichever is closer)."""
     import describe
     tables, fit_args = targets()
     logical, table_names = fit_args[6], fit_args[7]
-    system = ("You name the columns of a bank's legacy core system. For each field given, write the column name such a system would "
-              "use for the same thing: other words where bankers use another term, shortened the way legacy systems shorten names. "
-              "Do not repeat the given name. Answer in JSON: {\"names\": [one name per field, in the same order]}.")
-    print("table,column,renamed")
+    system = ("Another bank's core system stores the same fields under its own column names. For each field given, write the column "
+              "name that system uses: say the same thing in different words, with the term another bank would use for the main word. "
+              f"Do not abbreviate the given words and do not reuse them, except these: {KEPT_WORDS}. "
+              "Answer in JSON: {\"names\": [one name per field, in the same order]}.")
+    print("table,column,renamed,alike")
     for t, df in tables.items():
-        cols = list(df.columns)
-        fields = "\n".join(f"{i}. {c}" + (f" ({logical[f'{t}.{c}']})" if logical.get(f"{t}.{c}") else "") for i, c in enumerate(cols, 1))
-        ask = [{"role": "system", "content": system},
-               {"role": "user", "content": f"Table: {t}" + (f" ({table_names[t]})" if table_names.get(t) else "") + f"\nFields:\n{fields}"}]
-        shape = {"type": "object", "required": ["names"], "additionalProperties": False,
-                 "properties": {"names": {"type": "array", "items": {"type": "string"}, "minItems": len(cols), "maxItems": len(cols)}}}
-        got = json.loads(describe.chat(ask, shape, max_tokens=16 * len(cols) + 40), strict=False)["names"]
-        for c, n in zip(cols, got):
-            print(f"{t},{c},{_name(n).replace(' ', '_')}", flush=True)
+        given = {c: [c, logical.get(f"{t}.{c}", "")] for c in df.columns}
+        alike = lambda c, n: max(automap.header_similarity(_name(g), _name(n)) for g in given[c] if g)
+        best, pending = {}, list(df.columns)
+        for attempt in range(rounds):
+            fields = "\n".join(f"{i}. {c}" + (f" ({given[c][1]})" if given[c][1] else "") for i, c in enumerate(pending, 1))
+            again = "" if not attempt else "\nYour earlier names for these were shortenings of the given words. Use other words."
+            ask = [{"role": "system", "content": system},
+                   {"role": "user", "content": f"Table: {t}" + (f" ({table_names[t]})" if table_names.get(t) else "") + f"\nFields:\n{fields}{again}"}]
+            shape = {"type": "object", "required": ["names"], "additionalProperties": False,
+                     "properties": {"names": {"type": "array", "items": {"type": "string"}, "minItems": len(pending), "maxItems": len(pending)}}}
+            got = json.loads(describe.chat(ask, shape, max_tokens=16 * len(pending) + 40), strict=False)["names"]
+            for c, n in zip(pending, got):
+                n = _name(n).replace(" ", "_")
+                if n and (c not in best or alike(c, n) < alike(c, best[c])):
+                    best[c] = n
+            pending = [c for c in pending if c not in best or alike(c, best[c]) >= TOO_CLOSE]
+            if not pending:
+                break
+        for c in df.columns:
+            print(f"{t},{c},{best.get(c, c)},{alike(c, best.get(c, c)):.2f}", flush=True)
 
 
 def main(argv):
