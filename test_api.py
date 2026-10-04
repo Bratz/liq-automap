@@ -685,3 +685,20 @@ def test_glossary_and_logical_names(monkeypatch):
     finally:
         for short in ("txn", "bp", "id"):
             client.delete(f"/api/v1/glossary/{short}", headers=auth)
+
+
+def test_a_named_column_is_placed_before_one_with_similar_values():
+    T = "IDS_GBP_BP_DOCUMNT"
+    mapper, src = main.get_mapper(T), pd.read_csv("samples/bancs_document_details.csv", dtype=str, keep_default_na=False)
+    real = mapper.match
+
+    def sure(frame, k=3):  # the value network fully sure that DESCR holds remarks, as one training run was
+        out = real(frame, k)
+        out.loc[(out.source_column == "DESCR") & (out.target == f"{T}.REMARKS"), ["score", "votes", "evidence", "name"]] = [1.0, 1.0, 1.0, 0.0]
+        return out
+    try:
+        mapper.match = sure
+        remarks = next(a for a in main.planner.plan(mapper, src, main.db.load_log(), "X")["assignments"] if a["target"] == f"{T}.REMARKS")
+    finally:
+        del mapper.match
+    assert remarks["sources"] == ["RMRKS"]

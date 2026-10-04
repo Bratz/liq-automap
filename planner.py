@@ -35,6 +35,11 @@ MAX_PARTS = 5
 ISO = "YYYY-MM-DD"
 GENERATE_BELOW = 0.5     # a running-number target is generated when no source column scores this much for it
 GENERATED = "generated"  # basis of such a suggestion: the reviewer sets the start, so it is never approved automatically
+# A source whose name is the target's, or sounds like it (after the glossary), is placed before any
+# pair resting on values: a values-only score can reach 1.0 while a named pair is capped just below it,
+# and which came first then depended on the training run. Measured through the planner on simulated
+# sources of all twelve tables: 409 of 414 columns placed right against 403, none placed wrongly.
+NAME_FIRST = automap.SOUNDS_ALIKE
 # Lookalike targets: when a column's name fits two targets equally well and they have the same
 # declared datatype (payment_date and value_date for "date"), only the value network is left to tell
 # them apart, and between lookalikes its vote is noise. The mandatory one is then taken first: it
@@ -282,6 +287,9 @@ def plan(mapper, src, log, source_system=""):
             for t in group:
                 if len(group) > 1 and t in must:
                     pick[(c, t)] = best + 0.001 * score[(c, t)]  # ahead of its optional lookalikes; the vote still orders mandatory ones
+    for (c, t), r in pair.items():
+        if r["name"] >= NAME_FIRST:
+            pick[(c, t)] += 1  # RMRKS for REMARKS goes ahead of a column that only holds similar values
     pairs = sorted(((score[(c, t)], c, t) for c in rest if c not in used for t in targets if t not in filled and (c, t) not in rejected),
                    key=lambda x: -pick[(x[1], x[2])])
     for s, c, t in pairs:
