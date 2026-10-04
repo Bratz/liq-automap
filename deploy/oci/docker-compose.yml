@@ -37,6 +37,7 @@ services:
       DATABASE_URL: postgresql+psycopg2://liq_user:${LIQ_DB_PASSWORD}@liq-db:5432/liq_db
       LIQ_API_ALLOW_WRITES: ${LIQ_API_ALLOW_WRITES:-0}  # off switch: users save without signing in, and a save stores the uploaded file
       LIQ_ADMIN_PASSWORD: ${LIQ_ADMIN_PASSWORD:-}       # admin sign-in for review and retraining; empty = disabled
+      LIQ_LLM_URL: http://liq-llm:8080                  # rules from instructions in words; remove to switch the feature off
     volumes:
       # Target schema data, one CSV per table, copied to the VM by hand (never in git or the image).
       # An empty folder means the API serves the synthetic demo schema.
@@ -46,9 +47,28 @@ services:
       liq-db: { condition: service_healthy }
     restart: unless-stopped
 
+  # The language model that turns an instruction in words into a rule (describe.py). Only liq-api talks
+  # to it. Qwen2.5-Coder 7B was the smallest model that was accurate enough: 4.4 GB on disk (fetched
+  # from Hugging Face on the first start, then kept in the liq_llm volume) and about 7.5 GB of memory.
+  liq-llm:
+    <<: *logging
+    image: ghcr.io/ggml-org/llama.cpp:server
+    command: ["-hf", "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:Q4_K_M", "--host", "0.0.0.0", "--port", "8080",
+              "-c", "8192",        # the examples, a table's specification and a file's columns: about 3,600 tokens for IDS_GBP_BP_DOCUMNT
+              "-np", "1",          # one answer at a time: liq-api queues the requests
+              "-t", "${LIQ_LLM_THREADS:-3}"]  # of the VM's 4 cores: one is left for vam-portal, uc05 and the API
+    environment:
+      LLAMA_CACHE: /models
+    volumes:
+      - liq_llm:/models
+    expose: ["8080"]
+    mem_limit: 10g  # the VM has no swap: a runaway model must not take the siblings down with it
+    restart: unless-stopped
+
 volumes:
   liq_pgdata:
   liq_model:
+  liq_llm:
 
 networks:
   default:

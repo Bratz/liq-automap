@@ -1,0 +1,24 @@
+Fields of IDS_GBP_BP_DOCUMNT (BaNCS BP documents), from IDS_GBP_BP_DOCUMNT_V1.0. Each line: short description | database field name | field description | valid values and comments | datatype | length | mapping status | M = mandatory, O = optional.
+1. ROW_ID | ROW_ID | ROW_ID | Not populated in BaNCS. | Required for technical | reference and expected | format is : | R0000000000000001 | VARCHAR2 20 | YES | M
+2. Operational Unit | OU ID | Operational Unit ID | Implementation OU | VARCHAR2 15 | YES | M
+3. Old BP Reference | OLD BP NUM | BP Reference from Legacy | VARCHAR2 60 | YES | M
+4. Document Purpose | DOC_PRPS | Document purpose | d_DocRqdPurpose : | 1-AccountOpening | 2-BPOpening | 3-PortfolioOpenin | 4-AccOprtnByPrxy | 5-DerivativeTradi | 6-Loan | 7-MMDeposit | 8-RenunciationFor | 9-InvstmntAcnt | 10 SightAcnt | Bank to provide existing | LOV based on production | data set post which same | needs to be checked with | Solution/Parameterization | team | NUMBER | 3 | YES | M
+5. Document Code | DOC_CODE | Document Code | d_RcvDocCode : | 1-DeedOfPledge | 2-MortgageNote | 3-InsurancePolicy | 4-BankGuarantee | 5-FinancialStmt | 11-ResProof | 12-RefLetter | 13-IncrptnDoc | 14-AccntOpnForm | 15 SpcmnSgntur | Bank to provide existing | LOV based on production | data set post which same | needs to be checked with | Solution/Parameterization | team | NUMBER | 3 | YES | M
+6. Document Status | DOC_STAT | Document Status. Expired(3) and received status(7) related | documents are considered. | 2->Not Received | 3->Expired | 6->OK | 7->Received | 8->Rejected | 9->Waived | 10->Not Required | 11->Deffered | 13->Received OK | 14->Deferred | 15->Archived | Only received status to be | considered. Hence | defaulted to 7 | NUMBER | 2 | YES | M
+7. Remarks | REMARKS | Document Remarks | VARCHAR2 400 | YES | O
+8. Issue date | ISSUE_DT | Issue Date of Document(If null then BP opening date.) | YYYYMMDD | DATE | 8 | YES | M
+9. Demand Date | DEMAND_DT | Demand Date of document asked by Bank | DATE | 8 | YES | O
+10. Signed Date | SIGNED_DT | Date on which documentis Signed | DATE | 8 | YES | O
+11. Next Review Date | NXT_REVIEW_DT | Next Review Date of the document if it as to review | DATE | 8 | YES | O
+12. Received Date | RCVD_DT | Date on which document is recived by Bank | DATE | 8 | YES | O
+13. Expiry Date | EXPIRY_DT | Expiry Date of Document | DATE | 8 | YES | O
+14. Image Location | IMG_LOC | Image Location | VARCHAR2 2000 | YES | O
+15. Image Extension | IMG_EXT | Image Extension | VARCHAR2 5 | YES | O
+16. Scanned Date | SCANNED_DT | Scanned Date | DATE | 8 | YES | O
+17. Version Number | VRSN_NUM | Version Number of the document | Defaulted to 1. | NUMBER | 3 | YES | M
+18. Document Level Type | DCMNT_LVL_TYPE | Business Area where the document is submitted | d_DocLvl | 41–BP | 44-Account | 46-Deposit | 45-LOC | 49-BankGuarantee | 48-Collateral | 50-Limit | 47-Loan | Defaulted to 41 | NUMBER | 2 | YES | M
+19. Old Account no | OLD_ACNT_NO | Old Account no | VARCHAR2 20 | NA | O
+20. Old reference account no | OLD_REF_ACNT_NO | Old reference account no | VARCHAR2 20 | NA | O
+21. Old Instrument ID | OLD_INSTRMNT_ID | Old Instrument ID | NUMBER | 9 | NA | O
+22. Old reference customer no | OLD_BP_NUM_REF | Old reference customer no | VARCHAR2 15 | NA | O
+23. DOC_TXN_NUM | DOC_TXN_NUM | Document Txn number derived from document required based | on Document code | NUMBER | 9 | DERIVED | O

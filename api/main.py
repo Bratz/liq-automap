@@ -22,6 +22,7 @@ import article_model
 import automap
 import codemap
 import db
+import describe
 import planner
 import rules
 import sqlgen
@@ -174,7 +175,7 @@ class Decision(Ids):
 
 @app.get("/api/v1/health")
 def health():
-    return {"status": "ok", "tables": len(get_mappers()), "writes": ALLOW_WRITES, "admin": bool(ADMIN_PASSWORD)}
+    return {"status": "ok", "tables": len(get_mappers()), "writes": ALLOW_WRITES, "admin": bool(ADMIN_PASSWORD), "describe": bool(describe.LLM_URL)}
 
 
 @app.get("/api/v1/rules")
@@ -373,6 +374,59 @@ def preview(file: UploadFile, tables: str = Form(...)):
     did not fit. Called as the reviewer edits; nothing is stored."""
     _, _, jobs = _job(file, tables)
     return [{"target": a["target"], **planner.describe(a, j["rows"])} for j in jobs for a in j["chosen"]]
+
+
+# Rules from instructions in words. The model takes seconds per line and minutes for the first line of
+# a table (it reads the whole prompt once), longer than a proxy keeps a request open: so a request
+# starts a job and the page asks for its progress.
+# ponytail: jobs live in this process's memory and one model call runs at a time; a queue table and
+# more model slots if several reviewers describe rules at once.
+MAX_LINES, MAX_LINE_CHARS, MAX_WAITING = 40, 300, 3
+_describing = {}  # job id -> {"lines": [one result per instruction, as they finish], "total": int, "done": bool}
+_one_at_a_time = threading.Lock()
+
+
+def _describe(state, mapper, table, rows, spec, lines):
+    with _one_at_a_time:
+        try:
+            if not lines:  # opened a table: have the model read the prompt now, before anyone types
+                describe.chat(describe.messages(mapper, table, rows, spec, "(none yet)"), max_tokens=1)
+            for line in lines:
+                state["lines"].append(describe.rule_for(mapper, table, rows, spec, line))
+        except Exception as e:  # never leave the page waiting on a job that died
+            state["lines"].append({"line": "", "status": "failed", "message": f"stopped: {e}"})
+        finally:
+            state["done"] = True
+
+
+@app.post("/api/v1/describe")
+def describe_rules(file: UploadFile, table: str = Form(...), tables: str = Form(""), instructions: str = Form("")):
+    """Start turning instructions (one per line) into rules for one target table; {"id"} to ask
+    /describe/{id} for the answers as they come. No instruction: only prepares the model for this
+    table and file. An answer is a suggestion for the reviewer: nothing is stored or approved here."""
+    if not describe.LLM_URL:
+        raise HTTPException(503, "describing rules in words is not set up on this deployment (LIQ_LLM_URL)")
+    lines = [line.strip() for line in instructions.splitlines() if line.strip()]
+    if len(lines) > MAX_LINES or any(len(line) > MAX_LINE_CHARS for line in lines):
+        raise HTTPException(422, f"at most {MAX_LINES} instructions of {MAX_LINE_CHARS} characters each")
+    if sum(not s["done"] for s in _describing.values()) >= MAX_WAITING:
+        raise HTTPException(429, "the model is busy with other requests: try again in a minute")
+    _, _, jobs = _job(file, tables or json.dumps([{"table": table}]))
+    job = _one(jobs, table)
+    spec = describe.specification(table, [TARGET_DIR, *sorted(Path(EXTRA_TARGETS).glob("*"))])
+    for old in list(_describing)[:-50]:  # finished long ago
+        del _describing[old]
+    job_id, state = os.urandom(8).hex(), {"lines": [], "total": len(lines), "done": False}
+    _describing[job_id] = state
+    threading.Thread(target=_describe, args=(state, job["mapper"], table, job["rows"], spec, lines), daemon=True).start()
+    return {"id": job_id}
+
+
+@app.get("/api/v1/describe/{job_id}")
+def described(job_id: str):
+    if job_id not in _describing:
+        raise HTTPException(404, "no such request (the server may have restarted): ask again")
+    return _describing[job_id]
 
 
 @app.post("/api/v1/check")

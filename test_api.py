@@ -58,7 +58,7 @@ def _admin(monkeypatch):
 
 
 def test_health_and_plan():
-    assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 12, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD)}
+    assert client.get("/api/v1/health").json() == {"status": "ok", "tables": 12, "writes": main.ALLOW_WRITES, "admin": bool(main.ADMIN_PASSWORD), "describe": False}
     loan = next(t for t in client.get("/api/v1/tables").json() if t["table"] == "loan")
     assert loan["targets"] == ["loan." + c for c in LOAN.columns]
     assert "loan.loan_id" in loan["mandatory"] and "loan.booking_branch" not in loan["mandatory"]
@@ -702,3 +702,42 @@ def test_a_named_column_is_placed_before_one_with_similar_values():
     finally:
         del mapper.match
     assert remarks["sources"] == ["RMRKS"]
+
+
+def test_rules_from_instructions(monkeypatch):
+    T = "IDS_GBP_BP_DOCUMNT"
+    src = pd.read_csv("samples/bancs_document_details.csv", dtype=str, keep_default_na=False)
+    ask = lambda text: client.post("/api/v1/describe", files=_csv(src), data={"table": T, "instructions": text})
+    assert ask("Issue date").status_code == 503                                             # no model server: switched off
+    monkeypatch.setattr(main.describe, "LLM_URL", "http://model")
+    answers = {"Issue date from ISSUE_DATE.": {"target": "ISSUE_DT", "rule": "date", "sources": ["ISSUE_DATE"], "params": {}},
+               "Status is always 7.": {"target": "DOC_STAT", "rule": "constant", "sources": [], "params": {"value": "}}}"}},
+               "Old account number is the account reference.": {"target": "OLD_ACNT_NO", "rule": "constant", "sources": [], "params": {"value": "ACCOUNT_REF"}},
+               "Status is 3 when expired, otherwise 7.": {"target": "DOC_STAT", "rule": "unsupported", "sources": [], "params": {}}}
+    seen = []
+
+    def model(messages, schema=None, max_tokens=160):  # stands in for the model server
+        seen.append((messages, schema))
+        line = messages[-1]["content"].rsplit("Instruction: ", 1)[1]
+        return json.dumps(answers[line]) if schema else ""
+    monkeypatch.setattr(main.describe, "chat", model)
+
+    def wait(job):
+        for _ in range(200):
+            state = client.get(f"/api/v1/describe/{job}").json()
+            if state["done"]:
+                return state
+            main.time.sleep(0.02)
+        raise AssertionError("the job did not finish")
+    assert wait(ask("").json()["id"]) == {"lines": [], "total": 0, "done": True} and seen[-1][1] is None   # no instruction: the prompt is only read
+    got = wait(ask("\n".join(answers) + "\n\n").json()["id"])
+    assert got["total"] == 4 and [r["status"] for r in got["lines"]] == ["ok", "failed", "ok", "unsupported"]
+    # formats come from the data and the target, not from the model; a column's name as a constant is a copy
+    assert got["lines"][0]["assignment"] == {"target": f"{T}.ISSUE_DT", "rule": "date", "sources": ["ISSUE_DATE"], "params": {"format": "DD-Mon-YYYY", "to": "YYYYMMDD"}}
+    assert got["lines"][2]["assignment"] == {"target": f"{T}.OLD_ACNT_NO", "rule": "copy", "sources": ["ACCOUNT_REF"], "params": {}}
+    assert "could not be read" in got["lines"][1]["message"]
+    # the model is given the specification, every target and every source column, and held to them
+    prompt, schema = seen[-1]
+    assert "Defaulted to 41" in prompt[-1]["content"] and "- ROW_ID VARCHAR2(20)" in prompt[-1]["content"] and '- RMRKS: ["Received by post"' in prompt[-1]["content"]
+    assert schema["anyOf"][0]["properties"]["target"]["enum"][0] == "ROW_ID" and "RMRKS" in schema["anyOf"][0]["properties"]["sources"]["items"]["enum"]
+    assert ask("x" * 301).status_code == 422 and client.get("/api/v1/describe/nope").status_code == 404

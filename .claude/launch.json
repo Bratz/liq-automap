@@ -4,7 +4,19 @@
     {
       "name": "liq-api-sqlite",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-c", "import os, tempfile; d = tempfile.mkdtemp(); os.environ.update(DATABASE_URL='sqlite:///' + os.path.join(d, 'dev.db').replace(chr(92), '/'), LIQ_MODEL_DIR=os.path.join(tempfile.gettempdir(), 'liq-dev-model-p4'), LIQ_API_ALLOW_WRITES='1', LIQ_ADMIN_PASSWORD='local-dev-admin'); import uvicorn; uvicorn.run('api.main:app', port=8070)"],
+      "runtimeArgs": [
+        "-c",
+        "import os, tempfile; d = tempfile.mkdtemp(); os.environ.update(DATABASE_URL='sqlite:///' + os.path.join(d, 'dev.db').replace(chr(92), '/'), LIQ_MODEL_DIR=os.path.join(tempfile.gettempdir(), 'liq-dev-model-p4'), LIQ_API_ALLOW_WRITES='1', LIQ_ADMIN_PASSWORD='local-dev-admin'); import uvicorn; uvicorn.run('api.main:app', port=8070)"
+      ],
+      "port": 8070
+    },
+    {
+      "name": "liq-api-describe",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-c",
+        "import os, tempfile; d = tempfile.mkdtemp(); os.environ.update(DATABASE_URL='sqlite:///' + os.path.join(d, 'dev.db').replace(chr(92), '/'), LIQ_MODEL_DIR=os.path.join(tempfile.gettempdir(), 'liq-dev-model-p4'), LIQ_API_ALLOW_WRITES='1', LIQ_ADMIN_PASSWORD='local-dev-admin', LIQ_LLM_URL='http://127.0.0.1:8099'); import uvicorn; uvicorn.run('api.main:app', port=8070)"
+      ],
       "port": 8070
     }
   ]
