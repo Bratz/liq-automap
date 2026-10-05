@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       examples:
-        description: "Give the model the examples an admin might add (bench.EXAMPLES)"
-        type: boolean
-        default: false
+        description: "How many of the examples an admin might add to give the model (the first N of bench.EXAMPLES; 0 = none)"
+        type: string
+        default: "0"
 
 concurrency:
   group: deploy-oci
@@ -38,5 +38,5 @@ jobs:
             sudo docker compose cp ../../bench liq-api:/app/bench
             sudo docker compose cp ../../samples liq-api:/app/samples
             echo INSTRUCTIONS-BEGIN
-            sudo docker compose exec -T liq-api python - --instructions ${{ inputs.examples && '--examples' || '' }} < ../../bench.py 2>/dev/null
+            sudo docker compose exec -T liq-api python - --instructions --examples=${{ inputs.examples }} < ../../bench.py 2>/dev/null
             echo INSTRUCTIONS-END

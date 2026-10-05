@@ -10,7 +10,7 @@ target data only. Everything here is scored through planner.plan, as the site do
   python bench.py --joined   several source files joined for one target table (see joined()); also part of the full run
   python bench.py --instructions   the rule builder on bench/instructions.json: each instruction in words against
                              the rule it should give, judged by what the rule writes (run on the VM, by a workflow);
-                             with --examples, given the examples an admin might add for the table
+                             with --examples=N, given the first N examples an admin might add for the table
 
 Simulated sets: automap.simulate fits on half of each table's rows and hides one column in eight; the
 other half is the source. Its headers are then disguised one way per run:
@@ -547,8 +547,9 @@ def compare(before, after):
 def main(argv):
     if "--renames" in argv:
         return renames()
-    if "--instructions" in argv:  # with --examples: every instruction again with EXAMPLES, to see what an admin's examples change
-        return instructions(examples=EXAMPLES) if "--examples" in argv else instructions()
+    if "--instructions" in argv:  # with --examples=N: every instruction given the first N of EXAMPLES, to see what an admin's examples change
+        given = next((a.partition("=")[2] for a in argv if a.startswith("--examples")), "0")
+        return instructions(examples=EXAMPLES[:int(given or len(EXAMPLES))])
     if "--compare" in argv:
         return compare(*argv[argv.index("--compare") + 1:][:2])
     if "--joined" in argv:
