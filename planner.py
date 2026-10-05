@@ -17,6 +17,7 @@ Before any of that, dates and numbers written in another style are read into the
 import json
 import re
 
+import numpy as np
 import pandas as pd
 
 import automap
@@ -82,6 +83,36 @@ def _measure(series, target_profile):
     if (target_profile or {}).get("numeric", 0) >= 0.9:
         return pd.to_numeric(series, errors="coerce")
     return None
+
+
+# Distribution-based matching (Zhang et al. 2011, as in the Valentine suite): two date or number columns are
+# alike when their values lie in the same places, measured by the Earth Mover's Distance between them.
+SPREAD = False                    # see ML_NOTES.md for what was measured and why this is as it is
+SPREAD_BASIS = "spread of values"  # basis of a placement resting on it alone: never approved automatically
+SPREAD_FROM = 0.5                  # a column is placed on this evidence alone from this likeness
+QUANTILES = 21                     # a column is kept as this many evenly spaced quantiles
+
+
+def spread(series, target_profile):
+    """Where a column's values lie, as QUANTILES quantiles (dates in days), read as the target writes them;
+    None unless nearly all of at least ORDER_ROWS values read as that kind."""
+    m = _measure(series, target_profile)
+    if m is None:
+        return None
+    filled = _clean(series)
+    m = m.dropna()
+    if len(m) < ORDER_ROWS or len(m) < 0.9 * len(filled):
+        return None
+    x = (m - pd.Timestamp("1970-01-01")).dt.days if pd.api.types.is_datetime64_any_dtype(m) else m.astype(float)
+    return [float(q) for q in np.quantile(x, np.linspace(0, 1, QUANTILES))]
+
+
+def spread_alike(mine, theirs):
+    """1 less the Earth Mover's Distance between two columns kept as quantiles, in units of the second's
+    width (its 5% to 95%): 1 = the same places, 0 = a whole width apart or more."""
+    a, b = np.array(mine), np.array(theirs)
+    width = (b[-2] - b[1]) or 1.0
+    return max(0.0, 1 - float(np.abs(a - b).mean()) / width)
 
 
 def before(x, y):
@@ -368,6 +399,37 @@ def plan(mapper, src, log, source_system=""):
                 ca, cb = a["sources"][0], b["sources"][0]
                 for x, c in ((a, cb), (b, ca)):
                     x.update(sources=[c], confidence=round(score[(c, x["target"])], 3), basis=_basis(pair[(c, x["target"])]))
+
+    # 4c. lookalikes told apart by where their values lie. Only among columns whose name says nothing, and
+    # only between targets of one kind (dates, or numbers): the score has said what kind a column is, and
+    # cannot say which. The pairs are taken best first by score and likeness together.
+    spreads = getattr(mapper, "spreads", {}) if SPREAD else {}
+    if spreads:
+        unnamed = [c for c in rest if max(pair[(c, t)]["name"] for t in targets) < automap.HEADER_SUPPORTS]
+        held = {a["sources"][0]: a for a in out if a["rule"] == "copy" and a["basis"] in ("model", *automap.ONE_SIDED) and a["sources"][0] in unnamed}
+        mine_now, dated = {a["target"] for a in held.values()}, set()
+        for date in (True, False):
+            mine = [t for t in spreads if (profiles[t].get("date", 0) >= 0.9) == date and (t not in filled or t in mine_now)]
+            if len(mine) < 2:
+                continue
+            lie = {c: spread(src[c], profiles[mine[0]]) for c in unnamed if c not in dated and (c in held or c not in used)}
+            lie = {c: q for c, q in lie.items() if q and (c not in held or held[c]["target"] in mine)}
+            dated |= set(lie) if date else set()
+            alike = {(c, t): spread_alike(q, spreads[t]) for c, q in lie.items() for t in mine if (c, t) not in rejected}
+            taken, chosen = set(), {}
+            for c, t in sorted((x for x in alike if score[x] >= PLACE_FROM or alike[x] >= SPREAD_FROM), key=lambda x: -(score[x] + alike[x])):
+                if c not in chosen and t not in taken:
+                    chosen[c] = t
+                    taken.add(t)
+            for c in lie:
+                was = held.get(c)
+                if was and chosen.get(c) != was["target"]:
+                    out.remove(was)
+                    del filled[was["target"]]
+                    used.discard(c)
+            for c, t in chosen.items():
+                if t not in filled:
+                    add(t, "copy", [c], {}, *((score[(c, t)], _basis(pair[(c, t)])) if score[(c, t)] >= PLACE_FROM else (alike[(c, t)], SPREAD_BASIS)))
 
     # 5. reformat where the source writes the same thing differently
     coded = getattr(mapper, "code_of", {})

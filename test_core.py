@@ -318,3 +318,18 @@ def test_sql_for_a_chain_a_condition_and_repeated_rows():
     assert sorted(ran.id) == ["R001", "R002", "R003"]                               # the repeated row is numbered once
     key = lambda d: sorted(map(tuple, d[list(rules_for)].astype(str).values.tolist()))
     assert key(ran) == key(app)
+
+
+def test_where_values_lie_tells_two_columns_of_dates_apart():
+    # distribution-based matching (planner.SPREAD, off by default): a column is kept as quantiles, and two
+    # columns are alike by the Earth Mover's Distance between them, in units of the second's width
+    import planner
+
+    day = lambda offsets: pd.Series([(pd.Timestamp("2020-01-01") + pd.Timedelta(days=int(d))).strftime("%Y-%m-%d") for d in offsets])
+    dates = {"date": 1.0, "date_format": "YYYY-MM-DD"}
+    issued, expires = planner.spread(day(range(0, 400, 4)), dates), planner.spread(day(range(1800, 2200, 4)), dates)
+    assert len(issued) == planner.QUANTILES and issued[0] < issued[-1]
+    assert planner.spread_alike(issued, issued) == 1.0 and planner.spread_alike(planner.spread(day(range(2, 402, 4)), dates), issued) > 0.99
+    assert planner.spread_alike(expires, issued) == 0.0                                  # five years on: not the same column
+    assert planner.spread(pd.Series(["a", "b"] * 20), dates) is None and planner.spread(day(range(5)), dates) is None   # not dates; too few
+    assert planner.spread(pd.Series(map(str, range(100))), {"numeric": 1.0})[-1] == 99.0 and planner.SPREAD is False

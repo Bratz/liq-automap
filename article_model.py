@@ -93,6 +93,8 @@ class ArticleMapper:
         self.profiles = {k: planner.profile(s) for k, s in cols}  # how each target writes its values: for reformat rules
         self.orders = {k: v for t, df in tables.items() for k, v in planner.orders(df, {f"{t}.{c}": self.profiles[f"{t}.{c}"] for c in df.columns}).items()}
         self.datatypes = {k: datatypes[k] for k in self.targets}  # declared types: for the generated SQL's casts
+        # where each date or number column's values lie (not the coded ones: a code number is a name, not an amount)
+        self.spreads = {k: q for k, s in cols if k not in (code_links or {}) for q in [planner.spread(s, self.profiles[k])] if q}
         self.keys = [k for k in self.targets if k in set(keys)]  # what identifies a row: the output holds one row per key
         self.mandatory = [k for k in self.targets if k in set(mandatory) | set(keys)]  # a key cannot be left empty
         self.code_of = {k: n for k, n in (code_links or {}).items() if k in self.targets}

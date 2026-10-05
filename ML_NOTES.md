@@ -1019,3 +1019,33 @@ The System A file's headers replaced, no source dictionary given, the model as t
 - One file, 17 columns, target values invented from the specification. The next thing to try is
   choosing among date targets by the order the dates keep (today the order only swaps two columns
   that were both placed).
+
+### Distribution-based matching: built, measured, left off (2026-10-05)
+Zhang et al. (2011), as in the Valentine suite: two columns are alike when their values lie in the
+same places, by the Earth Mover's Distance. Built per column, as published, for dates and numbers
+(`planner.spread`, `spread_alike`, step 4c of `plan`; the model keeps 21 quantiles per date or number
+target, coded ones left out). Used only among source columns whose name says nothing, and only
+between targets of one kind; pairs taken best first by score and likeness together; a placement
+resting on it alone has the basis "spread of values". `planner.SPREAD = False`.
+
+| Set | Without: right / wrong | With: right / wrong | Placed by spread alone |
+|---|---|---|---|
+| System A file, cryptic headers (17 with a target) | 10 / 0, and 2 no-target columns placed | 13 / 2, and 3 placed | 6, of which 3 right |
+| System A file, its own headers | 16 / 0 | 16 / 0 | 0 |
+| simulated, headers that say something (414 x 3 seeds) | 411 / 3 | 411 / 3 | 0 |
+| simulated, headers that say nothing | 359 / 21 | 360 / 38 | 19, of which 9 right |
+| simulated, numbered headers | 332 / 53 | 333 / 69 | 18, of which 8 right |
+
+- It is right about half the time it acts, on every set. On the simulated sets it adds one right
+  column and 16 or 17 wrong ones; those sources are cut from the target's own tables, the case most
+  in its favour.
+- Why: columns of one kind in one table lie in the same places. On the System A file every date
+  scores 0.92 to 0.94 against the target it was given, right or wrong: demand, issue, signed,
+  received and scanned dates are days apart. So no floor on the likeness helps (0.3, 0.5 and 0.7
+  give the same placements), and it put the mandatory `ISSUE_DATE` on `DEMAND_DT`.
+- It also needs source and target to cover the same period, which two invented samples do and a real
+  extract need not.
+- Left off, as a change that is not a clear gain. What did tell the six System A dates apart, tried
+  by hand the same day, is the row-wise form: the order of two dates in a row, the gap between them
+  and how often each is blank (6 of 6, the true assignment first of 5,040). That is not built, and
+  both samples are invented with the same relationships, so it is not evidence yet either.
