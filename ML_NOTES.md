@@ -762,3 +762,30 @@ Three seeds, 414 columns with a target per set:
   whether the right source table is found for a column. The objects are named `src_a`, `src_b`: a real
   object name in the prefix is no longer compared at all, which is safe but also means it cannot help.
   The sample set's two looked-up files are invented, with logical names close to the target's.
+
+### The rule builder with four examples from an admin (run on the VM, commit `a32ec18`)
+`bench.EXAMPLES` gained a comparison with a number and a running number, and the workflow a switch to
+give the examples to every instruction, not only the conditions. All 58 instructions, same rule-builder code:
+
+| | Right | Wrong rule offered | Nothing offered |
+|---|---|---|---|
+| No examples | 45 | 1 | 12 |
+| Four examples | 50 | 0 | 8 |
+
+By set, no examples -> four examples: the 26 earlier 21 -> 23, the 24 fresh 20 -> 19, the 8 conditions
+and chains 4 -> 8.
+- **Conditions are all right with the examples** (0 of 4 -> 4 of 4), and two of three running numbers.
+- **The examples also cost something.** Four plain instructions that were right without them now get
+  no rule ("Received date.", "OU id from the OU code.", "The purpose code fills the document purpose.",
+  "When the document is next reviewed."): the model answered with a condition or a constant, and the
+  check that a written value must be named in the instruction refused it. Eight instructions moved
+  to right, four moved away; none moved to a wrong rule.
+- So examples trade plain instructions for conditional ones, and the guards keep the trade from
+  producing wrong rules. Whether it is worth it for a table depends on how many of its instructions
+  are conditions.
+- **One expectation in the set was stale** and is corrected: "Document status is 3 when the status is
+  Expired, otherwise 7." was expected to have no rule, from before `when` existed. The model's answer
+  to it was right and had been counted as a wrong rule. The figures above use the corrected expectation.
+- The third and fourth examples were written after seeing which instructions failed and are close to
+  them (same target, or same source column and comparison). The gain on those says what an example
+  aimed at a failure does, not what examples do for instructions nobody has seen.

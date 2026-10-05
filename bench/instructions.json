@@ -251,10 +251,17 @@
  {
   "set": "earlier",
   "instruction": "Document status is 3 when the status is Expired, otherwise 7.",
-  "target": null,
-  "rule": "unsupported",
-  "sources": [],
-  "params": {}
+  "target": "DOC_STAT",
+  "rule": "when",
+  "sources": [
+   "DCMNT_STAT"
+  ],
+  "params": {
+   "test": "in",
+   "values": "Expired",
+   "value": "3",
+   "otherwise": "7"
+  }
  },
  {
   "set": "earlier",
