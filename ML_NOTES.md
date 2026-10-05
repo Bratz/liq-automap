@@ -672,3 +672,26 @@ which needs four design answers first. Gaps that stay open and why:
 - 23, 24: source datatypes are not read; a new source dictionary still needs a commit.
 - 27: joined sources (phase 5). 32 to 34: operations, left out by decision.
 - What still goes wrong most: a column that has no target being placed.
+
+### Phase 5: built (five commits after `3c2c0fe`; not pushed)
+Several source files for one target table (gap 27), and dictionaries an admin can upload (gap 24).
+- **Join by declaration only.** A source dictionary may give a column `refers: object.column`. One
+  file gives a table its rows (the main file, proposed as the one naming most of the table's columns,
+  changeable); the others are looked up along declared links, through chains and either way round.
+  A file no link reaches is refused by name. Nothing is joined on overlapping values or a guess.
+- **Rows.** A main row without a partner is kept with blanks; one with several partners gives a row
+  each. Both are counted and shown. For a target with a key, a second partner makes two rows that share
+  the key and differ, which the existing check reports and refuses to write.
+- **Everything after the join is unchanged**: matching, rules, checks, code values and export read the
+  joined rows in place of the one file; a looked-up column is named `object.column`, and its logical
+  name from its dictionary is used.
+- **SQL**: one staging table per file, LEFT JOINed the same way. A test runs it in DuckDB against what
+  the app writes.
+- **Saving and retraining**: the upload is stored as one zip of the files with how each table's rows
+  were joined, so an approved mapping of a looked-up column is learned from like any other.
+- **Not built**: row filters and repeating groups are not suggested for joined files; a table's main
+  file is proposed again on the next upload, not remembered; a looked-up file's staging table is
+  always named `stg_<object>`.
+- **Not measured**: there is no bench for joined sources. The only evidence is one test with two files
+  of the demo schema, written by the app's author. How well columns are matched when their names
+  carry an object prefix, and how real dictionaries behave, is unknown.
