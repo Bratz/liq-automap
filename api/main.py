@@ -11,6 +11,7 @@ import re
 import tempfile
 import threading
 import time
+import urllib.request
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -222,6 +223,7 @@ class TableSpec(BaseModel):
     """How the file feeds one target table: its rows (structure.py) and how each column is filled."""
     table: str
     main: str = ""  # with several files: the source object whose file gives the table its rows ("" = proposed)
+    notes: dict[str, str] = {}  # {target: what the reviewer wants said about it}; kept on save, "" forgets
     assignments: list[Assignment] = []
     value_mappings: list[ValuePair] = []
     filter: Filter | None = None
@@ -342,6 +344,7 @@ def _checked_values(mapper, assignments, pairs):
 
 
 NO_SOURCE = {"name": "", "names": {}, "key": [], "mandatory": [], "refers": {}, "types": {}}
+MAX_NOTE = 500  # characters of a note on one target column
 
 
 def _source(src, wanted=""):
@@ -440,6 +443,7 @@ def _job(file, tables, source_object="", others=()):
         if join and any(f["extra_rows"] for f in join["files"].values()):
             source_key = []  # a row for each partner: the main file's key no longer names one row
         jobs.append({"table": s.table, "mapper": mapper, "spec": spec, "rows": rows, "chosen": chosen, "values": values, "translate": translate,
+                     "notes": {t: " ".join(n.split())[:MAX_NOTE] for t, n in s.notes.items() if t in mapper.targets},
                      "source_key": source_key, "source": source, "src": src, "join": join,
                      "context": _context(source, [o for o in frames if o != join["main"]]) if join else names.CONTEXT.get()})
     if frames:  # what is stored for such an upload: its files with how each table's rows were joined
@@ -731,10 +735,19 @@ def export(file: UploadFile, tables: str = Form(...), source_object: str = Form(
 
 
 @app.post("/api/v1/sql")
-def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...), source_system: str = Form(""), source_object: str = Form(""), others=Depends(_others)):
-    """The mapping in generic ANSI SQL, for the ETL team to review and adapt: one INSERT ... SELECT
-    per target table, all reading the named staging table, which is expected to hold the file as
-    loaded. Nothing is stored, and the statements are never run here."""
+def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...), source_system: str = Form(""), source_object: str = Form(""),
+        dialect: str = Form("ansi"), others=Depends(_others)):
+    """The mapping in SQL, for the ETL team to review and adapt: one INSERT ... SELECT per target table, all
+    reading the named staging table, which is expected to hold the file as loaded. dialect: generic ANSI, or
+    one of sqlgen.DIALECTS; each file says at its top whether its form has ever been run. Nothing is stored,
+    and the statements are never run here."""
+    if dialect not in sqlgen.DIALECTS:
+        raise HTTPException(422, f"the SQL can be written for: {', '.join(sqlgen.DIALECTS)}")
+    with sqlgen.speaking(dialect):
+        return _sql(file, tables, staging_table, source_system, source_object, others)
+
+
+def _sql(file, tables, staging_table, source_system, source_object, others):
     src, _, jobs = _job(file, tables, source_object, others)
     report = _check(jobs)
     script = []
@@ -843,6 +856,7 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
                             columns=["source_system", "code_name", "source_value", "target_value"])
         counts["values_added"] = db.add_value_mappings(rows)
     counts["structure_added"] = db.add_structure(system, filename, table, job["spec"], (filename, raw))
+    db.set_notes(system, job["notes"])
     left_out = [c for c in left_out if c in report["unused"]]  # a column some table uses is migrated after all
     counts["not_migrated_added"] = len(db.add_mappings(pd.DataFrame(
         [{"source_system": system, "source_file": filename, "target": NOT_MIGRATED, "rule": SKIP, "sources": [c], "params": {},
@@ -874,6 +888,7 @@ def saved(source_system: str):
     cols = ["target", "rule", "sources", "params", "status", "confidence", "source_file"]
     return {"source_system": system,
             "mappings": _records(log[log.source_system == system][cols]),
+            "notes": {t: n for (_, t), n in db.notes(system).items()},
             "structures": _records(shapes[shapes.source_system == system][["table_name", "filter", "group", "status", "source_file"]]),
             "code_values": _records(values[values.source_system == system][["code_name", "source_value", "target_value", "status"]])}
 
@@ -951,16 +966,41 @@ def discard_draft(draft_id: int):
     return {"deleted": draft_id}
 
 
+def _book(sheets):
+    """{sheet name: DataFrame} as an Excel workbook, in bytes."""
+    book = io.BytesIO()
+    with pd.ExcelWriter(book, engine="openpyxl") as writer:
+        for name, frame in sheets.items():
+            frame.to_excel(writer, sheet_name=name, index=False)
+            for i, column in enumerate(frame.columns[:26]):  # wide enough to read without dragging
+                width = max([len(str(column)), *(len(str(v)) for v in frame[column].head(200))], default=8)
+                writer.sheets[name].column_dimensions[chr(65 + i)].width = min(max(width + 2, 10), 70)
+            writer.sheets[name].freeze_panes = "A2"
+    return book.getvalue()
+
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_slug = lambda text: re.sub(r"[^A-Za-z0-9_-]+", "_", text)
+
+
 @app.get("/api/v1/saved/specification")
 def specification(source_system: str):
     """The mapping specification of one source system as an Excel workbook: what has been saved, with where
     each decision stands. One row per column of every target table the system has mappings for, filled or
-    not; then the columns left out, the code values and the table choices. Read-only, like /saved."""
+    not; then the columns left out, the code values and the table choices. Read-only, like /saved.
+    The Rule and Parameters columns hold each rule exactly, so the workbook can be read back (/specification/read)."""
     system = _system(source_system)
+    return Response(_specification(system), media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="mapping_specification_{_slug(system)}.xlsx"'})
+
+
+def _specification(system, approved=False):
+    """The workbook in bytes. approved: only what is approved (the package for the ETL team)."""
     log, values, shapes = db.load_log(), db.load_value_log(), db.load_structures()
-    mine = log[log.source_system == system]
+    live = lambda frame: frame[frame.status.isin(automap.LIVE)] if approved else frame
+    mine, values, shapes, said = live(log[log.source_system == system]), live(values), live(shapes), db.notes(system)
     if mine.empty:
-        raise HTTPException(404, f"nothing has been saved for {system}")
+        raise HTTPException(404, f"nothing has been {'approved' if approved else 'saved'} for {system}")
     mappers, names_ = get_mappers(), _target_names()[0]
     by_target = {m.target: m for m in mine[mine.rule != SKIP].itertuples()}  # the last saved for a target stands
     rows = []
@@ -973,7 +1013,8 @@ def specification(source_system: str):
                 "Datatype": mapper.datatypes.get(target, "") if mapper else "", "Mandatory": "Y" if mapper and target in mapper.mandatory else "",
                 "Key": "Y" if mapper and target in mapper.keys else "", "Code list": mapper.code_of.get(target, "") if mapper else "",
                 "Source column(s)": ", ".join(m.sources) if m else "", "Rule": m.rule if m else "",
-                "How it is filled": rules.words(m.rule, list(m.sources), m.params) if m else "not mapped",
+                "Parameters": json.dumps(m.params) if m and m.params else "",
+                "How it is filled": rules.words(m.rule, list(m.sources), m.params) if m else "not mapped", "Note": said.get((system, target), ""),
                 "Status": m.status if m else "", "Confidence when suggested": "" if m is None or pd.isna(m.confidence) else round(float(m.confidence), 2),
                 "Source file": m.source_file if m else ""})
     left = mine[mine.rule == SKIP]
@@ -993,16 +1034,211 @@ def specification(source_system: str):
                                " ": [system, time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), len(mine), int((mine.status == "approved").sum()),
                                      int((mine.status == "auto_approved").sum()), int((mine.status == "pending").sum()), int((mine.status == "rejected").sum()), _run()]}),
     }
-    book = io.BytesIO()
-    with pd.ExcelWriter(book, engine="openpyxl") as writer:
-        for name, frame in sheets.items():
-            frame.to_excel(writer, sheet_name=name, index=False)
-            for i, column in enumerate(frame.columns):  # wide enough to read without dragging
-                width = max([len(str(column)), *(len(str(v)) for v in frame[column].head(200))], default=8)
-                writer.sheets[name].column_dimensions[chr(65 + i)].width = min(max(width + 2, 10), 70)
-            writer.sheets[name].freeze_panes = "A2"
-    return Response(book.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": f'attachment; filename="mapping_specification_{re.sub(r"[^A-Za-z0-9_-]+", "_", system)}.xlsx"'})
+    return _book(sheets)
+
+
+# What a row of somebody else's mapping specification says -> the headings it is found under.
+SPEC_ROLES = {
+    "table": ["target table", "table", "target entity"],
+    "target": ["target column", "target field", "target attribute", "target"],
+    "sources": ["source column", "source columns", "source field", "source attribute", "source"],
+    "transformation": ["transformation", "transformation rule", "mapping rule", "logic", "how it is filled"],
+}
+OWN = ("Target table", "Target column", "Source column(s)", "Rule", "Parameters")  # the headings of this app's own workbook
+
+
+@app.post("/api/v1/specification/read")
+def read_specification(file: UploadFile, roles: str = Form(""), sheet: str = Form("")):
+    """A mapping specification read for the reviewer to bring into the page: one row per target column it fills,
+    {"table", "column", "sources", "rule", "params", "instruction"}. This app's own workbook is read back exactly
+    ("own": true). Any other layout (CSV or .xlsx) is read by its headings, proposed here and confirmed by the
+    reviewer (roles: JSON {role: heading}): a row with no transformation and one source column is a copy
+    (rule "copy"); a row with a transformation in words has no rule and an instruction for the rule builder.
+    Nothing is stored, and nothing read here is checked against a file or a table: the page does that."""
+    table, sheets = _sheet(file, sheet)
+    d = automap.dictionary_table(table)
+    if d.empty:
+        raise HTTPException(422, "the file has no rows under its headings")
+    out = {"headings": list(d.columns), "sheets": sheets, "sheet": (sheet if sheet in sheets else sheets[0]) if sheets else ""}
+    if set(OWN) <= set(d.columns):
+        rows = []
+        for r in d[d["Rule"].str.strip() != ""].to_dict("records"):
+            try:
+                params = json.loads(r["Parameters"] or "{}")
+            except ValueError:
+                raise HTTPException(422, f"{r['Target column']}: its Parameters cannot be read")
+            # ponytail: a source column with ", " in its own name does not survive the workbook; a sheet of exact rules if one turns up
+            rows.append({"table": r["Target table"], "column": r["Target column"], "sources": [c for c in r["Source column(s)"].split(", ") if c],
+                         "rule": r["Rule"], "params": params, "instruction": "", "note": r.get("Note", "")})
+        return {**out, "own": True, "roles": {}, "rows": rows}
+    chosen = {**automap.dictionary_roles(d, SPEC_ROLES),
+              **{r: h for r, h in (_said(roles) if roles.strip() else {}).items() if r in SPEC_ROLES and (h in d.columns or h == "")}}
+    get = lambda role: d[chosen[role]].astype(str).str.strip() if chosen.get(role) in d.columns else pd.Series("", index=d.index)
+    rows = []
+    for t, column, sources, text in zip(get("table"), get("target"), get("sources"), get("transformation")):
+        text = " ".join(text.split())  # an instruction is one line
+        if not t and "." in column:
+            t, column = column.split(".", 1)  # TABLE.COLUMN under one heading
+        sources = [c.strip() for c in re.split(r"[,;+\n]", sources) if c.strip()]
+        if column and (sources or text):
+            copy = not text and len(sources) == 1
+            # ponytail: an instruction is cut at what the rule builder takes; a longer transformation needs a person
+            # several source columns and no transformation: neither a rule nor an instruction, and the page says so
+            said = f"{column}{' from ' + ', '.join(sources) if sources else ''}: {text}"[:MAX_LINE_CHARS] if text else ""
+            rows.append({"table": t, "column": column, "sources": sources, "rule": "copy" if copy else "", "params": {}, "instruction": said, "note": ""})
+    return {**out, "own": False, "roles": chosen, "rows": rows}
+
+
+# ---- the package for the ETL team, from what is approved ---------------------------------------
+
+def _stored_join(system, table):
+    """How a table's rows were joined when its mappings were saved from several files, as sqlgen.joined takes it."""
+    content = db.stored_upload(system, table)
+    if not content or not content.startswith(b"PK"):
+        return None
+    with zipfile.ZipFile(io.BytesIO(content)) as z:
+        t = json.loads(z.read("manifest.json"))["tables"].get(table)
+    return t and {"main": t["main"], "files": {h["object"]: {"from": h["from"], "on": h["on"]} for h in t["hops"]}}
+
+
+@app.get("/api/v1/saved/package")
+def package(source_system: str, dialect: str = "ansi"):
+    """Everything the ETL team needs for one source system, in one zip, built from approved mappings only:
+    the specification, one SQL file per target table (in the dialect asked for), the code crosswalks, and a
+    README saying what is in it and what was left out. The SQL is built without a file, so it carries none
+    of the notes about the data that the SQL of the mapping page has. Read-only, like /saved."""
+    system = _system(source_system)
+    if dialect not in sqlgen.DIALECTS:
+        raise HTTPException(422, f"the SQL can be written for: {', '.join(sqlgen.DIALECTS)}")
+    log = db.load_log()
+    mine = log[(log.source_system == system) & (log.rule != SKIP)]
+    live = mine[mine.status.isin(automap.LIVE)].drop_duplicates("target", keep="last")
+    if live.empty:
+        raise HTTPException(404, f"nothing has been approved for {system}")
+    mappers, values = get_mappers(), db.approved_values(system)
+    shapes = {s["table"]: s for s in db.approved_structures(system)}
+    files, listed = {"specification.xlsx": _specification(system, approved=True)}, []
+    for table, rows in live.groupby(live.target.str.split(".", n=1).str[0], sort=False):
+        mapper = mappers.get(table)
+        if mapper is None:
+            listed.append(f"{table}: no longer a target table; no SQL written")
+            continue
+        chosen = sorted(({"target": r.target, "rule": r.rule, "sources": list(r.sources), "params": r.params} for r in rows.itertuples() if r.target in mapper.targets),
+                        key=lambda a: mapper.targets.index(a["target"]))
+        translate = {a["target"]: values[mapper.code_of[a["target"]]] for a in chosen if mapper.code_of.get(a["target"]) in values}
+        spec = {k: shapes.get(table, {}).get(k) for k in ("filter", "group")}
+        stage = lambda name: "stg_" + (re.sub(r"[^A-Za-z0-9]+", "_", Path(name).stem).strip("_").lower() or "file")
+        staging, join, source = stage(rows.source_file.iloc[-1]), _stored_join(system, table), None
+        heading = [f"Source system: {system}   Target table: {table}   From the {len(chosen)} approved mappings of this table.",
+                   "Built without a file: nothing here was checked against data. The SQL of the mapping page says what a file's rows do."]
+        unfilled = [t.split(".", 1)[1] for t in mapper.mandatory if t not in {a["target"] for a in chosen}]
+        if unfilled:
+            heading.append(f"NOT COMPLETE: no approved mapping fills the mandatory {', '.join(unfilled)}.")
+        try:
+            with sqlgen.speaking(dialect):
+                if join:
+                    stages = {o: stage(o) for o in [join["main"], *join["files"]]}
+                    source = sqlgen.joined(stages, join, sorted(structure.used(spec, chosen)))
+                    heading += [f"Staging table {name} is expected to hold the file of {o}" for o, name in stages.items()]
+                text = sqlgen.statement(table, chosen, mapper.datatypes, staging, translate, heading, spec, [k.split(".", 1)[1] for k in mapper.keys], source)
+        except ValueError as e:
+            text = f"-- {table}: the SQL could not be written: {e}\n"
+        files[f"sql/{table}.sql"] = text
+        listed.append(f"{table}: {len(chosen)} of {len(mapper.targets)} columns" + (f"; mandatory not filled: {', '.join(unfilled)}" if unfilled else ""))
+    means = {(n, str(v)): d for m in mappers.values() for n, entries in m.codes.items() for v, d in entries.items()}
+    for name, pairs in values.items():
+        files[f"crosswalks/{_slug(name)}.csv"] = pd.DataFrame({"source_value": list(pairs), "target_code": list(pairs.values()),
+                                                               "meaning": [means.get((name, str(v)), "") for v in pairs.values()]}).to_csv(index=False)
+    waiting = int((mine.status == "pending").sum())
+    files["README.txt"] = "\n".join([
+        f"Mapping package for source system {system}", f"Written {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())} by the column automapper; model {_run()}", "",
+        "Built from APPROVED mappings only." + (f" {waiting} saved mappings still wait for an admin and are not in here." if waiting else ""), "",
+        "specification.xlsx   what fills each target column, the code values and the table choices",
+        f"sql/                 one INSERT ... SELECT per target table, written as {sqlgen.DIALECTS[dialect]}: {sqlgen._RUN[dialect]}",
+        "crosswalks/          per code list, the source values and the target code each stands for (also inside the SQL)", "",
+        "Target tables:", *[f"  {line}" for line in listed], "",
+        "The SQL was built without a file. A reconciliation report (rows read, written, left out) comes from the mapping page, with a file.", ""])
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, content in files.items():
+            z.writestr(name, content)
+    return Response(buffer.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="mapping_package_{_slug(system)}.zip"'})
+
+
+@app.post("/api/v1/reconciliation")
+def reconciliation(file: UploadFile, tables: str = Form(...), source_system: str = Form(""), source_object: str = Form(""), others=Depends(_others)):
+    """What happens to the rows of this file under this mapping, as an Excel workbook to keep with a load: per
+    target table the rows read and written and why the two differ, and per filled column the rows its rule
+    did not fit, the rows left blank and the values its declared type will not take. Nothing is stored."""
+    _, _, jobs = _job(file, tables, source_object, others)
+    report = _check(jobs)
+    per_table, per_column = [], []
+    for j, r in zip(jobs, report["tables"]):
+        join = (j["join"] or {}).get("files", {})
+        out = j["out"]
+        fits = {a["target"]: planner.describe(a, j["rows"])["misfits"]["count"] for a in j["chosen"]}
+        per_table.append({
+            "Target table": j["table"], "Rows in the file": int(len(j["src"]) - sum(f["extra_rows"] for f in join.values())),
+            "Rows added by several partners": sum(f["extra_rows"] for f in join.values()),
+            "Rows with no partner": "; ".join(f"{o}: {f['no_partner']}" for o, f in join.items()),
+            "Rows read for this table": r["rows"], "Left out: blank key": r["blank_key"], "Left out: same as another row": r["duplicates"],
+            "Rows written": r["written"], "Keys whose rows disagree": r["conflicts"],
+            "Values that did not fit their rule": sum(fits.values()), "Values the declared type will not take": sum(m["count"] for m in r["type_misfits"].values()),
+            "Mandatory values left blank": sum(r["blank_mandatory"].values()), "Mandatory columns not filled": ", ".join(t.split(".", 1)[1] for t in r["mandatory_unfilled"])})
+        for a in j["chosen"]:
+            column, unfit = a["target"].split(".", 1)[1], r["type_misfits"].get(a["target"], {})
+            per_column.append({"Target table": j["table"], "Target column": column, "How it is filled": rules.words(a["rule"], list(a["sources"]), a["params"]),
+                               "Rows written": r["written"], "Blank": _blank(out[column]), "Rows the rule did not fit": fits[a["target"]],
+                               "Values the declared type will not take": unfit.get("count", 0), "Why": unfit.get("why", ""),
+                               "For example": ", ".join(map(str, unfit.get("examples", [])))})
+    about = pd.DataFrame({"": ["Source system", "File", "Written", "Source columns not used", "Model"],
+                          " ": [source_system.strip(), " + ".join(jobs[0]["files"].values()) if jobs[0]["join"] else file.filename or "upload.csv",
+                                time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), ", ".join(report["unused"]), _run()]})
+    return Response(_book({"Tables": pd.DataFrame(per_table), "Columns": pd.DataFrame(per_column), "About": about}), media_type=XLSX)
+
+
+# ---- for the admin: is everything up, and how far along is each source system ------------------
+
+def _answers(url):
+    """Whether a model server answers, in a few words."""
+    if not url:
+        return "not set up"
+    try:
+        with urllib.request.urlopen(url + "/health", timeout=3):
+            return "answers"
+    except Exception as e:
+        return f"does not answer ({type(e).__name__})"
+
+
+@app.get("/api/v1/status", dependencies=[Depends(require_admin)])
+def status():
+    """What the service is running on: the training in use and what waits for the next one, and whether the
+    database and the two model servers answer."""
+    counts = {s["source_system"]: s["mappings"] for s in db.source_systems()}  # the database answers, or there is no answer at all
+    run, targets = _run(), _targets()["tables"]
+    return {"model_run": run, "trained": f"{run[:4]}-{run[4:6]}-{run[6:8]} {run[9:11]}:{run[11:13]} UTC" if re.match(r"\d{8}T\d{6}Z", run) else "",
+            "tables": len(get_mappers()), "columns": sum(len(m.targets) for m in get_mappers().values()),
+            "waiting": [f"{t['table']} ({t['waiting']})" for t in targets if t["waiting"]] + (["logical names changed"] if _names_listing()["pending"] else []),
+            "services": [{"name": "Database", "state": "answers"}, {"name": "Rule builder (language model)", "state": _answers(describe.LLM_URL)},
+                         {"name": "Logical names (embedding model)", "state": _answers(names.EMBED_URL)}],
+            "saving": ALLOW_WRITES, "source_systems": len(counts), "mappings": sum(counts.values()), "drafts": len(db.list_drafts())}
+
+
+@app.get("/api/v1/progress", dependencies=[Depends(require_admin)])
+def progress():
+    """How far along each source system is, per target table: of the table's columns how many are mapped (the
+    last saved for a column stands; a rejected one does not count), approved or waiting, and which mandatory
+    columns nothing fills yet."""
+    log, mappers = db.load_log(), get_mappers()
+    last = log[log.rule != SKIP].drop_duplicates(["source_system", "target"], keep="last") if len(log) else log
+    out = []
+    for (system, table), g in (last.groupby([last.source_system, last.target.str.split(".", n=1).str[0]], sort=True) if len(last) else ()):
+        mapper, filled = mappers.get(table), set(g.target[g.status != "rejected"])
+        out.append({"source_system": system, "table": table, "columns": len(mapper.targets) if mapper else None, "mapped": len(filled),
+                    "approved": int(g.status.isin(automap.LIVE).sum()), "pending": int((g.status == "pending").sum()), "rejected": int((g.status == "rejected").sum()),
+                    "mandatory_unfilled": [t.split(".", 1)[1] for t in mapper.mandatory if t not in filled] if mapper else []})
+    return out
 
 
 @app.post("/api/v1/login")
@@ -1015,7 +1251,8 @@ def login(req: Login):
 
 @app.get("/api/v1/mappings", dependencies=[Depends(require_admin)])
 def list_mappings():
-    return _records(db.load_log())  # sources is a list and params an object in each record
+    said = db.notes()
+    return [{**m, "note": said.get((m["source_system"], m["target"]), "")} for m in _records(db.load_log())]  # sources is a list and params an object in each record
 
 
 # What an admin reviews, by the name in its URL: (set the status of many, delete many for good).
@@ -1131,7 +1368,8 @@ def read_dictionary(file: UploadFile, roles: str = Form(""), sheet: str = Form("
     return _read_dictionary(file, roles, sheet, automap.ROLES)
 
 
-def _read_dictionary(file, roles, sheet, known):
+def _sheet(file, sheet):
+    """(an uploaded CSV, or one sheet of an uploaded workbook, read without headings; the workbook's sheets)."""
     raw = file.file.read(MAX_UPLOAD + 1)
     if len(raw) > MAX_UPLOAD:
         raise HTTPException(413, f"file larger than {MAX_UPLOAD // 2**20} MB")
@@ -1144,7 +1382,12 @@ def _read_dictionary(file, roles, sheet, known):
         else:
             table = pd.read_csv(io.BytesIO(raw), header=None, dtype=str, sep=None, engine="python")
     except Exception:
-        raise HTTPException(400, "could not read the file: a dictionary is a CSV or an Excel workbook (.xlsx)")
+        raise HTTPException(400, "could not read the file: it must be a CSV or an Excel workbook (.xlsx)")
+    return table, sheets
+
+
+def _read_dictionary(file, roles, sheet, known):
+    table, sheets = _sheet(file, sheet)
     d = automap.dictionary_table(table)
     if d.empty:
         raise HTTPException(422, "the file has no rows under its headings")

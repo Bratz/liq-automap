@@ -1164,3 +1164,96 @@ def test_a_target_table_is_added_on_the_page(monkeypatch):
         client.put("/api/v1/targets/demo", json={"on": True}, headers=auth)
         client.post("/api/v1/train", headers=auth)
     assert client.delete("/api/v1/targets/T_INVOICE", headers=auth).status_code == 404 and len(client.get("/api/v1/tables").json()) == 12
+
+
+def test_notes_dialects_status_progress_a_specification_read_back_the_package_and_reconciliation(monkeypatch):
+    import zipfile
+    monkeypatch.setattr(main, "ALLOW_WRITES", True)
+    auth = _admin(monkeypatch)
+    S = "PKG"
+    plan = _plan(system=S).json()
+    # the best few of a target's ranking say what their score was made of; the rest only the score
+    top = plan["ranking"]["loan.loan_id"]
+    assert top[0]["source"] == "loan_id" and top[0]["name"] == 1.0 and 0 <= top[0]["votes"] <= 1 and {"labels", "field", "table"} <= set(top[0])
+    assert "votes" in top[main.planner.WHY - 1] and "votes" not in top[main.planner.WHY]
+
+    chosen = _pick(plan["assignments"]) + [{"target": "loan.status", "rule": "copy", "sources": ["flag_cd"], "params": {}}]
+    next(a for a in chosen if a["target"] == "loan.booking_branch").update(rule="substring", params={"start": 1, "length": 3})
+    codes = [{"target": "loan.status", "source_value": v, "target_value": "4"} for v in ODD]
+    tables = json.dumps([{"table": "loan", "assignments": chosen, "value_mappings": codes,
+                          "notes": {"loan.status": "  agreed with   the business ", "payment.amount": "not of this table"}}])
+    assert client.post("/api/v1/mappings", files=_csv(SRC), data={"table": "loan", "tables": tables, "source_system": S}).status_code == 200
+    # a note is kept with the source system and the target, and shown wherever the mapping is
+    assert client.get("/api/v1/saved", params={"source_system": S}).json()["notes"] == {"loan.status": "agreed with the business"}
+    listed = [m for m in client.get("/api/v1/mappings", headers=auth).json() if m["source_system"] == S]
+    assert {m["note"] for m in listed} == {"", "agreed with the business"} and next(m for m in listed if m["note"])["target"] == "loan.status"
+
+    # the SQL of the page, written for one database
+    sql = lambda dialect: client.post("/api/v1/sql", files=_csv(SRC), data={"tables": tables, "staging_table": "stg", "dialect": dialect})
+    assert sql("oracle").text.startswith("-- Oracle generated") and "SUBSTR(TRIM(" in sql("oracle").text and "NEVER been run" in sql("oracle").text
+    assert sql("db2").text.startswith("-- DB2 for Linux, UNIX and Windows generated") and sql("ansi").text.startswith("-- Generic ANSI SQL") and sql("sqlserver").status_code == 422
+
+    # for the admin: what the service runs on, and how far along the source system is
+    assert client.get("/api/v1/status").status_code == 401 and client.get("/api/v1/progress").status_code == 401
+    status = client.get("/api/v1/status", headers=auth).json()
+    assert status["model_run"] == main._run() and status["trained"].endswith("UTC") and status["tables"] == len(main.get_mappers()) and status["saving"]
+    assert [s["state"] for s in status["services"]] == ["answers", "not set up", "not set up"]
+    monkeypatch.setattr(main.describe, "LLM_URL", "http://127.0.0.1:9")
+    assert client.get("/api/v1/status", headers=auth).json()["services"][1]["state"].startswith("does not answer")
+    monkeypatch.setattr(main.describe, "LLM_URL", "")
+    mine = [p for p in client.get("/api/v1/progress", headers=auth).json() if p["source_system"] == S]
+    assert len(mine) == 1 and mine[0]["table"] == "loan" and mine[0]["columns"] == len(LOAN.columns) and mine[0]["mapped"] == len(chosen)
+    assert mine[0]["approved"] + mine[0]["pending"] == len(chosen) and mine[0]["pending"] >= 2 and mine[0]["mandatory_unfilled"] == []
+
+    # the specification read back gives exactly the rules that were saved, and the note
+    book = client.get("/api/v1/saved/specification", params={"source_system": S}).content
+    read = lambda content, name, **data: client.post("/api/v1/specification/read", files={"file": (name, content)}, data=data)
+    back = read(book, "spec.xlsx").json()
+    rule = lambda target, r: (target, r["rule"], tuple(r["sources"]), json.dumps(r["params"], sort_keys=True))
+    assert back["own"] and back["sheets"][0] == "Mappings" and len(back["rows"]) == len(chosen)
+    assert {rule(f"{r['table']}.{r['column']}", r) for r in back["rows"]} == {rule(m["target"], m) for m in listed}
+    assert next(r for r in back["rows"] if r["column"] == "status")["note"] == "agreed with the business"
+    # somebody else's layout: headings proposed, a blank transformation is a copy, words go to the rule builder
+    theirs = ("Mapping sheet v2,,,\nTarget Table,Target Field,Source Field,Transformation Rule\nloan,loan_id,LN_ID,\n"
+              "loan,status,ST_CD,Map A to 4 and everything else to 5\nloan,branch,B1 + B2,\nloan,nothing,,\n").encode()
+    got = read(theirs, "theirs.csv").json()
+    assert not got["own"] and got["roles"] == {"table": "Target Table", "target": "Target Field", "sources": "Source Field", "transformation": "Transformation Rule"}
+    assert [(r["table"], r["column"], r["rule"], r["sources"], r["instruction"]) for r in got["rows"]] == [
+        ("loan", "loan_id", "copy", ["LN_ID"], ""), ("loan", "status", "", ["ST_CD"], "status from ST_CD: Map A to 4 and everything else to 5"),
+        ("loan", "branch", "", ["B1", "B2"], "")]
+    assert read(theirs, "theirs.csv", roles=json.dumps({"transformation": ""})).json()["rows"][1]["rule"] == "copy"   # the reviewer's own choice of headings
+    assert read(b"", "empty.csv").status_code in (400, 422)
+
+    # the package: approved mappings only
+    pack = lambda system=S, dialect="postgresql": client.get("/api/v1/saved/package", params={"source_system": system, "dialect": dialect})
+    assert pack(dialect="sqlserver").status_code == 422 and pack("NOBODY").status_code == 404
+    before = zipfile.ZipFile(io.BytesIO(pack().content))
+    assert "still wait for an admin" in before.read("README.txt").decode() and "booking_branch" not in before.read("sql/loan.sql").decode()   # changed by the reviewer: waits
+    client.post("/api/v1/mappings/status", json={"ids": [m["id"] for m in listed], "status": "approved"}, headers=auth)
+    values = [v["id"] for v in client.get("/api/v1/value-mappings", headers=auth).json() if v["source_system"] == S]
+    client.post("/api/v1/value-mappings/status", json={"ids": values, "status": "approved"}, headers=auth)
+    got = pack()
+    assert "mapping_package_PKG.zip" in got.headers["content-disposition"]
+    z = zipfile.ZipFile(io.BytesIO(got.content))
+    assert set(z.namelist()) == {"specification.xlsx", "sql/loan.sql", "crosswalks/d_LoanStatus.csv", "README.txt"}
+    readme, text = z.read("README.txt").decode(), z.read("sql/loan.sql").decode()
+    assert "APPROVED mappings only" in readme and "still wait" not in readme and f"loan: {len(chosen)} of {len(LOAN.columns)} columns" in readme and "PostgreSQL" in readme
+    assert text.startswith("-- PostgreSQL generated") and "FROM stg_loans" in text and "Built without a file" in text and "booking_branch" in text
+    assert len(pd.read_csv(z.open("crosswalks/d_LoanStatus.csv"), dtype=str)) == len(ODD)
+    assert set(pd.read_excel(io.BytesIO(z.read("specification.xlsx")), dtype=str, keep_default_na=False)["Status"]) <= {"approved", "auto_approved", ""}
+    # and its SQL writes what the page's export writes
+    wrote = _duck(text.replace("stg_loans", "stg"), SRC, {"loan": list(LOAN.columns)})["loan"]
+    export = pd.read_csv(io.BytesIO(client.post("/api/v1/export", files=_csv(SRC), data={"tables": tables}).content), dtype=str).fillna("")
+    assert len(wrote) == len(export) == len(SRC) and sorted(wrote["loan_id"]) == sorted(export["loan_id"]) and set(wrote["status"].astype(str)) == {"4"}
+    assert sorted(wrote["booking_branch"]) == sorted(export["booking_branch"])
+
+    # the reconciliation report of a file under a mapping
+    rec = client.post("/api/v1/reconciliation", files=_csv(SRC), data={"tables": tables, "source_system": S})
+    sheets = pd.read_excel(io.BytesIO(rec.content), sheet_name=None, dtype=str, keep_default_na=False)
+    assert list(sheets) == ["Tables", "Columns", "About"] and len(sheets["Columns"]) == len(chosen)
+    row = sheets["Tables"].iloc[0]
+    assert (row["Target table"], row["Rows in the file"], row["Rows read for this table"], row["Rows written"], row["Keys whose rows disagree"]) == ("loan", "100", "100", "100", "0")
+    assert sheets["About"][" "][0] == S and sheets["About"][" "][3] == ""           # no source column is left unused
+
+    client.post("/api/v1/source-systems/delete", json={"source_systems": [S]}, headers=auth)
+    assert main.db.notes(S) == {}                                                    # the notes go with the source system

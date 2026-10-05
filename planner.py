@@ -201,6 +201,9 @@ def read(src, profiles):
     return out, styles
 
 
+WHY = 5  # of a target's ranking, how many say what their score was made of: every pair would triple what a draft keeps
+
+
 def _basis(row):
     """automap.suggest's one-sided flags, for a (source, target) pair taken from match()."""
     if row["evidence"] < automap.VALUES_DISAGREE:
@@ -379,7 +382,11 @@ def plan(mapper, src, log, source_system=""):
         a.update(describe(a, raw))
     order = {t: i for i, t in enumerate(targets)}
     out.sort(key=lambda a: order[a["target"]])
-    ranking = {t: [{"source": c, "score": round(score[(c, t)], 3)} for c in sorted(src.columns, key=lambda c: -score[(c, t)])] for t in targets}
+    # the best few of each target also say what their score was made of: the share of values voting for it,
+    # how alike the names are, how much of the column is labels of its code list, and the two logical-name terms
+    why = lambda c, t: {k: None if pd.isna(pair[(c, t)][k]) else round(float(pair[(c, t)][k]), 2) for k in ("votes", "name", "labels", "field", "table")}
+    ranking = {t: [{"source": c, "score": round(score[(c, t)], 3), **(why(c, t) if i < WHY else {})}
+                   for i, c in enumerate(sorted(src.columns, key=lambda c: -score[(c, t)]))] for t in targets}
     return {"assignments": out, "unfilled": [t for t in targets if t not in filled],
             "mandatory_unfilled": [t for t in getattr(mapper, "mandatory", []) if t not in filled],
             "unused": [c for c in src.columns if c not in used], "ranking": ranking}

@@ -6,8 +6,14 @@ ANSI has no way to say something, the expression calls a function that does not 
 (REVIEW_LAST_WORD), so the statement fails until someone replaces it, and a note says with what.
 The staging table is expected to hold the file as loaded: one text column per source column,
 named exactly as in the file.
+
+The same statement can be written for one database (DIALECTS, chosen with speaking()). The PostgreSQL
+form is run by test_core.py, in DuckDB. The Oracle and DB2 forms have never been run against those
+databases: no test here can, and each file says so at its top.
 """
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import rules
 from codemap import fold
@@ -19,6 +25,62 @@ _DATE_PARTS = {
     "YYYY-MM-DD": (1, 6, 9), "DD/MM/YYYY": (7, 4, 1), "DD-MM-YYYY": (7, 4, 1), "DD.MM.YYYY": (7, 4, 1), "MM/DD/YYYY": (7, 1, 4),
     "YYYY/MM/DD": (1, 6, 9), "YYYYMMDD": (1, 5, 7), "DD-Mon-YYYY": (8, 4, 1), "DD Mon YYYY": (8, 4, 1),
 }
+
+
+DIALECTS = {"ansi": "Generic ANSI SQL", "postgresql": "PostgreSQL", "oracle": "Oracle", "db2": "DB2 for Linux, UNIX and Windows"}
+_RUN = {"ansi": "it has not been run against your database", "postgresql": "this form is tested in DuckDB, not in PostgreSQL itself",
+        "oracle": "the Oracle form has NEVER been run against an Oracle database", "db2": "the DB2 form has NEVER been run against a DB2 database"}
+_DIALECT = ContextVar("dialect", default="ansi")
+_SPACE = "[[:space:]]"  # as both Oracle and DB2 (ICU) read it
+_LAST, _MIDDLE = r"^.*\s", r"^\S+\s*|\s*\S+$"  # what to take away to leave the last word, or those between the first and last
+
+
+@contextmanager
+def speaking(dialect):
+    """The statements built inside are written for this database."""
+    if dialect not in DIALECTS:
+        raise ValueError(f"the SQL can be written for: {', '.join(DIALECTS)}")
+    token = _DIALECT.set(dialect)
+    try:
+        yield
+    finally:
+        _DIALECT.reset(token)
+
+
+def _sub(x, start, length):
+    if _DIALECT.get() == "oracle":
+        return f"SUBSTR({x}, {start}, {length})"
+    if _DIALECT.get() == "db2":  # SUBSTR fails where the value is shorter; SUBSTRING does not
+        return f"SUBSTRING({x}, {start}, {length}, CODEUNITS32)"
+    return f"SUBSTRING({x} FROM {start} FOR {length})"
+
+
+def _pos(needle, x):
+    return {"oracle": f"INSTR({x}, {needle})", "db2": f"LOCATE({needle}, {x})"}.get(_DIALECT.get(), f"POSITION({needle} IN {x})")
+
+
+def _len(x):
+    return {"oracle": f"LENGTH({x})", "db2": f"CHARACTER_LENGTH({x}, CODEUNITS32)"}.get(_DIALECT.get(), f"CHAR_LENGTH({x})")
+
+
+def _blank(x, filled=False):
+    """x holds nothing (or, filled: something). Oracle keeps an empty text as NULL, so it is asked that way there."""
+    if _DIALECT.get() == "oracle":
+        return f"{x} IS {'NOT ' if filled else ''}NULL"
+    return f"{x} {'<>' if filled else '='} ''"
+
+
+def _alias(name):
+    return name if _DIALECT.get() == "oracle" else f"AS {name}"  # Oracle takes no AS before a table's alias
+
+
+def _decimal():
+    return "DECIMAL(31, 10)" if _DIALECT.get() == "db2" else "DECIMAL(38, 10)"  # 31 digits is the most DB2 holds
+
+
+def _pattern(text):
+    """text as a regular expression that matches exactly it."""
+    return re.sub(r"([\\.^$*+?()\[\]{}|])", r"\\\1", text)
 
 
 def ident(name):
@@ -60,17 +122,17 @@ def _when(params, cols, names):
         values = [v.strip().lower() for v in str(params.get("values", "")).split("|") if v.strip()]
         cond = f"LOWER({x}) IN ({', '.join(lit(v) for v in values)})" if values else "1 = 0"
     elif test in ("blank", "not_blank"):
-        cond = f"COALESCE({x}, '') {'=' if test == 'blank' else '<>'} ''"
+        cond = _blank(f"COALESCE({x}, '')", test == "not_blank")
     elif test in ("gt", "lt"):
         than, op = str(params.get("than", "")).strip(), ">" if test == "gt" else "<"
         try:
-            cond = f"CAST(NULLIF({x}, '') AS DECIMAL(38, 10)) {op} {float(than)!r}"
+            cond = f"CAST(NULLIF({x}, '') AS {_decimal()}) {op} {float(than)!r}"
             notes.append("The comparison casts the column to a number: a value that is not one fails the statement, where the app only reports it.")
         except ValueError:
             read, more = _one("date", {"format": params.get("format", "YYYY-MM-DD")}, [cols[0]], [])
             cond, notes = f"NULLIF({read}, '') {op} {lit(than)}", notes + more
     elif test == "same_as":
-        cond = f"COALESCE({x}, '') <> '' AND LOWER({x}) = LOWER(TRIM({by[params['same_as']]}))"
+        cond = _blank(f"COALESCE({x}, '')", True) + f" AND LOWER({x}) = LOWER(TRIM({by[params['same_as']]}))"
     else:
         raise ValueError(f"unknown test: {test}")
     no = f"TRIM({by[params['otherwise_column']]})" if params.get("otherwise_column") else lit(params.get("otherwise", ""))
@@ -88,7 +150,8 @@ def _one(rule, params, cols, names):
         width, start = int(params.get("width", 1)), int(params.get("start", 1))
         notes.append("Running number: a staging table has no row order, so the numbers will not match the mapped file row for row; "
                      "order by a real column if the order matters. With a repeating group every SELECT numbers from the start again.")
-        return f"{lit(params.get('prefix', ''))} || LPAD(CAST({start - 1} + ROW_NUMBER() OVER (ORDER BY 1) AS VARCHAR({width + 10})), {width}, '0')", notes
+        over = {"ansi": "ORDER BY 1", "oracle": "ORDER BY NULL"}.get(_DIALECT.get(), "")
+        return f"{lit(params.get('prefix', ''))} || LPAD(CAST({start - 1} + ROW_NUMBER() OVER ({over}) AS VARCHAR({width + 10})), {width}, '0')", notes
     x = f"TRIM({cols[0]})"
     if rule == "copy":
         return cols[0], notes
@@ -98,11 +161,21 @@ def _one(rule, params, cols, names):
         return f"{rule.upper()}({x})", notes
     if rule == "lpad":
         width, fill = int(params.get("width", 0)), str(params.get("fill", "0"))[:1] or "0"
-        notes.append("LPAD is not in every dialect (SQL Server: RIGHT(REPLICATE(fill, width) + value, width)).")
-        return f"CASE WHEN {x} = '' OR CHAR_LENGTH({x}) >= {width} THEN {x} ELSE LPAD({x}, {width}, {lit(fill)}) END", notes
+        if _DIALECT.get() == "ansi":
+            notes.append("LPAD is not in every dialect (SQL Server: RIGHT(REPLICATE(fill, width) + value, width)).")
+        return f"CASE WHEN {_blank(x)} OR {_len(x)} >= {width} THEN {x} ELSE LPAD({x}, {width}, {lit(fill)}) END", notes
     if rule == "first_word":
         notes.append("First word: this splits on a single space; the app splits on any run of white space.")
-        return f"CASE WHEN POSITION(' ' IN {x}) = 0 THEN {x} ELSE SUBSTRING({x} FROM 1 FOR POSITION(' ' IN {x}) - 1) END", notes
+        space = _pos("' '", x)
+        return f"CASE WHEN {space} = 0 THEN {x} ELSE {_sub(x, 1, space + ' - 1')} END", notes
+    if rule in ("last_word", "middle_words") and _DIALECT.get() == "postgresql":
+        return f"REGEXP_REPLACE({x}, {lit(_LAST if rule == 'last_word' else _MIDDLE)}, '', 'g')", notes
+    if rule in ("last_word", "middle_words") and _DIALECT.get() in ("oracle", "db2"):
+        if _DIALECT.get() == "db2":
+            notes.append("REGEXP_SUBSTR and REGEXP_REPLACE need DB2 11.1 or later.")
+        if rule == "last_word":
+            return f"REGEXP_SUBSTR({x}, '[^{_SPACE}]+$')", notes
+        return f"REGEXP_REPLACE({x}, '^[^{_SPACE}]+{_SPACE}*|{_SPACE}*[^{_SPACE}]+$', '')", notes
     if rule == "last_word":
         notes.append("Last word has no ANSI form. Replace REVIEW_LAST_WORD, e.g. PostgreSQL: regexp_replace(value, '^.*\\s', '').")
         return f"REVIEW_LAST_WORD({x})", notes
@@ -113,38 +186,47 @@ def _one(rule, params, cols, names):
     if rule == "split_part":
         delimiter, index = lit(params.get("delimiter", ",")), int(params.get("index", 1))
         if index == 1:
-            return f"TRIM(CASE WHEN POSITION({delimiter} IN {x}) = 0 THEN {x} ELSE SUBSTRING({x} FROM 1 FOR POSITION({delimiter} IN {x}) - 1) END)", notes
+            return f"TRIM(CASE WHEN {_pos(delimiter, x)} = 0 THEN {x} ELSE {_sub(x, 1, _pos(delimiter, x) + ' - 1')} END)", notes
+        if _DIALECT.get() in ("oracle", "db2"):  # the n-th piece, an empty one counted: what is before the n-th delimiter or the end
+            if _DIALECT.get() == "db2":
+                notes.append("REGEXP_SUBSTR needs DB2 11.1 or later.")
+            piece = lit(f"(.*?)({_pattern(str(params.get('delimiter', ',')))}|$)")
+            flags = "NULL" if _DIALECT.get() == "oracle" else "'c'"
+            return f"TRIM(REGEXP_SUBSTR({x}, {piece}, 1, {index}, {flags}, 1))", notes
+        if _DIALECT.get() == "postgresql":
+            return f"TRIM(SPLIT_PART({x}, {delimiter}, {index}))", notes
         notes.append("SPLIT_PART exists in PostgreSQL, Snowflake and DuckDB; elsewhere replace it with the dialect's own.")
         return f"TRIM(SPLIT_PART({x}, {delimiter}, {index}))", notes
     if rule == "substring":
-        return f"SUBSTRING({x} FROM {int(params.get('start', 1))} FOR {int(params.get('length', 1))})", notes
+        return _sub(x, int(params.get("start", 1)), int(params.get("length", 1))), notes
     if rule == "join":
         separator = lit(params.get("separator", " "))
         parts = [f"COALESCE(TRIM({c}), '')" for c in cols]
         out = parts[0]
         for i in range(1, len(parts)):  # the separator only between two parts that both have something
             before = " || ".join(parts[:i])
-            out += f" || CASE WHEN {parts[i]} <> '' AND ({before}) <> '' THEN {separator} ELSE '' END || {parts[i]}"
+            out += f" || CASE WHEN {_blank(parts[i], True)} AND {_blank(f'({before})', True)} THEN {separator} ELSE '' END || {parts[i]}"
         return out, notes
     if rule == "date":
         fmt, to = params.get("format", "YYYY-MM-DD"), params.get("to", "YYYY-MM-DD")
         if "Mon" in to:
             raise ValueError("the SQL cannot write a date with a month name; choose a numeric date format for the target")
         year, month, day = _DATE_PARTS[fmt]
-        mm = f"SUBSTRING({x} FROM {month} FOR 2)"
+        mm = _sub(x, month, 2)
         if "Mon" in fmt:
             whens = " ".join(f"WHEN {lit(m)} THEN {lit(f'{i:02d}')}" for i, m in enumerate(_MONTHS, 1))
-            mm = f"CASE UPPER(SUBSTRING({x} FROM {month} FOR 3)) {whens} END"
+            mm = f"CASE UPPER({_sub(x, month, 3)}) {whens} END"
         notes.append(f"Date read as {fmt} by character position: assumes two-digit days and months.")
-        part = {"YYYY": f"SUBSTRING({x} FROM {year} FOR 4)", "MM": mm, "DD": f"SUBSTRING({x} FROM {day} FOR 2)"}
+        part = {"YYYY": _sub(x, year, 4), "MM": mm, "DD": _sub(x, day, 2)}
         written = " || ".join(part.get(piece, lit(piece)) for piece in re.split("(YYYY|MM|DD)", to) if piece)  # e.g. YYYYMMDD, DD/MM/YYYY
-        return f"CASE WHEN {x} = '' THEN '' ELSE {written} END", notes
+        return f"CASE WHEN {_blank(x)} THEN '' ELSE {written} END", notes
     if rule == "number":
         thousands, decimal = rules.NUMBER_STYLES.get(params.get("style"), ("", "."))
         out = f"REPLACE({x}, {lit(thousands)}, '')" if thousands else x
         if decimal != ".":
             out = f"REPLACE({out}, {lit(decimal)}, '.')"
-        notes.append("REPLACE is outside core ANSI SQL, though nearly every dialect has it.")
+        if _DIALECT.get() == "ansi":
+            notes.append("REPLACE is outside core ANSI SQL, though nearly every dialect has it.")
         return out, notes
     raise ValueError(f"unknown rule: {rule}")
 
@@ -157,14 +239,14 @@ def joined(staging, join, columns):
     side = lambda obj, column: f"{'main_file' if obj == main else ident(obj)}.{ident(column)}"
     picked = [f"{ident(o)}.{ident(c[len(o) + 1:])} AS {ident(c)}" for o in join["files"] for c in columns if c.startswith(o + ".")]
     lines.append("(SELECT " + ", ".join(["main_file.*", *picked]))
-    lines.append(f"   FROM {staging_name(staging[main])} AS main_file")
+    lines.append(f"   FROM {staging_name(staging[main])} {_alias('main_file')}")
     for obj, f in join["files"].items():
         on = []
         for left, right in f["on"]:
             a, _, col = left.partition(".") if f["from"] != main else (main, "", left)
-            on.append(f"TRIM({side(a, col)}) = TRIM({side(obj, right)}) AND COALESCE(TRIM({side(obj, right)}), '') <> ''")
-        lines.append(f"   LEFT JOIN {staging_name(staging[obj])} AS {ident(obj)} ON " + " AND ".join(on))
-    return "\n".join(lines) + ") AS joined_rows"
+            on.append(f"TRIM({side(a, col)}) = TRIM({side(obj, right)}) AND " + _blank(f"COALESCE(TRIM({side(obj, right)}), '')", True))
+        lines.append(f"   LEFT JOIN {staging_name(staging[obj])} {_alias(ident(obj))} ON " + " AND ".join(on))
+    return "\n".join(lines) + ") " + _alias("joined_rows")
 
 
 def statement(table, assignments, datatypes, staging, translate=None, heading=(), spec=None, keys=(), source=None):
@@ -211,13 +293,13 @@ def statement(table, assignments, datatypes, staging, translate=None, heading=()
         if spec.get("filter"):
             where.append(f"TRIM({ident(spec['filter']['column'])}) IN ({', '.join(lit(str(v).strip()) for v in spec['filter']['values'])})")
         if member:  # a set of the repeating group with nothing in it is not a row
-            where.append("(" + " OR ".join(f"COALESCE(TRIM({ident(c)}), '') <> ''" for c in member) + ")")
+            where.append("(" + " OR ".join(_blank(f"COALESCE(TRIM({ident(c)}), '')", True) for c in member) + ")")
         where += [f"NULLIF(TRIM({k}), '') IS NOT NULL" for k in key_sql]
         query = ["SELECT DISTINCT" if once or (keyed and len(members) == 1) else "SELECT", ",\n".join(selects), f"FROM {staging}"]
         if where:
             query.append("WHERE " + "\n  AND ".join(where))
         if once:
-            query = ["SELECT", ",\n".join(outer), "FROM (", *query, ") AS distinct_rows"]
+            query = ["SELECT", ",\n".join(outer), "FROM (", *query, ") " + _alias("distinct_rows")]
         queries.append("\n".join(query))
     if spec.get("filter"):
         notes.append(f"Only rows where {spec['filter']['column']} is one of the listed values feed this table.")
@@ -228,8 +310,11 @@ def statement(table, assignments, datatypes, staging, translate=None, heading=()
     if keyed:
         notes.append(f"One row per key ({', '.join(keys)}): rows with a blank key are left out and identical rows collapsed. "
                      "Rows that share a key but differ are NOT resolved here and would all be inserted.")
-    lines = ["-- Generic ANSI SQL generated by the column automapper. Review before running: it has not been run",
-             "-- against your database, and the parts listed below need a decision or a dialect-specific function."]
+    dialect = _DIALECT.get()
+    if dialect == "oracle":
+        notes.append("Oracle keeps an empty text as NULL: where the app writes a blank, this writes NULL, and a blank is never equal to a listed value.")
+    lines = [f"-- {DIALECTS[dialect]} generated by the column automapper. Review before running: {_RUN[dialect]},",
+             "-- and the parts listed below need a decision" + (" or a dialect-specific function." if dialect == "ansi" else ".")]
     lines += [f"-- {h}" for h in heading]
     lines.append("-- Each staging table is expected to hold its file as loaded: one text column per source column, named as in the file." if source else
                  f"-- {staging} is expected to hold the file as loaded: one text column per source column, named as in the file.")

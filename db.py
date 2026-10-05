@@ -172,6 +172,15 @@ logical_names = sa.Table(
 )
 
 
+# what a reviewer wants said about how one target column is filled (or why it is not), per source system
+mapping_notes = sa.Table(
+    "mapping_notes", metadata,
+    sa.Column("source_system", sa.Text, primary_key=True),
+    sa.Column("target", sa.Text, primary_key=True),
+    sa.Column("note", sa.Text, nullable=False),
+)
+
+
 @cache
 def get_engine():
     engine = sa.create_engine(os.environ["DATABASE_URL"])
@@ -419,6 +428,33 @@ def approved_structures(source_system):
     return [{"table": r.table_name, "filter": r.filter, "group": r.group} for r in log.itertuples()]
 
 
+# ---- notes, and the stored file of a table -------------------------------------------------
+
+def notes(source_system=None):
+    """{(source system, target): note}, of one source system or of all."""
+    q = sa.select(mapping_notes)
+    with get_engine().connect() as conn:
+        return {(s, t): n for s, t, n in conn.execute(q if source_system is None else q.where(mapping_notes.c.source_system == source_system)).tuples()}
+
+
+def set_notes(source_system, said):
+    """said: {target: note}; an empty note forgets the one kept."""
+    with get_engine().begin() as conn:
+        for target, note in said.items():
+            conn.execute(sa.delete(mapping_notes).where(mapping_notes.c.source_system == source_system, mapping_notes.c.target == target))
+            if note:
+                conn.execute(sa.insert(mapping_notes).values(source_system=source_system, target=target, note=note))
+
+
+def stored_upload(source_system, table):
+    """The stored upload the last mapping of a table was saved from, as bytes; None when there is none."""
+    q = (sa.select(uploads.c.content).join(mappings, mappings.c.upload_id == uploads.c.id)
+         .where(mappings.c.source_system == source_system, mappings.c.target.startswith(table + ".", autoescape=True))
+         .order_by(mappings.c.id.desc()).limit(1))
+    with get_engine().connect() as conn:
+        return conn.scalar(q)
+
+
 # ---- source systems ----------------------------------------------------------------------
 
 def source_systems():
@@ -445,6 +481,7 @@ def delete_source_systems(systems):
         gone = {name: conn.execute(sa.delete(t).where(t.c.source_system.in_(systems))).rowcount
                 for name, t in (("mappings", mappings), ("code_values", value_mappings), ("table_choices", structures))}
         conn.execute(sa.delete(shown_plans).where(shown_plans.c.source_system.in_(systems)))
+        conn.execute(sa.delete(mapping_notes).where(mapping_notes.c.source_system.in_(systems)))
         gone["files"] = _drop_orphans(conn, files)
     return gone
 

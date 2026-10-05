@@ -197,6 +197,38 @@ def test_sql_agrees_with_rules():
     assert "REVIEW_LAST_WORD" in last and "Last word has no ANSI form" in last
     with pytest.raises(duckdb.Error):
         con.execute(last)
+    # written for PostgreSQL every rule has a form, and it runs (here in DuckDB) and agrees with the app
+    words = [("last_word", ["full name"], {}), ("middle_words", ["full name"], {}), ("split_part", ["addr"], {"delimiter": ",", "index": 3}),
+             ("first_word", ["full name"], {}), ("lpad", ["num"], {"width": 5, "fill": "0"}), ("date", ["d3"], {"format": "DD-Mon-YYYY", "to": "YYYYMMDD"}),
+             ("join", ["l1", "l2", "l3"], {"separator": ", "}), ("when", ["l2"], {"test": "blank", "value": "none", "otherwise_column": "l2"}),
+             ("sequence", [], {"prefix": "R", "width": 4})]
+    spoken = [{"target": f"p.c{i}", "rule": rule, "sources": sources, "params": params} for i, (rule, sources, params) in enumerate(words)]
+    with sqlgen.speaking("postgresql"):
+        text = sqlgen.statement("p", spoken, {}, "stg.file_1")
+    assert text.startswith("-- PostgreSQL generated") and "REVIEW_" not in text and "tested in DuckDB" in text
+    con.execute("CREATE TABLE p (" + ", ".join(f"c{i} VARCHAR" for i in range(len(words))) + ")")
+    con.execute(text)
+    got = con.execute("SELECT * FROM p ORDER BY c8").df()  # rows alike but for the number are read once: the blank row and three more
+    for i, (rule, sources, params) in enumerate(words[:-1]):
+        expected, _ = rules.apply(rule, [src[c] for c in sources], params, index=src.index)
+        assert sorted(got[f"c{i}"].fillna("")) == sorted(expected), (rule, sorted(got[f"c{i}"].fillna("")), sorted(expected))
+    assert list(got["c8"]) == ["R0001", "R0002", "R0003", "R0004"]
+    # Oracle and DB2 cannot be run here: each file says so, and uses its database's own words
+    with sqlgen.speaking("oracle"):
+        oracle = sqlgen.statement("p", spoken, {}, "stg.file_1")
+    with sqlgen.speaking("db2"):
+        db2 = sqlgen.statement("p", spoken, {}, "stg.file_1")
+    assert "NEVER been run against an Oracle database" in oracle and "NEVER been run against a DB2 database" in db2
+    for text, has in ((oracle, ["SUBSTR(", "INSTR(", "REGEXP_SUBSTR(", "IS NULL", "ORDER BY NULL", ") distinct_rows"]),
+                      (db2, ["CODEUNITS32", "LOCATE(", "REGEXP_SUBSTR(", "OVER ()", ") AS distinct_rows", "11.1 or later"])):
+        assert all(h in text for h in has), [h for h in has if h not in text]
+        assert not any(h in text for h in ("POSITION(", " FROM 1 FOR", "CHAR_LENGTH(", "SPLIT_PART", "REVIEW_")), text
+    assert "= ''" not in oracle and "<> ''" not in oracle                         # Oracle keeps '' as NULL: never compared with
+    assert sqlgen._pattern("a.b|c") == r"a\.b\|c"
+    with pytest.raises(ValueError):
+        with sqlgen.speaking("sqlserver"):
+            pass
+    assert sqlgen.statement("t", assignments[:1], datatypes, "stg.file_1").startswith("-- Generic ANSI SQL")  # and the choice does not outlast its block
     for bad in ("stg; DROP TABLE t", "a b", "", "x.y.z.w", "1abc"):               # the staging name comes from a text box
         with pytest.raises(ValueError):
             sqlgen.statement("t", assignments[:1], datatypes, bad)
