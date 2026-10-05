@@ -183,12 +183,71 @@ def dictionaries():
     return out
 
 
+DICTIONARY = ("column", "name", "key", "mandatory", "datatype", "length", "refers")  # the one form a dictionary is kept in
+
+
 def dictionary(d, name=""):
-    """One source object's dictionary from its table (column, and optionally name, key, mandatory, refers)."""
+    """One source object's dictionary from its table in the kept form (column, and optionally the rest of DICTIONARY)."""
     flagged = lambda col: [c for c, v in zip(d["column"], d[col]) if v.strip()] if col in d else []
+    said = lambda col: {c: v.strip() for c, v in zip(d["column"], d[col]) if v.strip()} if col in d else {}
     return {"name": name, "names": dict(zip(d["column"], d["name"].str.strip() if "name" in d else [""] * len(d))),
-            "key": flagged("key"), "mandatory": flagged("mandatory"),
-            "refers": {c: v.strip() for c, v in zip(d["column"], d["refers"]) if v.strip()} if "refers" in d else {}}
+            "key": flagged("key"), "mandatory": flagged("mandatory"), "refers": said("refers"),
+            "types": {c: (t, said("length").get(c, "")) for c, t in said("datatype").items()}}  # {column: (datatype, length)}, where declared
+
+
+# What a dictionary says of a column -> the headings it is found under in other people's layouts.
+ROLES = {
+    "column": ["column", "column name", "attribute name technical", "technical name", "field name", "physical name"],
+    "name": ["name", "logical name", "business name", "attribute name business", "description"],
+    "key": ["key", "primary key"],
+    "mandatory": ["mandatory", "mandatory optional", "required"],
+    "datatype": ["datatype", "data type"],
+    "length": ["length", "size", "data length"],
+    "refers": ["refers", "references", "foreign key"],
+}
+ROLE_FROM = 0.4  # a heading this alike to one of a role's names is proposed for it: a person confirms it before anything is kept
+_NO = {"", "n", "no", "optional", "false", "0", "-", "null", "nan"}
+
+
+def dictionary_table(raw):
+    """A table read without headings -> the table under its headings. The heading row is the fullest of the
+    first rows: dictionaries often start with a title or a blank line."""
+    raw = raw.dropna(how="all").dropna(axis=1, how="all").reset_index(drop=True)
+    if raw.empty:
+        return raw
+    filled = raw.head(15).notna().sum(axis=1)
+    at = int(filled.idxmax())
+    out = raw.iloc[at + 1:].reset_index(drop=True).fillna("").astype(str)
+    out.columns = [" ".join(str(h).split()) if pd.notna(h) else f"column {i + 1}" for i, h in enumerate(raw.iloc[at])]
+    return out.loc[:, ~out.columns.duplicated()]
+
+
+def dictionary_roles(d):
+    """{role: heading of d, or ""}: each role to the heading most like one of its names; a heading serves one role.
+    The technical name is looked for only among headings whose values name each row once."""
+    bare = lambda h: _name(re.sub(r"\(.*?\)", " ", str(h)))  # LENGTH (N 4) -> length
+    names_rows = lambda h: d[h].str.strip().ne("").all() and not d[h].str.strip().duplicated().any()
+    scored = sorted(((max(header_similarity(bare(h), s) for s in names), role, h) for role, names in ROLES.items() for h in d.columns
+                     if role != "column" or names_rows(h)), key=lambda x: -x[0])
+    out, taken = {}, set()
+    for score, role, h in scored:
+        if role not in out and h not in taken and score >= ROLE_FROM:
+            out[role] = h
+            taken.add(h)
+    return {role: out.get(role, "") for role in ROLES}
+
+
+def dictionary_rows(d, roles):
+    """The table in the kept form: one {DICTIONARY} per row that names a column. key and mandatory become Y or
+    blank (MANDATORY / OPTIONAL, PRIMARY KEY, Y / N are all read); VARCHAR2(60) gives its length."""
+    get = lambda role: d[roles[role]].astype(str).str.strip() if roles.get(role) in d.columns else pd.Series("", index=d.index)
+    yes = lambda s: ["" if v.casefold() in _NO else "Y" for v in s]
+    datatype = get("datatype").str.upper()
+    inline = datatype.str.extract(r"^([A-Z_0-9 ]+?)\s*\(\s*(\d+)")
+    length = get("length").str.extract(r"(\d+)")[0].fillna(inline[1]).fillna("")
+    out = pd.DataFrame({"column": get("column"), "name": get("name"), "key": yes(get("key")), "mandatory": yes(get("mandatory")),
+                        "datatype": inline[0].fillna(datatype).str.strip(), "length": length, "refers": get("refers")})
+    return out[out["column"] != ""].to_dict("records")
 
 
 def load_table_names(target_dir):

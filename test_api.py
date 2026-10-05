@@ -1001,3 +1001,57 @@ def test_several_files_joined_by_what_the_dictionaries_declare(monkeypatch):
             client.delete(f"/api/v1/dictionaries/{obj}", headers=auth)
     assert "crm_customer" not in {d["object"] for d in client.get("/api/v1/dictionaries", headers=auth).json()}
     assert client.delete("/api/v1/dictionaries/crm_customer", headers=auth).status_code == 404
+
+
+def test_a_dictionary_in_another_layout_is_read_confirmed_and_kept(monkeypatch):
+    auth = _admin(monkeypatch)
+    head = ["SL NO", "OWNER BUSINESS OBJECT NAME - TECHNICAL (X 65)", "BUSINESS OBJECT ATTRIBUTENAME-TECHNICAL(X65)", "BUSINESS OBJECT ATTRIBUTE NAME - BUSINESS (X 65)",
+            "DATA TYPE", "LENGTH (N 4)", "MANDATORY/OPTIONAL", "PRIMARY KEY"]
+    body = [["1", "DOCS", "PARTY_ID", "Party Reference", "NUMBER", "9", "MANDATORY", "PRIMARY KEY"],
+            ["2", "DOCS", "DCMNT_TYPE", "Document Type", "VARCHAR2", "400", "OPTIONAL", ""],
+            ["3", "DOCS", "RMRKS", "Remarks", "VARCHAR2", "9000", "OPTIONAL", ""],
+            ["4", "DOCS", "ISSUE_DATE", "Issue Date", "DATE", "", "MANDATORY", ""]]
+    sheet = pd.DataFrame([["Data dictionary of the source system"] + [None] * 7, [None] * 8, head, *body])
+    book = io.BytesIO()
+    sheet.to_excel(book, header=False, index=False)
+    read = lambda content, name, **data: client.post("/api/v1/dictionaries/read", files={"file": (name, content, "application/octet-stream")}, data=data, headers=auth)
+    assert client.post("/api/v1/dictionaries/read", files={"file": ("d.csv", b"a,b\n1,2\n", "text/csv")}).status_code == 401
+    assert read(b"\x00\x01 not a table", "d.bin").status_code in (400, 422)
+
+    # a workbook with a title above its headings, in the supplier's own words: each heading is proposed for what it says
+    got = read(book.getvalue(), "dictionary.xlsx").json()
+    assert got["sheets"] == ["Sheet1"] and got["headings"] == head
+    assert got["roles"] == {"column": head[2], "name": head[3], "key": "PRIMARY KEY", "mandatory": "MANDATORY/OPTIONAL", "datatype": "DATA TYPE", "length": "LENGTH (N 4)", "refers": ""}
+    assert got["rows"][0] == {"column": "PARTY_ID", "name": "Party Reference", "key": "Y", "mandatory": "Y", "datatype": "NUMBER", "length": "9", "refers": ""}
+    assert [r["mandatory"] for r in got["rows"]] == ["Y", "", "", "Y"] and got["rows"][3]["length"] == ""
+    # the same as CSV; and the admin's own choice of a heading wins over the proposal
+    as_csv = sheet.iloc[2:].to_csv(header=False, index=False).encode()
+    assert read(as_csv, "dictionary.csv").json()["rows"] == got["rows"]
+    swapped = read(as_csv, "dictionary.csv", roles=json.dumps({"name": head[2], "key": ""})).json()
+    assert swapped["rows"][0]["name"] == "PARTY_ID" and swapped["rows"][0]["key"] == "" and swapped["roles"]["column"] == head[2]
+
+    # kept as confirmed, then a link and a key added on the page; nothing is stored by reading
+    assert "ext_docs" not in {d["object"] for d in client.get("/api/v1/dictionaries", headers=auth).json()}
+    keep = lambda rows, obj="ext_docs": client.put(f"/api/v1/dictionaries/{obj}", json={"name": "Documents", "rows": rows}, headers=auth)
+    assert client.put("/api/v1/dictionaries/ext_docs", json={"name": "", "rows": got["rows"]}).status_code == 401
+    assert keep(got["rows"], "bad name").status_code == 422 and keep(got["rows"] + got["rows"][:1]).status_code == 422 and keep([]).status_code == 422
+    assert keep([{**got["rows"][0], "refers": "nowhere"}]).status_code == 422
+    try:
+        mine = next(d for d in keep(got["rows"]).json() if d["object"] == "ext_docs")
+        assert (mine["name"], mine["origin"], mine["columns"], mine["key"], mine["mandatory"], mine["refers"]) == ("Documents", "admin", 4, ["PARTY_ID"], ["PARTY_ID", "ISSUE_DATE"], {})
+        assert mine["rows"] == got["rows"]
+        linked = [{**r, "refers": "source_party.PARTY_ID"} if r["column"] == "PARTY_ID" else {**r, "key": "Y"} if r["column"] == "DCMNT_TYPE" else r for r in mine["rows"]]
+        mine = next(d for d in keep(linked).json() if d["object"] == "ext_docs")
+        assert mine["refers"] == {"PARTY_ID": "source_party.PARTY_ID"} and mine["key"] == ["PARTY_ID", "DCMNT_TYPE"]
+
+        # what the dictionary declares is held against the target before any value is: 9000 characters into 400, text into a number
+        T = "IDS_GBP_BP_DOCUMNT"
+        src = pd.DataFrame({"PARTY_ID": ["1", "2"], "DCMNT_TYPE": ["RefLetter", "Passport"], "RMRKS": ["ok", "fine"], "ISSUE_DATE": ["14-Jul-2014", "05-Sep-2014"]})
+        copy = lambda target, source: {"target": f"{T}.{target}", "rule": "copy", "sources": [source], "params": {}}
+        job = _tables((T, [copy("REMARKS", "RMRKS"), copy("VRSN_NUM", "DCMNT_TYPE"), copy("OLD_BP_NUM", "PARTY_ID")]))
+        report = client.post("/api/v1/check", files=_csv(src), data={"tables": job, "source_object": "ext_docs"}).json()["tables"][0]
+        assert report["declared"] == {f"{T}.REMARKS": "RMRKS is declared VARCHAR2(9000); the target takes 400 characters",
+                                      f"{T}.VRSN_NUM": "DCMNT_TYPE is declared VARCHAR2(400); the target is a number"}
+        assert client.post("/api/v1/check", files=_csv(src), data={"tables": job}).json()["tables"][0]["declared"] == {}   # no dictionary, nothing declared
+    finally:
+        client.delete("/api/v1/dictionaries/ext_docs", headers=auth)

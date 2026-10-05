@@ -316,7 +316,7 @@ def _checked_values(mapper, assignments, pairs):
     return out
 
 
-NO_SOURCE = {"name": "", "names": {}, "key": [], "mandatory": [], "refers": {}}
+NO_SOURCE = {"name": "", "names": {}, "key": [], "mandatory": [], "refers": {}, "types": {}}
 
 
 def _source(src, wanted=""):
@@ -451,9 +451,30 @@ def _check(jobs):
         blank = {t: _blank(j["out"][t.split(".", 1)[1]]) for t in j["mapper"].mandatory if t in filled}
         tables.append({"table": j["table"], **report, "mandatory_unfilled": [t for t in j["mapper"].mandatory if t not in filled],
                        "blank_mandatory": {t: n for t, n in blank.items() if n},
-                       "type_misfits": structure.conform(j["mapper"], j["out"]), "join": j["join"]})
+                       "type_misfits": structure.conform(j["mapper"], j["out"]), "join": j["join"], "declared": _declared(j)})
     source_blank = {c: _blank(src[c]) for c in jobs[0]["source"]["mandatory"] if c in src.columns}
     return {"unused": [c for c in columns if c not in used], "tables": tables, "source_blank": {c: n for c, n in source_blank.items() if n}}
+
+
+def _declared(j):
+    """{target: sentence} for the columns filled as they are from a source column whose dictionary declares it
+    wider than the target, or text where the target is a number: what may not fit, seen before any value is.
+    A warning: the values of this file are checked on their own (type_misfits)."""
+    known, main = _sources or {}, j["join"]["main"] if j["join"] else None
+    out = {}
+    for a in j["chosen"]:
+        if a["rule"] not in ("copy", "trim", "upper", "lower") or rules.steps(a["params"]):
+            continue
+        obj, _, column = a["sources"][0].partition(".") if j["join"] and a["sources"][0].split(".", 1)[0] in j["join"]["files"] else (main, "", a["sources"][0])
+        datatype, length = (known.get(obj, j["source"]) if obj else j["source"])["types"].get(column, ("", ""))
+        found = structure._TYPE.match(j["mapper"].datatypes.get(a["target"], ""))
+        kind, size = (found.group(1).lower(), found.group(2)) if found else ("", None)
+        said = f"{a['sources'][0]} is declared {datatype}{f'({length})' if length else ''}"
+        if kind in structure._TEXT and size and length.isdigit() and int(length) > int(size):
+            out[a["target"]] = f"{said}; the target takes {size} characters"
+        elif kind in structure._WHOLE | structure._NUMBER and datatype and datatype.lower().rstrip("0123456789") in structure._TEXT and a["target"] not in j["mapper"].code_of:
+            out[a["target"]] = f"{said}; the target is a number"
+    return out
 
 
 def _blank(column):
@@ -877,11 +898,80 @@ def _glossary():
 _glossary()  # on start: the admin's edits are in force before the first request
 
 
+def _rows(d):
+    """A dictionary as the rows it is kept in: one {column, name, key, mandatory, datatype, length, refers} per column."""
+    return [{"column": c, "name": n, "key": "Y" if c in d["key"] else "", "mandatory": "Y" if c in d["mandatory"] else "",
+             "datatype": d["types"].get(c, ("", ""))[0], "length": d["types"].get(c, ("", ""))[1], "refers": d["refers"].get(c, "")} for c, n in d["names"].items()]
+
+
 def _dictionaries():
     """Every source dictionary: where it comes from and what it says, for the admin page."""
     mine = db.dictionaries()
     return [{"object": o, "name": d["name"], "origin": "admin" if o in mine else "file", "columns": len(d["names"]),
-             "key": d["key"], "mandatory": d["mandatory"], "refers": d["refers"]} for o, d in _source_names().items()]
+             "key": d["key"], "mandatory": d["mandatory"], "refers": d["refers"], "rows": _rows(d)} for o, d in _source_names().items()]
+
+
+class DictionaryRows(BaseModel):
+    name: str = ""           # the source object's logical name
+    rows: list[dict[str, str]]  # one per column, in the kept form
+
+
+def _keep(obj, name, rows):
+    """Store a dictionary given as rows of the kept form, refused unless it names each column once and its links read object.column."""
+    global _sources
+    if not re.fullmatch(r"[A-Za-z0-9_]+", obj):
+        raise HTTPException(422, "the source object's name must be letters, digits and underscores, such as customer_address")
+    d = pd.DataFrame(rows, dtype=str).fillna("") if rows else pd.DataFrame()
+    if "column" not in d or d["column"].str.strip().eq("").any() or d["column"].duplicated().any():
+        raise HTTPException(422, "a dictionary needs a `column` column naming each column of the source object once")
+    d = d.reindex(columns=list(automap.DICTIONARY), fill_value="").apply(lambda s: s.str.strip())
+    bad = [v for v in d["refers"] if v and not re.fullmatch(r"[A-Za-z0-9_]+\.[^.\s]+", v)]
+    if bad:
+        raise HTTPException(422, f"refers must read object.column, such as customer.customer_id; got {', '.join(bad[:3])}")
+    db.set_dictionary(obj, name.strip(), d.to_csv(index=False))
+    _sources = _source_names()
+    return _dictionaries()
+
+
+def _said(roles):
+    try:
+        return TypeAdapter(dict[str, str]).validate_json(roles)
+    except ValidationError:
+        raise HTTPException(422, "roles is not valid")
+
+
+@app.post("/api/v1/dictionaries/read", dependencies=[Depends(require_admin)])
+def read_dictionary(file: UploadFile, roles: str = Form(""), sheet: str = Form("")):
+    """A dictionary in whatever layout it came (CSV, or Excel .xlsx), read for the admin to confirm: its headings,
+    which heading is proposed for what (the technical name, the logical name, key, mandatory, datatype, length,
+    refers) and the rows as they would be kept. roles: the admin's own choice of headings, as JSON {role: heading};
+    sheet: which sheet of a workbook (default: the first). Nothing is stored."""
+    raw = file.file.read(MAX_UPLOAD + 1)
+    if len(raw) > MAX_UPLOAD:
+        raise HTTPException(413, f"file larger than {MAX_UPLOAD // 2**20} MB")
+    sheets = []
+    try:
+        if raw[:2] == b"PK":  # a workbook
+            book = pd.ExcelFile(io.BytesIO(raw))
+            sheets = [str(s) for s in book.sheet_names]
+            table = book.parse(sheet if sheet in sheets else sheets[0], header=None, dtype=str)
+        else:
+            table = pd.read_csv(io.BytesIO(raw), header=None, dtype=str, sep=None, engine="python")
+    except Exception:
+        raise HTTPException(400, "could not read the file: a dictionary is a CSV or an Excel workbook (.xlsx)")
+    d = automap.dictionary_table(table)
+    if d.empty:
+        raise HTTPException(422, "the file has no rows under its headings")
+    proposed = automap.dictionary_roles(d)
+    chosen = {**proposed, **{r: h for r, h in (_said(roles) if roles.strip() else {}).items() if r in automap.ROLES and (h in d.columns or h == "")}}
+    return {"headings": list(d.columns), "roles": chosen, "rows": automap.dictionary_rows(d, chosen), "sheets": sheets, "sheet": (sheet if sheet in sheets else sheets[0]) if sheets else ""}
+
+
+@app.put("/api/v1/dictionaries/{obj}", dependencies=[Depends(require_admin)])
+def keep_dictionary(obj: str, req: DictionaryRows):
+    """Keep a dictionary given as rows: what read_dictionary proposed and the admin confirmed, or a kept one
+    with its links, keys and mandatory marks changed. It replaces the dictionary of the same object."""
+    return _keep(obj, req.name, req.rows)
 
 
 @app.get("/api/v1/dictionaries", dependencies=[Depends(require_admin)])
@@ -895,23 +985,14 @@ def upload_dictionary(file: UploadFile, object: str = Form(...), name: str = For
     logical name), `key` and `mandatory` (any mark), and `refers` (object.column: the column of another
     object this one points at, which is what lets their files be joined). In force for the next file;
     it replaces a dictionary of the same object, the repository's included."""
-    global _sources
-    obj = object.strip()
-    if not re.fullmatch(r"[A-Za-z0-9_]+", obj):
-        raise HTTPException(422, "the source object's name must be letters, digits and underscores, such as customer_address")
     raw = file.file.read(MAX_UPLOAD + 1)
     try:
         d = pd.read_csv(io.BytesIO(raw), dtype=str).fillna("")
     except Exception:
         raise HTTPException(400, "could not read the dictionary as CSV")
-    if len(raw) > MAX_UPLOAD or "column" not in d or d.empty or d["column"].str.strip().eq("").any() or d["column"].duplicated().any():
+    if len(raw) > MAX_UPLOAD or "column" not in d or d.empty:
         raise HTTPException(422, "a dictionary needs a `column` column naming each column of the source object once")
-    bad = [v for v in (d["refers"] if "refers" in d else []) if v.strip() and not re.fullmatch(r"[A-Za-z0-9_]+\.[^.\s]+", v.strip())]
-    if bad:
-        raise HTTPException(422, f"refers must read object.column, such as customer.customer_id; got {', '.join(bad[:3])}")
-    db.set_dictionary(obj, name.strip(), d.to_csv(index=False))
-    _sources = _source_names()
-    return _dictionaries()
+    return _keep(object.strip(), name, d.to_dict("records"))
 
 
 @app.delete("/api/v1/dictionaries/{obj}", dependencies=[Depends(require_admin)])
