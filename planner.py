@@ -17,9 +17,7 @@ Before any of that, dates and numbers written in another style are read into the
 import json
 import re
 
-import numpy as np
 import pandas as pd
-from scipy.optimize import linear_sum_assignment
 
 import automap
 import rules
@@ -265,6 +263,10 @@ def plan(mapper, src, log, source_system=""):
                 break
             for i, (rule, params, fit) in enumerate(sorted(fits, key=lambda f: -f[2].pick.iloc[0])):
                 fit = fit[~fit.target.isin(taken)]
+                # A piece does not take a target that another column fits better whole: the parts of an
+                # address read like names and numbers, and took first_name, last_name and phone from the
+                # columns that held them (bench.py, three seeds: 30 columns lost this way).
+                fit = fit[[s > max((score[(o, t)] for o in src.columns if o != c and o not in used), default=0) for t, s in zip(fit.target, fit.score)]]
                 if i not in placed and len(fit) and fit.pick.iloc[0] >= bar:
                     best = fit.iloc[0]
                     chosen.append((best.target, rule, params, best.score, _basis(best), best.pick))
@@ -306,15 +308,13 @@ def plan(mapper, src, log, source_system=""):
     for (c, t), r in pair.items():
         if r["name"] >= NAME_FIRST:
             pick[(c, t)] += 1  # RMRKS for REMARKS goes ahead of a column that only holds similar values
-    # the placement worth most in all, not the best pair first: two columns that both fit one target best
-    # are each put where the pair of them fits best
+    # Best pair first. The placement worth most in all (an assignment over every pair) was tried: it places
+    # two doubtful columns sooner than one sure one, and so moved a right column to its second choice to
+    # make room for a column that has no target (bench.py, ML_NOTES.md).
     cols, free = [c for c in rest if c not in used], [t for t in targets if t not in filled]
-    allowed = lambda c, t: (c, t) not in rejected and score[(c, t)] >= PLACE_FROM
-    if cols and free:
-        worth = np.array([[pick[(c, t)] if allowed(c, t) else 0.0 for t in free] for c in cols])
-        for i, j in zip(*linear_sum_assignment(worth, maximize=True)):
-            if allowed(cols[i], free[j]):
-                add(free[j], "copy", [cols[i]], {}, score[(cols[i], free[j])], _basis(pair[(cols[i], free[j])]))
+    for c, t in sorted(((c, t) for c in cols for t in free if (c, t) not in rejected and score[(c, t)] >= PLACE_FROM), key=lambda x: -pick[x]):
+        if c not in used and t not in filled:
+            add(t, "copy", [c], {}, score[(c, t)], _basis(pair[(c, t)]))
 
     # 5. reformat where the source writes the same thing differently
     coded = getattr(mapper, "code_of", {})

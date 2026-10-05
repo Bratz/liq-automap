@@ -1,27 +1,29 @@
-"""The method from https://mahimarnab.medium.com/automapping-of-column-names-and-datatypes-based-on-data-present-4d326d9227ff
+"""Which target column does a source column fill? After
+https://mahimarnab.medium.com/automapping-of-column-names-and-datatypes-based-on-data-present-4d326d9227ff
 
-Every value is lower-cased, split into characters, replaced by character codes and padded with -1;
-the codes are standard-scaled and a Keras network predicts which target column the value came
-from. A source column's answer is the majority vote over its sampled values. A header-name model is
-applied on top. Each target table has its own model. The article's second network, for the datatype,
-is not built: nothing used its answer, and the declared datatypes are read from datatypes.csv.
+A classifier learns, from the target's own data, which target column a single value looks like; a
+source column's answer is the share of its sampled values given to each target. A header-name model is
+applied on top. Each target table has its own model. The article's second model, for the datatype, is
+not built: nothing used its answer, and the declared datatypes are read from datatypes.csv.
+
+The article's classifier was a dense network over character codes, one input per position. It was
+replaced by counts of one to three characters in a row into a linear classifier (ValueModel), after
+both were run through bench.py: see ML_NOTES.md for the figures.
 
   python article_model.py                           self-check on the synthetic schema
   python article_model.py TARGET_DIR                accuracy on simulated sources cut from your target data
                                                     (TARGET_DIR: one CSV per table, plus datatypes.csv)
   python article_model.py TARGET_DIR SRC.csv TABLE  suggestions for a real source file against one table
 """
-import os
 import sys
-
-os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
-
 from pathlib import Path
 
 import joblib
-import keras
 import numpy as np
 import pandas as pd
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
 
 import automap
 import codemap
@@ -31,7 +33,6 @@ from automap import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, 
 
 TRAIN_VALUES = 500    # values taken from each target column for training
 PREDICT_VALUES = 300  # article: predict on the first/random 100~500 records of a column
-EPOCHS = 30
 # Most the header-name model can count for. Its actual weight for a column is this times the best
 # similarity that column's header has to any known name: a header that clearly names a target
 # decides, a cryptic one counts for almost nothing and the values decide. Source files always have
@@ -43,47 +44,29 @@ EPOCHS = 30
 W_HEADER = 0.9
 # The saved state of a table's model. A model saved under another name (an older layout) is not
 # found, so the tables are simply trained again: rename this when the saved layout changes.
-META = "model-2.joblib"
+META = "model-3.joblib"
 
 
-def encode(values, m):
-    X = np.full((len(values), m), -1.0, dtype="float32")
-    for i, v in enumerate(values):
-        codes = [ord(c) for c in str(v).lower()[:m]]
-        X[i, :len(codes)] = codes
-    return X
-
-
-class CharModel:
-    """Character codes, standard-scaled -> dense network with a softmax over the labels."""
+class ValueModel:
+    """Which target a value looks like: counts of one to three characters in a row, weighted (TF-IDF),
+    into a linear classifier. A character is the same feature wherever it stands in the value."""
 
     def fit(self, values, labels):
-        keras.utils.set_random_seed(0)
-        self.m = max(len(str(v)) for v in values)  # article: input width = the longest value
+        values = np.array([str(v).lower() for v in values], dtype=object)
         self.classes, y = np.unique(labels, return_inverse=True)
-        X = encode(values, self.m)
-        self.mean, self.std = X.mean(axis=0), np.where(X.std(axis=0) == 0, 1.0, X.std(axis=0))  # a constant position scales by 1
-        X = (X - self.mean) / self.std
-        order = np.random.default_rng(0).permutation(len(X))  # a fifth of the values is held back to measure accuracy
-        test, train = order[:len(X) // 5], order[len(X) // 5:]
-        self.model = keras.Sequential([
-            keras.layers.Input((self.m,)),
-            keras.layers.Dense(256, activation="relu"),
-            keras.layers.Dropout(0.2),
-            keras.layers.Dense(128, activation="relu"),
-            keras.layers.Dense(len(self.classes), activation="softmax"),
-        ])
-        self.model.compile(optimizer="adam", loss="sparse_categorical_crossentropy", metrics=["accuracy"])
-        self.model.fit(X[train], y[train], epochs=EPOCHS, batch_size=256, verbose=0)
-        self.accuracy = float(self.model.evaluate(X[test], y[test], verbose=0)[1])  # per single value
+        order = np.random.default_rng(0).permutation(len(values))  # a fifth of the values is held back to measure accuracy
+        test, train = order[:len(values) // 5], order[len(values) // 5:]
+        self.model = make_pipeline(TfidfVectorizer(analyzer="char", ngram_range=(1, 3), sublinear_tf=True), LogisticRegression(max_iter=1000))
+        self.model.fit(values[train], y[train])
+        self.accuracy = float(self.model.score(values[test], y[test])) if len(test) else 1.0  # per single value
         return self
 
     def votes(self, values):
-        """Share of the values predicted as each label, in self.classes order."""
+        """Share of the values given to each label, in self.classes order."""
         if len(values) == 0:
             return np.zeros(len(self.classes))
-        probs = self.model.predict((encode(values, self.m) - self.mean) / self.std, verbose=0)
-        return np.bincount(probs.argmax(axis=1), minlength=probs.shape[1]) / len(values)
+        picked = self.model.predict([str(v).lower() for v in values])
+        return np.bincount(picked, minlength=len(self.classes)) / len(values)
 
 
 def score(votes, name, labels, field=None, table=None):
@@ -129,7 +112,7 @@ class ArticleMapper:
                 labels += [target] * len(vals)
                 if header:  # a plain copy teaches the header too; a split or join only teaches the values
                     known.append((_name(header), target))
-        self.name_model = CharModel().fit(values, labels)
+        self.name_model = ValueModel().fit(values, labels)
         # header-name model: the names known for each target (its own, plus approved source headers)
         self.known = known
         return self
@@ -183,19 +166,13 @@ class ArticleMapper:
     def save(self, path):
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
-        self.name_model.model.save(path / "name.keras")
-        state = {k: v for k, v in vars(self).items() if k != "name_model"}
-        state["char"] = {a: b for a, b in vars(self.name_model).items() if a != "model"}
-        joblib.dump(state, path / META)
+        joblib.dump(vars(self), path / META)
 
     @classmethod
     def load(cls, path):
         path = Path(path)
-        state = joblib.load(path / META)
         self = cls()
-        self.name_model = CharModel()
-        vars(self.name_model).update(state.pop("char"), model=keras.saving.load_model(path / "name.keras"))
-        vars(self).update(state)
+        vars(self).update(joblib.load(path / META))
         return self
 
 

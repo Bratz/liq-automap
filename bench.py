@@ -56,7 +56,7 @@ TOO_CLOSE = 0.6  # a rename this alike to the given name (by the app's own match
 TRUTH = Path("bench/truth.csv")      # file,table,source_column,target
 MIN_SEEN = 2                         # a short form counts once NameGuess has it this often for the word
 # --quick fails below these (F1 of the planner, seed 0): a little under what was measured when they were set
-FLOOR = {"legacy": 0.96, "meaningless": 0.65}
+FLOOR = {"legacy": 0.97, "meaningless": 0.80}
 LOG = pd.DataFrame(columns=["source_system", "source_column", "target", "status", "rule", "sources", "params"])  # nothing approved
 SIGNALS = ("votes", "name", "labels", "field", "table")
 
