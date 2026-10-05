@@ -789,3 +789,22 @@ and chains 4 -> 8.
 - The third and fourth examples were written after seeing which instructions failed and are close to
   them (same target, or same source column and comparison). The gain on those says what an example
   aimed at a failure does, not what examples do for instructions nobody has seen.
+
+### Two examples against four, all 58 instructions (run on the VM, commit `1c97e53`)
+The instruction run takes how many of `bench.EXAMPLES` to give (`--examples=N`; the workflow has the same input).
+
+| | Right | Wrong rule offered | Nothing offered |
+|---|---|---|---|
+| No examples | 45 | 1 | 12 |
+| The first two (a value either way; a value when blank, otherwise the column) | 48 | 0 | 10 |
+| All four (with a comparison and a running number) | 50 | 0 | 8 |
+
+- **Two examples lose the same four plain instructions as four do** ("Received date.", "OU id from
+  the OU code.", "The purpose code fills the document purpose.", "When the document is next
+  reviewed."). The guess that fewer examples would pull less on plain instructions was wrong: the
+  pull comes from having condition examples at all, not from how many.
+- The third and fourth examples then add what they were aimed at and nothing else: the comparison
+  ("above 1") and one plain instruction that happened to come right. They cost nothing further.
+- So for this table and these instructions, four examples are better than two, and either is better
+  than none; the price of any is those four plain instructions, which get no rule, not a wrong one.
+- One run each, temperature 0, 58 instructions written by the app's author.
