@@ -808,3 +808,27 @@ The instruction run takes how many of `bench.EXAMPLES` to give (`--examples=N`; 
 - So for this table and these instructions, four examples are better than two, and either is better
   than none; the price of any is those four plain instructions, which get no rule, not a wrong one.
 - One run each, temperature 0, 58 instructions written by the app's author.
+
+### Six features for the people using it (five commits after `1c97e53`; not pushed)
+Decided on 2026-10-05; built and verified together.
+1. **Mapping specification in Excel**, from what a source system has saved: one row per column of
+   every target table it fills, filled or not, with the rule in a sentence, its status and the
+   confidence it was suggested with; then the columns left out, the code values, the table choices.
+2. **Drafts on the server**: the files and the state of the page are kept as the reviewer works,
+   listed per source system, open to whoever names it, kept until deleted. The files of a draft are
+   stored before anything is saved or approved, and any visitor can open them: acceptable for the
+   demo, not for real data without sign-in.
+3. **Rows**: the table as it would be written, and the rows behind a problem with the source beside
+   the result.
+4. **Checked marks, search and filter** in the rules table. Ticks are the reviewer's own record; they
+   do not block saving and are not sent to the server except inside a draft.
+5. **Suggestions kept**: per save and in total, how often a suggestion was saved as it was, by the
+   confidence shown. This reads the `shown_plans` kept since phase 0 and is the first view of real
+   reviewer decisions. It is the measure the levels (0.6, 0.8) should be judged by once files are saved.
+6. **Target tables on the page**: a table is added with a sample of its data and its dictionary, and
+   the demo tables can be switched off. A table without data is refused: the value model and the
+   reformat rules learn from the target's own values.
+
+Gaps closed: 8 in full (the labels are now seen, not only stored); the last part of a fresh project
+needing files on the server. Still open of the UI review: projects and users, dialect-specific SQL,
+a download package, a reconciliation report, versions, notes on a mapping, a "why" for a score.
