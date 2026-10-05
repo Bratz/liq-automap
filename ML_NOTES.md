@@ -695,3 +695,37 @@ Several source files for one target table (gap 27), and dictionaries an admin ca
 - **Not measured**: there is no bench for joined sources. The only evidence is one test with two files
   of the demo schema, written by the app's author. How well columns are matched when their names
   carry an object prefix, and how real dictionaries behave, is unknown.
+
+### Source dictionaries in other layouts (commits `e432811`, `73948e0`; live)
+Decided on 2026-10-05: what is kept stays one form; what is uploaded may be any layout; nothing is
+kept from a guess. No PDF.
+- **The kept form** is column, name, key, mandatory, datatype, length, refers. Datatype and length are new.
+- **Reading** (`POST /api/v1/dictionaries/read`, nothing stored): a CSV or an Excel workbook under
+  its own headings. The heading row is the fullest of the first rows, so a title above it is skipped.
+  Each heading is proposed for a role by the name matcher (`automap.ROLES`: the names a role goes
+  under in other people's layouts; a heading 0.4 or more alike is proposed, hand-set). The technical
+  name is looked for only among headings whose values name each row once: on the layout of
+  `SOURCE_DOCUMENT_DETAILS.pdf`, the object-name heading is closer in wording, and the same on every row.
+  MANDATORY / OPTIONAL, PRIMARY KEY and Y / N are read; `VARCHAR2(60)` gives its length.
+- **Confirming**: the admin sees the proposal, may choose other headings, and edits per column the
+  logical name, key, mandatory and what it refers to. Kept by `PUT /api/v1/dictionaries/{object}`.
+  A kept dictionary, the repository's included, is changed the same way: this is where links are
+  added, since dictionaries as received do not carry them.
+- **Declared datatypes held against the target** (gap 23): the check reports, per table, a column
+  copied as it is whose dictionary declares it wider than the target or as text where the target is
+  a number. A warning shown on the rule, seen before any value is; the values of the file are still
+  checked on their own, and that check blocks.
+- **Why no PDF**: a PDF holds text at positions, not a table. Extracted, the dictionary PDF gives one
+  cell per line, headings wrapped over several lines, and an empty cell simply absent, so a row
+  without a logical name is a line shorter and its columns shift. A PDF dictionary is put into a
+  spreadsheet first.
+- **Limits**: `.xlsx` only, not `.xls`; a "nullable" heading is not read as the opposite of mandatory;
+  the role proposal was tried on two layouts (the kept form and the PDF's), so the confirmation step
+  is what stands between a wrong proposal and a stored dictionary. The three sample dictionaries
+  declare no datatypes, so the warning does not appear with them.
+- Gaps closed: 23 (source datatypes), 24 (a new dictionary needed a commit).
+
+### Where the plan stands now
+All five phases are built and live. Gaps that stay open: 1 and 7 (no labelled data from a real source
+system, no instructions written by reviewers), 13 (learned weights, waiting on those labels), 14, and
+32 to 34 (operations, left out by decision). Joined sources have no bench, only tests on demo data.
