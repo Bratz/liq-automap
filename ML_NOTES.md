@@ -1080,3 +1080,31 @@ order and gaps between the dates", and never approved automatically.
   is the case most in its favour. Real dates have backdating, placeholder dates and columns filled
   for some products only. To be measured again on real target data.
 - A model saved before this holds no such facts and behaves as before until it is retrained.
+
+### No source dictionary: the header compared by meaning with the targets' names (2026-10-05, not built)
+The header written out with the glossary (`DCMNT_SBMTD_ID` -> "document submitted id") stands in for
+the missing logical name and is compared by embedding with each target's logical name: the field
+term, which today is absent when the source has no dictionary. This is the retrieval step of the
+published name-and-description matchers (ReMatch, Matchmaker, Magneto). An experiment script, three
+seeds, embedding server answering throughout; right / wrong:
+
+| Set | A: as now | B: header as the source's name | C: B, and a target with no logical name uses its own name written out |
+|---|---|---|---|
+| System A file, own headers, no dictionary (17) | 16 / 2 | 16 / 1 | 16 / 1 |
+| facility file (14) | 12 / 2 | 12 / 2 | 12 / 2 |
+| legacy abbreviations (414) | 411 / 3 | 413 / 1 | 413 / 1 |
+| NameGuess | 412 / 2 | 412 / 2 | 411 / 3 |
+| reworded | 404 / 5 | 404 / 5 | 405 / 5 |
+| reworded, other words only (146) | 138 / 4 | 138 / 4 | 137 / 4 |
+| headers that say nothing | 383 / 14 | 383 / 14 | 379 / 17 |
+
+("wrong" counts a column with no target that was placed.)
+- B: two more right and three fewer wrong in all, nothing worse anywhere. It only touches the BaNCS
+  table, the one target with logical names, so the gain is small because the reach is small.
+- C: mixed. Giving every target a name to compare lets a header that says nothing take part:
+  a meaningless string still has some likeness to every name, and four right columns are lost.
+- Nothing gained on the reworded set, where it was expected to help. The targets' names are two or
+  three words ("Issue date"); the published methods embed a description. The test worth making is
+  against the long descriptions of a real target dictionary.
+- Not built. B would be a few lines in `api/main._source`: where no dictionary is taken for a file,
+  the written-out headers are given as its logical names.
