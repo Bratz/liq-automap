@@ -871,3 +871,65 @@ Not verified: the path from an imported transformation in words through the rule
 on the development machine; the parts on either side of it are tested), and anything on the live
 site. Not built, by decision: undo and redo of a whole table, a history of saves, the rest of joined
 files, projects, users.
+
+## 15. Status of the gaps (2026-10-05)
+
+The 34 gaps of section 12, as the sections above record them; nothing was measured again for this
+list. 19 closed, 4 measured and left alone, 3 partly closed, 8 open.
+
+### Closed (19)
+| Gap | What was done |
+|---|---|
+| 2 Benchmark favours the matcher | Disguise sets the matcher's author did not write: reworded by a language model, NameGuess, harder values |
+| 3 Figures not reproducible | `bench.py` and its truth files are in the repository; a quick run gates every deploy |
+| 4 Metrics not the field's | Precision, recall, ranking metrics and intervals in the bench |
+| 5 No ablation | Ablation per signal in the bench |
+| 6 Glossary in-sample | Measured with the glossary held out |
+| 8 Reviewer decisions not kept | The suggestion shown is stored beside what was saved; the admin sees it under "Suggestions kept" |
+| 11 Targets without a logical name favoured | A missing name counts as zero |
+| 12 Scores change silently | The plan says when the embedding server did not answer |
+| 15 Weak encoding | Character n-grams with logistic regression in place of the network |
+| 18 Lookalike columns | Order relations between columns swap misplaced pairs |
+| 21 Trains on its own answers | Retrains from admin-approved mappings only |
+| 23 Source datatypes not read | Read from the source dictionary; a warning when one may not fit the target |
+| 24 Dictionary needs a deploy | Uploaded on the Admin page, in any CSV or Excel layout |
+| 25 Nothing verifies the output | Type and length are checked and block saving. Foreign keys and resemblance to the target's data are not checked |
+| 27 Several source tables | Files joined on the links the dictionaries declare |
+| 28 Rule builder offers wrong rules | Admin examples and guards: 1 wrong of 58 without examples, 0 with |
+| 29 Greedy assignment | Optimal assignment was tried and was worse; best pair first kept |
+| 30 SQL does not collapse repeats | It does, and is written for PostgreSQL, Oracle and DB2 as well (the last two never run) |
+| 31 No record of the model | Every training has a run id, stored with each save |
+
+### Measured, no fix warranted (4)
+- **16 Column signatures**: helped on simulated sources (AUROC 0.88 to 0.90), failed on the BaNCS file (0.47); not built.
+- **19 Class balance**: no effect found.
+- **20 Vote as a share**: the mean probability gave a mixed result and was left out.
+- **22 Synonyms from a bare header**: 138 of 147 real rewordings already placed right.
+
+### Partly closed (3)
+- **9, 10 Calibration and hand-set weights**: the 0.6 and 0.8 levels were measured again and stand
+  (2 wrong in 1,301 automatic approvals, simulated). The score is not a probability and the weights
+  are still set by hand; on real data the error is bounded only at 13%, from 21 placements.
+- **17 "No match"**: far better with usable headers, weak where headers say nothing (AUROC 0.64).
+  Most remaining errors are this: a column with no target placed anyway.
+- **26 Rule language**: conditions and chains of up to three rules. No arithmetic, no lookup against
+  another table.
+
+### Open (8)
+- **1 No real labelled data.** One real file with 17 labelled columns. Every accuracy figure is from
+  simulated sources or two sample files. The gap that limits the rest.
+- **7 Rule-builder test set**: 58 instructions written by the app's author; no held-out part, none
+  from a reviewer.
+- **13 Combination not learned**: waits on gap 1. "Suggestions kept" now collects what it would learn from.
+- **14 Logical names count twice** when the source has a dictionary. Minor, untouched.
+- **32 One shared admin password, no audit trail.** Left out by decision.
+- **33 Saving and the rule builder open without sign-in.** Accepted for the demo. Drafts widened it:
+  uploaded files are stored before any save, and whoever names the source system can open them.
+- **34 Uploaded files stored whole**; nothing masks or expires them.
+- **Headers that say nothing** (not a numbered gap; the weakest measured area): 359 right and 21
+  wrong of 414; numbered headers 332 right and 53 wrong.
+
+### What comes next
+Real labels: gaps 1, 7, 9, 10, 13 and 17 wait on them. The site stores every suggestion beside what
+the reviewer saved, so a few real source files mapped through it give the first real measurements
+with no new code. Before real data goes in, gaps 32 to 34 have to be dealt with.
