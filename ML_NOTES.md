@@ -832,3 +832,42 @@ Decided on 2026-10-05; built and verified together.
 Gaps closed: 8 in full (the labels are now seen, not only stored); the last part of a fresh project
 needing files on the server. Still open of the UI review: projects and users, dialect-specific SQL,
 a download package, a reconciliation report, versions, notes on a mapping, a "why" for a score.
+
+### The nine remaining items of the UI review (not pushed)
+Decided on 2026-10-05; built and verified together. One new table, `mapping_notes`.
+1. **Why a suggestion scored as it did.** The best five source columns of each target now carry what
+   their score was made of: the share of values voting for the target, how alike the names are, how
+   much of the column is labels of its code list, and the two logical-name terms. The page shows it
+   under the confidence of a rule and on its alternatives. Only five per target: every pair would
+   triple what a draft keeps. Nothing about the score changed; this is `match()`'s own columns shown.
+2. **Notes on a mapping**: one per source system and target column, filled or not, kept on save and
+   shown to the admin, on Saved mappings and in the specification.
+3. **Bulk actions**: the columns shown (after search and filters) emptied, or put back to what was
+   suggested; every unused source column left out at once.
+4. **Model and service status** (admin): the training in use, what waits for a retrain, and whether
+   the rule builder and the embedding server answer (`/health` of each, three seconds).
+5. **Progress** (admin): per source system and table, columns mapped, approved, waiting, rejected,
+   and the mandatory columns nothing fills. The last rule saved for a column stands.
+6. **Import of a specification.** The app's own workbook now holds each rule's parameters and is read
+   back exactly. Any other CSV or sheet is read by headings the reviewer confirms; a row with no
+   transformation and one source column is a copy, a transformation in words goes to the rule
+   builder, and the answer is taken only if it is for the column the row names. A rule that differs
+   from the suggestion is marked Imported and counts as to check.
+7. **SQL for a chosen database**: generic ANSI as before, PostgreSQL, Oracle, DB2 for LUW. Every rule
+   has a form in the three named ones (last word, middle words and the n-th piece included).
+   **What was run:** the ANSI and PostgreSQL forms, in DuckDB, against the app's own output
+   (`test_core.py`). **What was not:** the Oracle and DB2 forms have never been run against those
+   databases; the tests only check that they use the right words (SUBSTR, INSTR or LOCATE,
+   REGEXP_SUBSTR, no comparison with `''` on Oracle). Each file says so in its first line.
+8. **One package per source system**, from approved mappings only: the specification, the SQL of each
+   table, the code crosswalks, a README. Its SQL is built without a file, so it carries none of the
+   notes about data; a table saved from several files gets its join from the stored upload.
+   Tested: the package's SQL writes the same rows as the page's export.
+9. **Reconciliation report** of a file under a mapping, as a workbook: per table the rows in the
+   file, read, left out (blank key, repeats), written, keys that disagree, rows without a partner
+   and rows added by a join; per column blanks, rows the rule did not fit, values the type refuses.
+
+Not verified: the path from an imported transformation in words through the rule builder (no model
+on the development machine; the parts on either side of it are tested), and anything on the live
+site. Not built, by decision: undo and redo of a whole table, a history of saves, the rest of joined
+files, projects, users.
