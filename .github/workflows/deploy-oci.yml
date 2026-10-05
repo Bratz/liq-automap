@@ -17,7 +17,9 @@ name: Test and deploy to OCI VM
 on:
   push:
     branches: [main]
-    paths-ignore: ["web/**", "**.md"]  # web-only pushes: Vercel's job
+    # Web-only pushes are Vercel's job. The join samples and the bench's data are in no image and read by no test
+    # (the samples at the top of samples/ are read by the tests, and bench.py is run by them: those still count).
+    paths-ignore: ["web/**", "**.md", "samples/join/**", "bench/**"]
   workflow_dispatch: {}
 
 concurrency:
