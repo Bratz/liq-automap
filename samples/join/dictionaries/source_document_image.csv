@@ -1,0 +1,5 @@
+column,name,key,mandatory,refers
+DCMNT_SBMTD_ID,Document Submitted Id,,Y,source_document_details.DCMNT_SBMTD_ID
+IMAGE_PATH,Image Location,,,
+IMAGE_TYPE,Image Extension,,,
+SCAN_DATE,Scanned Date,,,

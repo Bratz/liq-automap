@@ -1,0 +1,4 @@
+column,name,key,mandatory,refers
+PARTY_ID,Party Reference,Y,Y,
+PARTY_NAME,Party Name,,,
+REF_CUST_NO,Old reference customer no,,,
