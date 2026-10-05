@@ -14,8 +14,13 @@ blanks; one with several partners gives a row for each, as a database join does.
   python joins.py     self-check
 """
 import collections
+import io
+import json
+import zipfile
 
 import pandas as pd
+
+import automap
 
 RECOGNISED = 0.8  # a file is the object whose dictionary names this share of its columns (as api/main._source)
 
@@ -65,31 +70,68 @@ def _named(obj, main, column):
 
 def frame(frames, dictionaries, main):
     """(the joined rows, report). frames: {object: DataFrame as read from its file}.
-    report: {object: {"path": "loan.customer_id = customer.customer_id", "no_partner": main rows without
-    one, "extra_rows": rows added because a row had several partners}} for every object but the main.
+    report: {object: {"path": "customer_id = customer.customer_id", "from": the object it hangs on,
+    "on": [[column of the rows so far, its own column]], "no_partner": main rows without one,
+    "extra_rows": rows added because a row had several partners}} for every object but the main, nearest first.
     ValueError names the files no declared link reaches."""
     route = paths(dictionaries, main, set(frames))
     lost = [o for o in frames if o != main and o not in route]
     if lost:
         raise ValueError(f"no dictionary links {', '.join(lost)} to {main}: a dictionary must say which column refers to which "
                          "(refers: object.column) before the files can be joined")
-    out, report, matched = frames[main].reset_index(drop=True), {}, []
-    clean = lambda s: s.fillna("").astype(str).str.strip()
+    hops = []
     for obj in sorted(route, key=lambda o: len(route[o])):  # nearer objects first: a further one hangs on them
         a, mine, _, theirs = route[obj][-1]
-        left = [_named(a, main, c) for c in mine]
+        hops.append({"object": obj, "from": a, "on": [[_named(a, main, m), t] for m, t in zip(mine, theirs)]})
+    out, counts = apply(frames, main, hops)
+    return out, {h["object"]: {"path": " and ".join(f"{left} = {h['object']}.{right}" for left, right in h["on"]), "from": h["from"], "on": h["on"],
+                               **counts[h["object"]]} for h in hops}
+
+
+def apply(frames, main, hops):
+    """(the joined rows, {object: {"no_partner", "extra_rows"}}) for joins already decided: hops as frame()
+    reports them, in order. Used again when a stored mapping's rows are rebuilt for retraining."""
+    out, counts, matched = frames[main].reset_index(drop=True), {}, []
+    clean = lambda s: s.fillna("").astype(str).str.strip()
+    for hop in hops:
+        obj = hop["object"]
         right = frames[obj].rename(columns=lambda c: f"{obj}.{c}")
-        keys = [f"{obj}.{c}" for c in theirs]
+        left, keys = [l for l, _ in hop["on"]], [f"{obj}.{r}" for _, r in hop["on"]]
         right = right[(right[keys].apply(clean) != "").all(axis=1)]  # a blank key is nobody's partner
         before = len(out)
         on_l, on_r = out[left].apply(clean).set_axis(keys, axis=1), right[keys].apply(clean)
         merged = out.assign(**{f"__{k}": on_l[k] for k in keys}).merge(
             right.assign(**{f"__{k}": on_r[k] for k in keys}), how="left", on=[f"__{k}" for k in keys], indicator="__found")
-        report[obj] = {"path": " and ".join(f"{_named(a, main, m)} = {obj}.{t}" for m, t in zip(mine, theirs)),
-                       "no_partner": int((merged["__found"] == "left_only").sum()), "extra_rows": len(merged) - before}
+        counts[obj] = {"no_partner": int((merged["__found"] == "left_only").sum()), "extra_rows": len(merged) - before}
         out = merged.drop(columns=[c for c in merged.columns if c.startswith("__")])
         matched += keys
-    return out.drop(columns=matched).reset_index(drop=True), report  # dropped last: a further file may hang on one of them
+    return out.drop(columns=matched).reset_index(drop=True), counts  # dropped last: a further file may hang on one of them
+
+
+def bundle(files, tables):
+    """The files of an upload with how each table's rows were joined, as one thing to store: a zip of the
+    files and a manifest. files: {object: (filename, bytes)}; tables: {table: frame()'s report with "main"}.
+    The same upload gives the same bytes, so it is stored once however many tables are saved from it."""
+    manifest = {"objects": {o: name for o, (name, _) in files.items()},
+                "tables": {t: {"main": j["main"], "hops": [{"object": o, "from": f["from"], "on": f["on"]} for o, f in j["files"].items()]} for t, j in tables.items()}}
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in [("manifest.json", json.dumps(manifest, sort_keys=True).encode()), *((f"{o}.csv", data) for o, (_, data) in sorted(files.items()))]:
+            z.writestr(zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0)), data)
+    return out.getvalue()
+
+
+def stored(content):
+    """For a stored upload, table -> the rows that table's rules were written against: the file itself, or for
+    a bundle of several files the table's main file joined to the others as it was when the mapping was saved."""
+    if not content.startswith(b"PK"):
+        src = automap.read_source(content)
+        return lambda table: src
+    with zipfile.ZipFile(io.BytesIO(content)) as z:
+        manifest = json.loads(z.read("manifest.json"))
+        frames = {o: automap.read_source(z.read(f"{o}.csv")) for o in manifest["objects"]}
+    first = next(iter(manifest["tables"].values()))
+    return lambda table: apply(frames, *(lambda t: (t["main"], t["hops"]))(manifest["tables"].get(table, first)))[0]
 
 
 def demo():
@@ -109,13 +151,18 @@ def demo():
     out, report = frame({"loan": loan, "customer": customer, "branch": branch}, D, "loan")
     assert list(out.columns) == ["loan_id", "customer_id", "amount", "customer.legal_name", "customer.branch", "branch.town"]
     assert out["customer.legal_name"].fillna("").tolist() == ["Ann", "Bo", "", ""] and out["branch.town"].fillna("").tolist() == ["Leeds", "Leeds", "", ""]
-    assert report["customer"] == {"path": "customer_id = customer.customer_id", "no_partner": 2, "extra_rows": 0}
-    assert report["branch"] == {"path": "customer.branch = branch.code", "no_partner": 2, "extra_rows": 0}
+    assert report["customer"] == {"path": "customer_id = customer.customer_id", "from": "loan", "on": [["customer_id", "customer_id"]], "no_partner": 2, "extra_rows": 0}
+    assert report["branch"]["path"] == "customer.branch = branch.code" and report["branch"]["no_partner"] == 2
+    # stored with its join and read back, a table's rows are what they were
+    csv = lambda f: f.to_csv(index=False).encode()
+    kept = bundle({"loan": ("loans.csv", csv(loan)), "customer": ("c.csv", csv(customer)), "branch": ("b.csv", csv(branch))}, {"t": {"main": "loan", "files": report}})
+    assert kept == bundle({"branch": ("b.csv", csv(branch)), "customer": ("c.csv", csv(customer)), "loan": ("loans.csv", csv(loan))}, {"t": {"main": "loan", "files": report}})
+    assert stored(kept)("t").fillna("").astype(str).equals(out.fillna("").astype(str)) and stored(csv(loan))("t").loan_id.tolist() == loan.loan_id.tolist()
 
     # a link declared on the other file is followed the other way; several partners give a row each
     out, report = frame({"customer": customer, "address": address}, D, "customer")
     assert out.customer_id.tolist() == ["C1", "C1", "C2", "C3"] and out["address.line"].fillna("").tolist() == ["1 High St", "PO Box 7", "9 Low Rd", ""]
-    assert report["address"] == {"path": "customer_id = address.customer_id", "no_partner": 1, "extra_rows": 1}
+    assert (report["address"]["path"], report["address"]["no_partner"], report["address"]["extra_rows"]) == ("customer_id = address.customer_id", 1, 1)
 
     # nothing declared reaches the file: refused, by name
     try:

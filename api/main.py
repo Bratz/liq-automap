@@ -347,16 +347,16 @@ def _frames(file, source_object, others):
     file must be a source object a dictionary describes: the links between dictionaries are what joins them."""
     known = _sources or {}
     src, raw = _read_csv(file)
-    frames = {}
-    for f, frame, said in [(file, src, source_object), *((f, _read_csv(f)[0], said) for f, said in others)]:
+    frames, kept = {}, {}
+    for f, (frame, data), said in [(file, (src, raw), source_object), *((f, _read_csv(f), said) for f, said in others)]:
         obj = said if said in known else joins.recognise(list(frame.columns), known)
         if not obj:
             raise HTTPException(422, f"{f.filename}: no source dictionary names its columns. Upload its dictionary on the Admin page, "
                                      "or say which source object the file is")
         if obj in frames:
             raise HTTPException(422, f"{f.filename}: another file of this upload is {obj} too")
-        frames[obj] = frame
-    return src, raw, frames
+        frames[obj], kept[obj] = frame, (f.filename or f"{obj}.csv", data)
+    return src, kept, frames
 
 
 def _context(source, others=()):
@@ -383,7 +383,7 @@ def _job(file, tables, source_object="", others=()):
     if not specs or len({s.table for s in specs}) != len(specs):
         raise HTTPException(422, "tables must name each target table once")
     if others:
-        first, raw, frames = _frames(file, source_object, others)
+        first, kept, frames = _frames(file, source_object, others)
     else:
         first, raw = _read_csv(file)
         frames = None
@@ -417,6 +417,10 @@ def _job(file, tables, source_object="", others=()):
         jobs.append({"table": s.table, "mapper": mapper, "spec": spec, "rows": rows, "chosen": chosen, "values": values, "translate": translate,
                      "source_key": source_key, "source": source, "src": src, "join": join,
                      "context": _context(source, [o for o in frames if o != join["main"]]) if join else names.CONTEXT.get()})
+    if frames:  # what is stored for such an upload: its files with how each table's rows were joined
+        raw = joins.bundle(kept, {j["table"]: j["join"] for j in jobs})
+        for j in jobs:
+            j["files"] = {o: name for o, (name, _) in kept.items()}
     return first, raw, jobs
 
 
@@ -655,14 +659,22 @@ def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...
     """The mapping in generic ANSI SQL, for the ETL team to review and adapt: one INSERT ... SELECT
     per target table, all reading the named staging table, which is expected to hold the file as
     loaded. Nothing is stored, and the statements are never run here."""
-    if others:
-        raise HTTPException(422, "the SQL for a mapping over several files is not written yet")
     src, _, jobs = _job(file, tables, source_object, others)
     report = _check(jobs)
     script = []
     for j, r in zip(jobs, report["tables"]):
         mapper, table, chosen = j["mapper"], j["table"], j["chosen"]
         heading = [f"Source system: {source_system.strip() or '(not given)'}   Source file: {file.filename or 'upload.csv'}   Target table: {table}"]
+        source = None
+        if j["join"]:  # the main file in the named staging table, each looked-up file in stg_<its source object>
+            try:
+                staging = {o: staging_table if o == j["join"]["main"] else sqlgen.staging_name(f"stg_{o}") for o in j["files"]}
+                source = sqlgen.joined(staging, j["join"], list(j["src"].columns))
+            except ValueError as e:
+                raise HTTPException(422, str(e))
+            heading += [f"Staging table {name} is expected to hold {j['files'][o]} ({o})" for o, name in staging.items()]
+            heading += [f"{o}: joined on {f['path']}; in the file {f['no_partner']} rows have no partner and {f['extra_rows']} rows are added where a row has several"
+                        for o, f in j["join"]["files"].items()]
         if r["conflicts"]:
             heading.append(f"NOT READY: in the file, {r['conflicts']} keys have rows that disagree"
                            f" (e.g. {', '.join(str(e['key']) for e in r['conflict_examples'])}). Change the mapping or correct the file first.")
@@ -689,7 +701,7 @@ def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...
             heading.append(f"Source columns not used by any table: {', '.join(report['unused'])}")
         try:
             script.append(sqlgen.statement(table, chosen, mapper.datatypes, staging_table, j["translate"], heading,
-                                           j["spec"], [k.split(".", 1)[1] for k in mapper.keys]))
+                                           j["spec"], [k.split(".", 1)[1] for k in mapper.keys], source))
         except ValueError as e:
             raise HTTPException(422, str(e))
     return Response("\n".join(script), media_type="text/plain; charset=utf-8")
@@ -712,8 +724,6 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
     if not ALLOW_WRITES:
         raise HTTPException(403, "saving is switched off on this deployment (LIQ_API_ALLOW_WRITES)")
     system = _system(source_system)
-    if others:
-        raise HTTPException(422, "a mapping over several files cannot be saved yet: the files and their join are not stored")
     src, raw, jobs = _job(file, tables, source_object, others)
     job = _one(jobs, table)
     report = _check(jobs)
@@ -732,7 +742,7 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
         raise HTTPException(422, f"values the declared type will not take: {'; '.join(unfit[:8])}. Change the rule, give the values a target code, or correct the file")
     _conflicts(report)
     mapper, chosen, values = job["mapper"], job["chosen"], job["values"]
-    filename = file.filename or "upload.csv"
+    filename = " + ".join(job["files"].values()) if job["join"] else file.filename or "upload.csv"  # several files are stored as one, with their join
     counts = {"added": 0, "auto_approved": 0, "pending": 0, "values_added": 0}
     if chosen:
         shown = _plan(job, jobs, db.load_log(), system)[0]

@@ -938,7 +938,8 @@ def test_several_files_joined_by_what_the_dictionaries_declare(monkeypatch):
 
         # the plan reads the customers with their contact beside them: a customer without one keeps its row, one with two has two
         plan = send("plan", table="customer", source_system="CRM").json()
-        assert plan["join"] == {"main": "crm_customer", "files": {"crm_contact": {"path": "cust_no = crm_contact.cust_no", "no_partner": 5, "extra_rows": 1}}}
+        assert plan["join"] == {"main": "crm_customer", "files": {"crm_contact": {
+            "path": "cust_no = crm_contact.cust_no", "from": "crm_customer", "on": [["cust_no", "cust_no"]], "no_partner": 5, "extra_rows": 1}}}
         got = {a["target"].split(".")[1]: a["sources"] for a in plan["assignments"]}
         assert plan["rows"] == 31 and got["customer_id"] == ["cust_no"] and got["legal_name"] == ["legal_nm"]
         assert got["contact_email"] == ["crm_contact.email"] and got["contact_phone"] == ["crm_contact.phone"]
@@ -960,9 +961,38 @@ def test_several_files_joined_by_what_the_dictionaries_declare(monkeypatch):
         assert unlinked.status_code == 422 and "crm_notes" in unlinked.json()["detail"] and "refers" in unlinked.json()["detail"]
         assert send("plan", more=(contact, contact), table="customer", source_system="CRM").status_code == 422   # the same object twice
         assert send("plan", more=(contact,) * 6, table="customer", source_system="CRM").status_code == 413
-        # not yet: the statement over several staging tables, and storing the files with their join
-        assert send("sql", tables=job, staging_table="stg").status_code == 422
-        assert send("mappings", tables=job, table="customer", source_system="CRM").status_code == 422
+        # the SQL reads one staging table per file and joins them the same way: run, it inserts what the app writes
+        once = (contact.head(25),)
+        codes = [{"target": f"customer.{t}", "source_value": v, "target_value": v} for t, col in (("customer_type", "cust_type"), ("country_code", "ctry"), ("kyc_status", "kyc"))
+                 for v in sorted(set(core[col].astype(str)))]
+        script = send("sql", more=once, tables=job, staging_table="stg_customers", source_system="CRM").text
+        assert "LEFT JOIN stg_crm_contact" in script and "stg_crm_contact is expected to hold more0.csv (crm_contact)" in script and "5 rows have no partner" in script
+        import duckdb
+        con = duckdb.connect()
+        for name, frame in (("stg_customers", core.astype(str)), ("stg_crm_contact", contact.head(25).astype(str))):
+            con.register("frame", frame)
+            con.execute(f"CREATE TABLE {name} AS SELECT * FROM frame")
+        filled = [a["target"].split(".")[1] for a in sorted(_pick(plan["assignments"]), key=lambda a: main.get_mapper("customer").targets.index(a["target"]))]
+        con.execute("CREATE TABLE customer (" + ", ".join(f"{c} VARCHAR" for c in filled) + ")")
+        con.execute(script.replace("CAST(", "TRY_CAST("))
+        ran = con.execute("SELECT * FROM customer").df().fillna("")
+        assert len(ran) == 30 and sorted(ran.contact_email) == sorted(out.contact_email) and sorted(ran.customer_id) == sorted(out.customer_id)
+
+        # saved: the files are kept as one upload with their join, so what was approved can be learned from again
+        left = [c for c in report["unused"]]
+        saved = send("mappings", more=once, tables=_tables(("customer", _pick(plan["assignments"]), codes)), table="customer", source_system="CRM", not_migrated=json.dumps(left))
+        assert saved.status_code == 200 and saved.json()["added"] == len(plan["assignments"]), saved.text
+        mine = [m for m in client.get("/api/v1/mappings", headers=auth).json() if m["source_system"] == "CRM"]
+        assert {m["source_file"] for m in mine} == {"customers.csv + more0.csv"}
+        email = next(m for m in mine if m["target"] == "customer.contact_email")
+        assert email["sources"] == ["crm_contact.email"]
+        assert client.post("/api/v1/mappings/status", json={"ids": [email["id"]], "status": "approved"}, headers=auth).status_code == 200
+        learned = [v for h, t, v in main.db.approved_samples() if (h, t) == ("crm_contact.email", "customer.contact_email")]
+        assert learned and sorted(learned[0]) == sorted(c.contact_email[:25])     # read back through the stored join
+        # the next upload of these files starts from what was approved
+        again = {a["target"]: a for a in send("plan", more=once, table="customer", source_system="CRM").json()["assignments"]}
+        assert again["customer.contact_email"]["basis"] == "approved earlier"
+        assert client.post("/api/v1/source-systems/delete", json={"source_systems": ["CRM"]}, headers=auth).status_code == 200
         # one file alone is read as before
         alone = send("plan", more=(), table="customer", source_system="CRM").json()
         assert alone["join"] is None and alone["rows"] == 30

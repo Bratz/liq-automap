@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from dotenv import load_dotenv
 
 import automap
+import joins
 import rules
 import structure
 
@@ -260,13 +261,13 @@ def approved_samples():
         for rule, sources, params, target, upload_id, content in conn.execute(q).tuples():
             sources = json.loads(sources)
             if upload_id not in files:
-                files[upload_id] = automap.read_source(content)
+                files[upload_id] = joins.stored(content)  # table -> its rows: the file, or several files joined as they were
             where = (upload_id, target.split(".", 1)[0])
             if where not in frames:
                 try:
-                    frames[where] = structure.frame(files[upload_id], shapes.get(where, {}))
+                    frames[where] = structure.frame(files[upload_id](where[1]), shapes.get(where, {}))
                 except KeyError:  # a structure naming a column the stored file does not have
-                    frames[where] = files[upload_id]
+                    frames[where] = files[upload_id](where[1])
             src = frames[where]
             if rule in rules.RULES and sources and all(c in src for c in sources):  # nothing to learn from a constant or a column left out
                 values, _ = rules.apply(rule, [src[c] for c in sources], json.loads(params))
