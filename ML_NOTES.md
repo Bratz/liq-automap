@@ -3,6 +3,15 @@
 What the application learns, how it scores, how it was measured, and where the code review found the
 method weak. Written from the code at commit `3161e8a`. Constants are quoted with the file that holds them.
 
+**Names used for the two sides (2026-10-05).** The target is the BaNCS table `IDS_GBP_BP_DOCUMNT`.
+The source sample that is mapped into it, `samples/bancs_document_details.csv` (source object
+`source_document_details`, "Document Details", 23 columns, 60 rows), is called the **System A file**.
+Wherever these notes say "the BaNCS file", "BaNCS: 16 of 17" or "the real file", they mean the
+System A file measured against the BaNCS target. Its column names are those of a source dictionary;
+whether its 60 rows are an extract from a source system or sample values written to fit that
+dictionary is not known, and the target's own sample data is invented from the specification. So
+"real" in these notes means real column structure, not confirmed real values.
+
 ## 1. The task
 
 Schema matching with instances: for a source file (CSV, header row, up to 5 MB) and a target table,
@@ -989,3 +998,24 @@ set; right hints say what the header really is, wrong hints the next column's ta
 
 Gaps 9 and 10 after this: no line is unmeasured any more. All are still set by hand, and none is
 checked on real decisions.
+
+### The System A file with cryptic headers (2026-10-05)
+The System A file's headers replaced, no source dictionary given, the model as the service fits it:
+
+| Headers | Right of 17 with a target | Wrong target | Not placed | Of 6 with no target, placed anyway |
+|---|---|---|---|---|
+| its own, no dictionary | 16 | 0 | 1 | 2 |
+| random letters (`XQZJK`) | 10 | 0 | 7 | 2 |
+| numbered (`COL_01`) | 10 | 0 | 7 | 2 |
+
+- From values alone 10 of 17 are found and none of the 17 goes to a wrong target. The simulated
+  figure for headers that say nothing was 359 of 414 (87%); here it is 59%.
+- Five of the seven not placed are dates: the values say "a date", the target has seven. One more is
+  `RMRKS`, whose target `REMARKS` was taken by `DESCR`; the last is `PRPS_CODE`, which shares its
+  target with `DCMNT_PRPS`.
+- The two placed without a target (`DESCR` on `REMARKS` at 1.0, `REQ_BY_LAW_FLAG` on `IMG_EXT` at
+  0.55) are placed with the file's own headers too. Both are marked "values only" and are never
+  approved automatically, but the first shows a confidence of 1.0.
+- One file, 17 columns, target values invented from the specification. The next thing to try is
+  choosing among date targets by the order the dates keep (today the order only swaps two columns
+  that were both placed).
