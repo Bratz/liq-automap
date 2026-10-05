@@ -76,6 +76,7 @@ export type TableReport = {
   blank_mandatory: Record<string, number>; // mandatory target column -> rows that leave it blank
   type_misfits: Record<string, { count: number; why: string; examples: string[] }>; // target column -> values its declared type will not take
   join?: Join | null;
+  declared?: Record<string, string>; // target column -> what the source's dictionary declares that may not fit it
 };
 // source_blank: columns the source's own dictionary calls mandatory -> rows of the file that leave them blank
 export type Check = { unused: string[]; tables: TableReport[]; source_blank: Record<string, number> };
@@ -217,15 +218,24 @@ export const addRuleExample = (token: string, table: string, instruction: string
 export const deleteRuleExample = (token: string, id: number) => call<RuleExamples>(`/rule-examples/${id}`, { method: "DELETE", headers: auth(token) });
 
 // Source dictionaries: what each source object's columns are, and which column refers to which of another object
-export type Dictionary = { object: string; name: string; origin: "file" | "admin"; columns: number; key: string[]; mandatory: string[]; refers: Record<string, string> };
+// One column of a dictionary, in the form every dictionary is kept in. key and mandatory: "Y" or "".
+export type DictionaryRow = { column: string; name: string; key: string; mandatory: string; datatype: string; length: string; refers: string };
+export type Dictionary = {
+  object: string; name: string; origin: "file" | "admin"; columns: number; key: string[]; mandatory: string[]; refers: Record<string, string>; rows: DictionaryRow[];
+};
+// A dictionary file as read: its headings, which heading is taken for what, and the rows it would be kept as
+export type DictionaryRead = { headings: string[]; roles: Record<string, string>; rows: DictionaryRow[]; sheets: string[]; sheet: string };
 export const getDictionaries = (token: string) => call<Dictionary[]>("/dictionaries", { headers: auth(token) });
-export const uploadDictionary = (token: string, file: File, object: string, name: string) => {
+/** Reads a CSV or Excel dictionary in any layout; nothing is stored. roles: the admin's own choice of headings. */
+export const readDictionary = (token: string, file: File, roles?: Record<string, string>, sheet?: string) => {
   const body = new FormData();
   body.append("file", file);
-  body.append("object", object);
-  body.append("name", name);
-  return call<Dictionary[]>("/dictionaries", { method: "POST", body, headers: auth(token) });
+  if (roles) body.append("roles", JSON.stringify(roles));
+  if (sheet) body.append("sheet", sheet);
+  return call<DictionaryRead>("/dictionaries/read", { method: "POST", body, headers: auth(token) });
 };
+export const keepDictionary = (token: string, object: string, name: string, rows: DictionaryRow[]) =>
+  call<Dictionary[]>(`/dictionaries/${encodeURIComponent(object)}`, json("PUT", { name, rows }, token));
 export const deleteDictionary = (token: string, object: string) =>
   call<Dictionary[]>(`/dictionaries/${encodeURIComponent(object)}`, { method: "DELETE", headers: auth(token) });
 

@@ -1,10 +1,10 @@
 import { Download, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  addRuleExample, deleteDictionary, deleteRuleExample, getDictionaries, getRuleExamples, uploadDictionary, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
+  addRuleExample, deleteDictionary, deleteRuleExample, getDictionaries, getRuleExamples, keepDictionary, readDictionary, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
-import type { Dictionary, GlossaryEntry, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
+import type { Dictionary, DictionaryRead, DictionaryRow, GlossaryEntry, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { LABEL as RULE_LABEL, describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
 
@@ -265,40 +265,118 @@ const ORIGIN: Record<string, { label: string; tone: Tone }> = {
 
 /** Short forms and what they stand for: written out before column names are compared. */
 // Source dictionaries: what each source object's columns are and which column refers to which of another object.
-function Dictionaries({ found, busy, onUpload, onDelete }: {
-  found: Dictionary[]; busy: boolean; onUpload: (file: File, object: string, name: string) => Promise<boolean>; onDelete: (object: string) => void;
+const ROLE_LABEL: [string, string][] = [
+  ["column", "Technical name"], ["name", "Logical name"], ["key", "Key"], ["mandatory", "Mandatory"], ["datatype", "Datatype"], ["length", "Length"], ["refers", "Refers to"],
+];
+type Draft = { object: string; name: string; rows: DictionaryRow[]; file?: File; read?: DictionaryRead };
+
+function Dictionaries({ found, busy, onRead, onKeep, onDelete }: {
+  found: Dictionary[]; busy: boolean;
+  onRead: (file: File, roles?: Record<string, string>, sheet?: string) => Promise<DictionaryRead | null>;
+  onKeep: (object: string, name: string, rows: DictionaryRow[]) => Promise<boolean>; onDelete: (object: string) => void;
 }) {
-  const [object, setObject] = useState("");
-  const [name, setName] = useState("");
+  const [draft, setDraft] = useState<Draft | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const read = async (file: File, roles?: Record<string, string>, sheet?: string) => {
+    const got = await onRead(file, roles, sheet);
+    if (got) setDraft((d) => ({ object: d?.file === file ? d.object : file.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_]+/g, "_").toLowerCase(),
+                               name: d?.file === file ? d.name : "", rows: got.rows, file, read: got }));
+  };
+  const setRow = (i: number, change: Partial<DictionaryRow>) => setDraft((d) => d && { ...d, rows: d.rows.map((r, j) => (j === i ? { ...r, ...change } : r)) });
+  // what a column may refer to: the columns of the other dictionaries
+  const targets = found.filter((d) => d.object !== draft?.object).flatMap((d) => d.rows.map((r) => `${d.object}.${r.column}`));
   return (
     <section className="card-base">
       <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
         <h2 className="section-title">Source dictionaries</h2>
         <Help label="About source dictionaries">
-          A dictionary says what a source object's columns are: a CSV with a column called column and, as far as it says, name (the
-          logical name), key, mandatory, and refers. refers reads object.column, such as customer.customer_id, and says which column of
-          another object this one points at. Files are only joined along what dictionaries declare, so every file of a joined upload needs
-          one. An upload replaces the dictionary of the same object and applies to the next file.
+          A dictionary says what a source object's columns are. Upload it as it came, as CSV or Excel: the headings are read and you
+          confirm which is the technical name, the logical name and so on before anything is kept. Then say, per column, which column of
+          another object it refers to: files are only joined along those links. The datatype and length a dictionary declares are held
+          against the target, and a column wider than its target is pointed out on its rule.
         </Help>
         <span className="flex-1" />
-        <form className="flex flex-wrap items-center gap-1.5" onSubmit={async (e) => {
-          e.preventDefault();
-          const file = input.current?.files?.[0];
-          if (file && (await onUpload(file, object, name))) {
-            setObject("");
-            setName("");
-            if (input.current) input.current.value = "";
-          }
-        }}>
-          <input type="text" className="control-sm w-36 font-mono text-[0.8125rem]" placeholder="source object" aria-label="Source object of the dictionary" value={object} onChange={(e) => setObject(e.target.value)} />
-          <input type="text" className="control-sm w-36" placeholder="called" aria-label="Logical name of the source object" value={name} onChange={(e) => setName(e.target.value)} />
-          <input ref={input} type="file" accept=".csv" className="text-caption" aria-label="Dictionary file" />
-          <Button size="xs" type="submit" disabled={busy || !object.trim()}>
-            Upload
-          </Button>
-        </form>
+        <input ref={input} type="file" accept=".csv,.xlsx" className="sr-only" aria-label="Dictionary file"
+               onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ""; }} />
+        <Button size="xs" disabled={busy} icon={<Upload className="h-3.5 w-3.5" aria-hidden />} onClick={() => input.current?.click()}>
+          Upload a dictionary
+        </Button>
       </div>
+      {draft && (
+        <div className="space-y-3 border-b border-edge-subtle bg-surface-muted/40 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <strong className="text-body-sm">{draft.file ? `Read from ${draft.file.name}` : `Changing ${draft.object}`}</strong>
+            <span className="flex-1" />
+            <input type="text" className="control-sm w-44 font-mono text-[0.8125rem]" placeholder="source object" aria-label="Source object of the dictionary" disabled={!draft.file}
+                   value={draft.object} onChange={(e) => setDraft({ ...draft, object: e.target.value })} />
+            <input type="text" className="control-sm w-44" placeholder="called" aria-label="Logical name of the source object" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+            <Button size="xs" variant="accent" disabled={busy || !draft.object.trim() || draft.rows.length === 0}
+                    onClick={async () => { if (await onKeep(draft.object.trim(), draft.name.trim(), draft.rows)) setDraft(null); }}>
+              Keep
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => setDraft(null)}>
+              Cancel
+            </Button>
+          </div>
+          {draft.read && draft.file && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 caption">
+              {draft.read.sheets.length > 1 && (
+                <label className="flex items-center gap-1">
+                  Sheet
+                  <select className="control-sm w-auto" aria-label="Sheet of the workbook" value={draft.read.sheet} onChange={(e) => void read(draft.file!, undefined, e.target.value)}>
+                    {draft.read.sheets.map((s) => <option key={s}>{s}</option>)}
+                  </select>
+                </label>
+              )}
+              {ROLE_LABEL.map(([role, label]) => (
+                <label key={role} className="flex items-center gap-1">
+                  {label}
+                  <select className="control-sm w-auto max-w-[14rem]" aria-label={`The heading that gives the ${label.toLowerCase()}`} value={draft.read!.roles[role] ?? ""} disabled={busy}
+                          onChange={(e) => void read(draft.file!, { ...draft.read!.roles, [role]: e.target.value }, draft.read!.sheet)}>
+                    <option value="">(not in the file)</option>
+                    {draft.read!.headings.map((h) => <option key={h}>{h}</option>)}
+                  </select>
+                </label>
+              ))}
+            </div>
+          )}
+          {draft.rows.length === 0 ? (
+            <p className="caption">No row names a column: choose the heading that holds the technical names.</p>
+          ) : (
+            <div className="max-h-[22rem] overflow-auto">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th scope="col">Column</th>
+                    <th scope="col">Logical name</th>
+                    <th scope="col">Key</th>
+                    <th scope="col">Mandatory</th>
+                    <th scope="col">Declared</th>
+                    <th scope="col">Refers to</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {draft.rows.map((r, i) => (
+                    <tr key={r.column}>
+                      <td className="font-mono text-[0.8125rem]">{r.column}</td>
+                      <td><input type="text" className="control-sm w-44" aria-label={`Logical name of ${r.column}`} value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} /></td>
+                      <td><input type="checkbox" aria-label={`${r.column} is part of the key`} checked={r.key !== ""} onChange={(e) => setRow(i, { key: e.target.checked ? "Y" : "" })} /></td>
+                      <td><input type="checkbox" aria-label={`${r.column} is mandatory`} checked={r.mandatory !== ""} onChange={(e) => setRow(i, { mandatory: e.target.checked ? "Y" : "" })} /></td>
+                      <td className="caption">{r.datatype}{r.length ? `(${r.length})` : ""}</td>
+                      <td>
+                        <select className="control-sm w-auto max-w-[18rem] font-mono text-[0.8125rem]" aria-label={`What ${r.column} refers to`} value={r.refers} onChange={(e) => setRow(i, { refers: e.target.value })}>
+                          <option value="">—</option>
+                          {[...new Set([r.refers, ...targets])].filter(Boolean).map((t) => <option key={t}>{t}</option>)}
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
       <div className="overflow-x-auto">
         <table className="data">
           <thead>
@@ -322,7 +400,10 @@ function Dictionaries({ found, busy, onUpload, onDelete }: {
                 <td className="font-mono text-[0.8125rem]">{d.key.join(", ") || "—"}</td>
                 <td className="font-mono text-[0.8125rem]">{Object.entries(d.refers).map(([c, to]) => `${c} → ${to}`).join("; ") || "—"}</td>
                 <td><Badge tone={d.origin === "admin" ? "info" : "neutral"}>{d.origin === "admin" ? "Uploaded" : "From the repository"}</Badge></td>
-                <td className="text-right">
+                <td className="whitespace-nowrap text-right">
+                  <Button size="xs" variant="ghost" disabled={busy} onClick={() => setDraft({ object: d.object, name: d.name, rows: d.rows })}>
+                    Change
+                  </Button>
                   {d.origin === "admin" && (
                     <Button size="xs" variant="ghost" disabled={busy} onClick={() => onDelete(d.object)}>
                       Remove
@@ -970,10 +1051,18 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
       <Dictionaries
         found={dictionaries}
         busy={busy}
-        onUpload={(file, object, name) =>
+        onRead={async (file, roles, sheet) => {
+          let got: DictionaryRead | null = null;
+          await act(async () => {
+            got = await readDictionary(token, file, roles, sheet);
+            return `${file.name}: ${n(got.rows.length, "column")} read. Check which heading is which, then keep it.`;
+          });
+          return got;
+        }}
+        onKeep={(object, name, rows) =>
           act(async () => {
-            setDictionaries(await uploadDictionary(token, file, object.trim(), name.trim()));
-            return `The dictionary of ${object.trim()} is in use from the next file.`;
+            setDictionaries(await keepDictionary(token, object, name, rows));
+            return `The dictionary of ${object} is in use from the next file.`;
           })
         }
         onDelete={(object) =>

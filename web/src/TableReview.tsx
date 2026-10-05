@@ -277,6 +277,11 @@ export default function TableReview({ state, info, rules, file, system, update, 
           </div>
         )}
         {differs.has(r.target) && <div className="mt-1 text-caption text-error-700 dark:text-error-300">Differs between rows that share the key</div>}
+        {report?.declared?.[r.target] && !unfit.has(r.target) && (
+          <div className="mt-1 text-caption text-warning-700 dark:text-warning-300" title="From the source's dictionary: the values of this file may fit, others may not">
+            {report.declared[r.target]}
+          </div>
+        )}
         {r.note && <div className="mt-1 text-caption text-warning-700 dark:text-warning-300">{r.note}</div>}
       </>
     );
