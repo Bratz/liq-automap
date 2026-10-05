@@ -1,11 +1,11 @@
 import { Download, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
+  addRuleExample, deleteRuleExample, getRuleExamples, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
-import type { GlossaryEntry, LogicalNames, Mapping, MappingStatus, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
-import { describe, describeRows } from "./ruleText";
+import type { GlossaryEntry, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
+import { LABEL as RULE_LABEL, describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
 
 type Props = { enabled: boolean; visible: boolean; tables: TargetTable[]; onTables: (t: TargetTable[]) => void };
@@ -264,6 +264,112 @@ const ORIGIN: Record<string, { label: string; tone: Tone }> = {
 };
 
 /** Short forms and what they stand for: written out before column names are compared. */
+// Examples for the rule builder: what an instruction in words should turn into, for one target table.
+function Examples({ tables, found, busy, onAdd, onDelete }: {
+  tables: TargetTable[]; found: RuleExamples; busy: boolean;
+  onAdd: (table: string, instruction: string, answer: RuleAnswer) => Promise<boolean>; onDelete: (id: number) => void;
+}) {
+  const [table, setTable] = useState(tables[0]?.table ?? "");
+  const [said, setSaid] = useState("");
+  const [target, setTarget] = useState("");
+  const [rule, setRule] = useState("constant");
+  const [sources, setSources] = useState("");
+  const [params, setParams] = useState("");
+  const [problem, setProblem] = useState("");
+  const targets = (tables.find((t) => t.table === table)?.targets ?? []).map((t) => t.split(".").slice(1).join("."));
+  const mine = found.examples.filter((e) => e.table === table);
+  const full = mine.length >= found.max;
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    let read: Params = {};
+    try {
+      read = params.trim() ? JSON.parse(params) : {};
+    } catch {
+      return setProblem('The parameters must be written like {"value": "7"}.');
+    }
+    setProblem("");
+    const answer = { target: target || targets[0], rule, sources: sources.split(",").map((c) => c.trim()).filter(Boolean), params: read };
+    if (await onAdd(table, said, answer)) {
+      setSaid("");
+      setSources("");
+      setParams("");
+    }
+  };
+  return (
+    <section className="card-base">
+      <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+        <h2 className="section-title">Rule builder examples</h2>
+        <Help label="About rule builder examples">
+          The rule builder turns an instruction written in words into a rule. Where it gets a kind of instruction wrong for a table,
+          give it an example: the instruction, and the rule it should have given. A table has at most {found.max}: every example
+          lengthens what the model reads for each instruction.
+        </Help>
+        <span className="flex-1" />
+        <select className="control-sm w-auto" aria-label="Target table of the examples" value={table} onChange={(e) => { setTable(e.target.value); setTarget(""); }}>
+          {tables.map((t) => (
+            <option key={t.table} value={t.table}>
+              {t.table} ({found.examples.filter((e) => e.table === t.table).length})
+            </option>
+          ))}
+        </select>
+      </div>
+      {mine.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="data">
+            <thead>
+              <tr>
+                <th scope="col">Instruction</th>
+                <th scope="col">Rule it should give</th>
+                <th scope="col" />
+              </tr>
+            </thead>
+            <tbody>
+              {mine.map((e) => (
+                <tr key={e.id}>
+                  <td>{e.instruction}</td>
+                  <td>
+                    <span className="font-mono text-[0.8125rem]">{e.answer.target}</span>{" "}
+                    {e.answer.rule === "unsupported" ? "cannot be done by a rule" : `from ${describe({ ...e.answer, params: { ...e.answer.params, ...(e.answer.then?.length ? { then: JSON.stringify(e.answer.then) } : {}) } })}`}
+                  </td>
+                  <td className="text-right">
+                    <Button size="xs" variant="ghost" disabled={busy} onClick={() => onDelete(e.id)}>
+                      Remove
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <form className="flex flex-wrap items-center gap-1.5 px-4 py-3" onSubmit={add}>
+        <input type="text" className="control-sm min-w-[16rem] flex-1" placeholder="Instruction, as a reviewer would write it" aria-label="Instruction of the new example"
+               value={said} onChange={(e) => setSaid(e.target.value)} />
+        <select className="control-sm w-auto font-mono text-[0.8125rem]" aria-label="Target column of the new example" value={target || targets[0] || ""} onChange={(e) => setTarget(e.target.value)}>
+          {targets.map((t) => (
+            <option key={t}>{t}</option>
+          ))}
+        </select>
+        <select className="control-sm w-auto" aria-label="Rule of the new example" value={rule} onChange={(e) => setRule(e.target.value)}>
+          {[...Object.entries(RULE_LABEL), ["unsupported", "Cannot be done by a rule"]].map(([r, label]) => (
+            <option key={r} value={r}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <input type="text" className="control-sm w-40 font-mono text-[0.8125rem]" placeholder="source columns" aria-label="Source columns of the new example, separated by commas"
+               value={sources} onChange={(e) => setSources(e.target.value)} />
+        <input type="text" className="control-sm w-48 font-mono text-[0.8125rem]" placeholder='{"value": "7"}' aria-label="Parameters of the new example"
+               value={params} onChange={(e) => setParams(e.target.value)} />
+        <Button size="xs" type="submit" disabled={busy || full || !said.trim() || targets.length === 0}>
+          Add
+        </Button>
+        {(problem || full) && <span className="caption">{problem || `This table has its ${found.max} examples: remove one to add another.`}</span>}
+      </form>
+    </section>
+  );
+}
+
 function Glossary({ entries, busy, onSet, onReset }: {
   entries: GlossaryEntry[]; busy: boolean; onSet: (short: string, full: string) => void; onReset: (short: string) => void;
 }) {
@@ -513,6 +619,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [systems, setSystems] = useState<SourceSystem[]>([]);
   const [glossary, setGlossary] = useState<GlossaryEntry[]>([]);
   const [names, setNames] = useState<LogicalNames | null>(null);
+  const [examples, setExamples] = useState<RuleExamples | null>(null);
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"review" | "settings">("review");
@@ -533,6 +640,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     getSourceSystems().then(setSystems).catch(fail);
     getGlossary(token).then(setGlossary).catch(fail);
     getNames(token).then(setNames).catch(fail);
+    getRuleExamples(token).then(setExamples).catch(fail);
   };
   useEffect(() => {
     if (token && visible) load();
@@ -781,6 +889,25 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
             })
           }
           onRetrain={train}
+        />
+      )}
+      {examples && (
+        <Examples
+          tables={tables}
+          found={examples}
+          busy={busy}
+          onAdd={(table, instruction, answer) =>
+            act(async () => {
+              setExamples(await addRuleExample(token, table, instruction, answer));
+              return `The rule builder now has this example for ${table}.`;
+            })
+          }
+          onDelete={(id) =>
+            void act(async () => {
+              setExamples(await deleteRuleExample(token, id));
+              return "The example is removed.";
+            })
+          }
         />
       )}
       <Thresholds

@@ -121,7 +121,8 @@ export function editor(file: File, s: TableState, update: Update, arity: (rule: 
     setRule: (r: Row, rule: string) => {
       // a constant reads no column; coming back from one, start with a column nothing uses yet
       const from = r.sources.length ? r.sources : [spare()];
-      edit(r, { rule, params: DEFAULT_PARAMS[rule] ?? {}, sources: arity(rule) === 0 ? [] : arity(rule) === 1 ? from.slice(0, 1) : from });
+      // a condition starts from the one column it tests
+      edit(r, { rule, params: DEFAULT_PARAMS[rule] ?? {}, sources: arity(rule) === 0 ? [] : arity(rule) === 1 || rule === "when" ? from.slice(0, 1) : from });
     },
     setParam: (r: Row, name: string, value: string | number) => edit(r, { params: { ...r.params, [name]: value } }),
     /** A rule built from the reviewer's words: it replaces what filled the target and is marked until it is changed. */

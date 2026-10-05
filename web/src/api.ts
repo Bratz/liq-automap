@@ -193,6 +193,14 @@ export const deleteStructures = (token: string, ids: number[]) => call<{ deleted
 export const deleteSourceSystems = (token: string, sourceSystems: string[]) =>
   call<{ mappings: number; code_values: number; table_choices: number; files: number }>(
     "/source-systems/delete", json("POST", { source_systems: sourceSystems }, token));
+// Examples an admin gives the rule builder for a table: an instruction and the rule it should give
+export type RuleAnswer = { target: string; rule: string; sources: string[]; params: Params; then?: { rule: string; params: Params }[] };
+export type RuleExamples = { examples: { id: number; table: string; instruction: string; answer: RuleAnswer }[]; max: number };
+export const getRuleExamples = (token: string) => call<RuleExamples>("/rule-examples", { headers: auth(token) });
+export const addRuleExample = (token: string, table: string, instruction: string, answer: RuleAnswer) =>
+  call<RuleExamples>("/rule-examples", json("POST", { table, instruction, answer }, token));
+export const deleteRuleExample = (token: string, id: number) => call<RuleExamples>(`/rule-examples/${id}`, { method: "DELETE", headers: auth(token) });
+
 // The glossary: short forms written out before column names are compared (dcmnt = document)
 export type GlossaryEntry = { short: string; full: string; origin: string; edited: boolean }; // full "" = switched off
 export const getGlossary = (token: string) => call<GlossaryEntry[]>("/glossary", { headers: auth(token) });

@@ -2,13 +2,13 @@ import { Download, GitBranch, Plus, Table2, Undo2, Wand2, X } from "lucide-react
 import { useEffect, useState } from "react";
 import Describe from "./Describe";
 import { valueSuggestions } from "./api";
-import type { RuleCatalogue, TableReport, TargetTable } from "./api";
+import type { Params, RuleCatalogue, TableReport, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
 import {
   DESCRIBED, edited, editor, ELSEWHERE, GENERATED, HEADER_ONLY, jobOf, LEVEL_LABEL, levelOf, needsCheck, pct, toneOf, valueLevel, VALUES_ONLY,
   type Level, type Row, type TableState, type Update,
 } from "./planState";
-import { RULE_GROUPS, SHORT } from "./ruleText";
+import { DEFAULT_PARAMS, LABEL, MAX_STEPS, RULE_GROUPS, SHORT, TESTS, stepsOf, type Step } from "./ruleText";
 import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
 
 type Props = {
@@ -87,33 +87,33 @@ export default function TableReview({ state, info, rules, file, system, update, 
       codes: cur.codes!.map((c, i) => (i !== ci ? c : { ...c, values: c.values.map((v, j) => (j === vi ? { ...v, chosen: value } : v)) })),
     }));
 
-  const paramInputs = (r: Row) => {
+  // The inputs of one rule's parameters. set: what a change does (the rule itself, or a rule that follows it).
+  const inputsFor = (rule: string, params: Params, set: (name: string, value: string | number) => void, what: string) => {
     const field = "flex items-center gap-1.5 text-caption text-neutral-500 dark:text-neutral-400";
-    const text = (name: string, label: string, width = 5) => (
+    const text = (name: string, label: string, width = 5, hint = "") => (
       <label className={field}>
         {label}
-        <input type="text" className="control-sm" size={width} value={String(r.params[name] ?? "")} aria-label={`${label} for ${column(r.target)}`}
-               onChange={(e) => ed.setParam(r, name, e.target.value)} />
+        <input type="text" className="control-sm" size={width} placeholder={hint} value={String(params[name] ?? "")} aria-label={`${label || name} for ${what}`}
+               onChange={(e) => set(name, e.target.value)} />
       </label>
     );
     const num = (name: string, label: string) => (
       <label className={field}>
         {label}
-        <input type="number" className="control-sm w-16" min={1} value={String(r.params[name] ?? "")} aria-label={`${label} for ${column(r.target)}`}
-               onChange={(e) => ed.setParam(r, name, e.target.value === "" ? "" : Number(e.target.value))} />
+        <input type="number" className="control-sm w-16" min={1} value={String(params[name] ?? "")} aria-label={`${label} for ${what}`}
+               onChange={(e) => set(name, e.target.value === "" ? "" : Number(e.target.value))} />
       </label>
     );
-    const pick = (name: string, label: string, options: string[]) => (
+    const pick = (name: string, label: string, options: (string | [string, string])[]) => (
       <label className={field}>
         {label}
-        <select className="control-sm" value={String(r.params[name] ?? "")} aria-label={`${label} for ${column(r.target)}`} onChange={(e) => ed.setParam(r, name, e.target.value)}>
-          {options.map((o) => (
-            <option key={o}>{o}</option>
-          ))}
+        <select className="control-sm" value={String(params[name] ?? "")} aria-label={`${label || name} for ${what}`} onChange={(e) => set(name, e.target.value)}>
+          {options.map((o) => (typeof o === "string" ? <option key={o}>{o}</option> : <option key={o[0]} value={o[0]}>{o[1]}</option>))}
         </select>
       </label>
     );
-    switch (r.rule) {
+    const columns = plan.sources.map((s) => s.name);
+    switch (rule) {
       case "lpad":
         return <>{num("width", "to length")}{text("fill", "with", 1)}</>;
       case "split_part":
@@ -130,9 +130,79 @@ export default function TableReview({ state, info, rules, file, system, update, 
         return text("value", "value", 16);
       case "sequence":
         return <>{text("prefix", "prefix", 4)}{num("width", "digits")}{num("start", "from")}</>;
+      case "when": {
+        const test = String(params.test ?? "in");
+        const dated = /^\d{4}-\d{2}-\d{2}$/.test(String(params.than ?? ""));
+        return (
+          <>
+            {pick("test", "", TESTS)}
+            {test === "in" && text("values", "", 14, "A|B")}
+            {(test === "gt" || test === "lt") && text("than", "", 10, "100 or 2024-12-31")}
+            {(test === "gt" || test === "lt") && dated && pick("format", "read as", rules?.date_formats ?? [])}
+            {test === "same_as" && pick("same_as", "", columns)}
+            {text("value", "write", 8)}
+            {pick("otherwise_from", "otherwise", [["value", "the value"], ["column", "the column"]])}
+            {params.otherwise_column ? pick("otherwise_column", "", columns) : text("otherwise", "", 8)}
+          </>
+        );
+      }
       default:
         return null;
     }
+  };
+  // A condition names columns in its parameters; they are among the columns the rule reads.
+  const setWhen = (r: Row, name: string, value: string | number) => {
+    const p: Params = { ...r.params, [name]: value };
+    if (name === "otherwise_from") {
+      delete p.otherwise_from; // a switch on the page, not a parameter
+      if (value === "column") p.otherwise_column = String(p.otherwise_column || r.sources[0]);
+      else delete p.otherwise_column;
+    }
+    if (p.test === "same_as") p.same_as = String(p.same_as || plan.sources.find((s) => s.name !== r.sources[0])?.name || r.sources[0]);
+    else delete p.same_as;
+    const named = [p.same_as, p.otherwise_column].filter((c): c is string => typeof c === "string" && c !== "");
+    ed.edit(r, { params: p, sources: [...new Set([r.sources[0], ...named])] });
+  };
+  const paramInputs = (r: Row) =>
+    inputsFor(r.rule, r.rule === "when" ? { ...r.params, otherwise_from: r.params.otherwise_column ? "column" : "value" } : r.params,
+              (name, value) => (r.rule === "when" ? setWhen(r, name, value) : ed.setParam(r, name, value)), column(r.target));
+
+  // The rules that follow a rule, each on the output of the one before.
+  const stepRules = (rules?.rules ?? []).filter((x) => x.sources === 1 && x.rule !== "copy").map((x) => x.rule);
+  const setSteps = (r: Row, steps: Step[]) => {
+    const { then: _, ...rest } = r.params;
+    ed.edit(r, { params: steps.length ? { ...rest, then: JSON.stringify(steps) } : rest });
+  };
+  const stepInputs = (r: Row) => {
+    const steps = stepsOf(r.params);
+    const change = (i: number, s: Step) => setSteps(r, steps.map((x, j) => (j === i ? s : x)));
+    return (
+      <>
+        {steps.map((s, i) => (
+          <span key={i} className="inline-flex flex-wrap items-center gap-1.5">
+            <span className="text-caption text-neutral-500 dark:text-neutral-400">then</span>
+            <select className="control-sm" aria-label={`Rule ${i + 2} for ${column(r.target)}`} value={s.rule}
+                    onChange={(e) => change(i, { rule: e.target.value, params: DEFAULT_PARAMS[e.target.value] ?? {} })}>
+              {stepRules.map((x) => (
+                <option key={x} value={x}>{LABEL[x] ?? x}</option>
+              ))}
+            </select>
+            {inputsFor(s.rule, s.params, (name, value) => change(i, { ...s, params: { ...s.params, [name]: value } }), `rule ${i + 2} of ${column(r.target)}`)}
+            <button type="button" className="rounded-sm p-1 text-neutral-400 hover:text-error-700" aria-label={`Remove rule ${i + 2} from ${column(r.target)}`}
+                    onClick={() => setSteps(r, steps.filter((_, j) => j !== i))}>
+              <X className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </span>
+        ))}
+        {steps.length < MAX_STEPS && stepRules.length > 0 && r.rule !== "sequence" && (
+          <button type="button" className={link} title="Apply another rule to what this one writes"
+                  onClick={() => setSteps(r, [...steps, { rule: "trim", params: {} }])}>
+            <Plus className="mr-0.5 inline h-3.5 w-3.5" aria-hidden />
+            then
+          </button>
+        )}
+      </>
+    );
   };
 
   const fromCell = (r: Row) => (
@@ -150,7 +220,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
         ))}
         <option value="">Leave empty</option>
       </select>
-      {r.sources.map((_, i) => (
+      {(r.rule === "when" ? r.sources.slice(0, 1) : r.sources).map((_, i) => (
         <span key={i} className="inline-flex items-center gap-0.5">
           <select
             className="control-sm w-auto max-w-[12.5rem] font-mono text-[0.8125rem]"
@@ -178,6 +248,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
         </button>
       )}
       {paramInputs(r)}
+      {stepInputs(r)}
     </div>
   );
 
