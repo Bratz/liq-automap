@@ -90,6 +90,7 @@ class ArticleMapper:
         cols = [(f"{t}.{c}", df[c]) for t, df in tables.items() for c in df.columns]
         self.targets = [k for k, _ in cols]
         self.profiles = {k: planner.profile(s) for k, s in cols}  # how each target writes its values: for reformat rules
+        self.orders = {k: v for t, df in tables.items() for k, v in planner.orders(df, {f"{t}.{c}": self.profiles[f"{t}.{c}"] for c in df.columns}).items()}
         self.datatypes = {k: datatypes[k] for k in self.targets}  # declared types: for the generated SQL's casts
         self.keys = [k for k in self.targets if k in set(keys)]  # what identifies a row: the output holds one row per key
         self.mandatory = [k for k in self.targets if k in set(mandatory) | set(keys)]  # a key cannot be left empty

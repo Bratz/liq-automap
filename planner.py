@@ -70,6 +70,44 @@ def profile(series):
     }
 
 
+ORDER_KEPT = 0.95   # two target columns keep an order when one is the smaller in this share of their rows
+ORDER_ROWS = 20     # ...of at least this many rows that have both and differ
+
+
+def _measure(series, target_profile):
+    """A column as numbers that can be compared row by row: dates as the target writes them, or
+    plain numbers; None for anything else."""
+    if (target_profile or {}).get("date", 0) >= 0.9:
+        return pd.to_datetime(series.astype(str).str.strip(), format=rules.DATE_FORMATS[target_profile["date_format"]], errors="coerce")
+    if (target_profile or {}).get("numeric", 0) >= 0.9:
+        return pd.to_numeric(series, errors="coerce")
+    return None
+
+
+def before(x, y):
+    """The share of rows where x is the smaller, among rows that have both and differ; None with too few."""
+    both = x.notna() & y.notna() & (x != y)
+    return float((x[both] < y[both]).mean()) if both.sum() >= ORDER_ROWS else None
+
+
+def orders(table, profiles):
+    """{(a, b): share of rows with a before b} for the pairs of a table's date or number columns that
+    keep an order: signing_date before maturity_date, an amount outstanding never above the principal.
+    table: DataFrame; profiles: {"table.column": profile}. What tells two lookalike columns apart when
+    names and values cannot."""
+    name = next(iter(profiles), ".").split(".", 1)[0]
+    measured = {c: _measure(table[c], profiles.get(f"{name}.{c}")) for c in table.columns}
+    cols = [c for c, m in measured.items() if m is not None]
+    out = {}
+    for i, a in enumerate(cols):
+        for b in cols[i + 1:]:
+            if measured[a].dtype == measured[b].dtype:  # a date against a date, a number against a number
+                share = before(measured[a], measured[b])
+                if share is not None and (share >= ORDER_KEPT or share <= 1 - ORDER_KEPT):
+                    out[(f"{name}.{a}", f"{name}.{b}")] = share
+    return out
+
+
 def _sequence(v):
     """{"prefix", "width"} if the values are one prefix followed by running numbers of one width
     (R0000000000000001, R0000000000000002 ...), else None."""
@@ -236,8 +274,8 @@ def plan(mapper, src, log, source_system=""):
         if c in used or suggested.loc[c, "basis"] == "approved earlier":
             continue
         values = _clean(src[c])
-        if values.empty:
-            continue
+        if values.empty or rules.detect_date_format(list(values.head(300))):
+            continue  # a date is one thing: 2027-03-31 is not a year, a month and a day for three targets
         pieces = []
         delimited = rules.detect_delimiter(list(values))
         if delimited and delimited[1] <= MAX_PARTS:
@@ -315,6 +353,18 @@ def plan(mapper, src, log, source_system=""):
     for c, t in sorted(((c, t) for c in cols for t in free if (c, t) not in rejected and score[(c, t)] >= PLACE_FROM), key=lambda x: -pick[x]):
         if c not in used and t not in filled:
             add(t, "copy", [c], {}, score[(c, t)], _basis(pair[(c, t)]))
+
+    # 4b. two columns copied to targets that keep an order, and holding it the other way round, change
+    # places: of two dates, the values cannot say which is the signing date; that it comes first can.
+    copied = {a["target"]: a for a in out if a["rule"] == "copy" and a["basis"] in ("model", *automap.ONE_SIDED)}
+    for (first, second), kept in getattr(mapper, "orders", {}).items():
+        a, b = copied.get(first), copied.get(second)
+        if a and b:
+            seen = before(*(_measure(src[x["sources"][0]], profiles.get(x["target"])) for x in (a, b)))
+            if seen is not None and abs(seen - kept) >= ORDER_KEPT:
+                ca, cb = a["sources"][0], b["sources"][0]
+                for x, c in ((a, cb), (b, ca)):
+                    x.update(sources=[c], confidence=round(score[(c, x["target"])], 3), basis=_basis(pair[(c, x["target"])]))
 
     # 5. reformat where the source writes the same thing differently
     coded = getattr(mapper, "code_of", {})

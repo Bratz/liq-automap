@@ -9,6 +9,7 @@ import pytest
 
 import automap
 import db
+import planner
 from article_model import ArticleMapper
 
 
@@ -230,3 +231,24 @@ def test_glossary_is_mined_and_applied():
 def test_structure():
     import structure
     structure.demo()
+
+
+def test_two_dates_the_wrong_way_round_change_places():
+    # of two dates the values cannot say which is which; that one always comes first can
+    loan = automap.synthetic()["loan"]
+    mapper = ArticleMapper().fit({"loan": loan}, automap.SYNTHETIC_DATATYPES)
+    assert mapper.orders[("loan.start_date", "loan.maturity_date")] >= 0.95
+    src = loan.head(200)[["loan_id", "start_date", "maturity_date"]].set_axis(["loan_id", "xqa", "xqb"], axis=1)
+    log = pd.DataFrame(columns=["source_system", "source_column", "target", "status", "rule", "sources", "params"])
+    placed = lambda frame: {a["target"]: a["sources"] for a in planner.plan(mapper, frame, log)["assignments"]}
+    right = placed(src)
+    assert right["loan.start_date"] == ["xqa"] and right["loan.maturity_date"] == ["xqb"]
+    # the matcher sure of the wrong one for each: the order they keep puts them back
+    real = mapper.match
+    def wrong(frame, k=3):
+        out = real(frame, k)
+        for c, t in (("xqa", "loan.maturity_date"), ("xqb", "loan.start_date")):
+            out.loc[(out.source_column == c) & (out.target == t), "score"] = 0.99
+        return out.sort_values(["source_column", "score"], ascending=[True, False])
+    mapper.match = wrong
+    assert placed(src) == right
