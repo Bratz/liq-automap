@@ -167,7 +167,9 @@ OBJECTS_FILE = "objects.csv"  # in dictionaries/: object,name - what each source
 @lru_cache(maxsize=None)
 def dictionaries():
     """{source object: {"name": its logical name, "names": {column: logical name or ""}, "key": [columns],
-    "mandatory": [columns]}} from dictionaries/<object>.csv (column, name, key, mandatory)."""
+    "mandatory": [columns], "refers": {column: "object.column"}}} from dictionaries/<object>.csv
+    (column, name, key, mandatory, refers). refers: the column of another object this one points at,
+    which is what lets two files be joined (joins.py)."""
     folder = Path(__file__).with_name("dictionaries")
     called = {}
     if (folder / OBJECTS_FILE).exists():
@@ -176,12 +178,17 @@ def dictionaries():
     out = {}
     for path in sorted(folder.glob("*.csv")):
         d = pd.read_csv(path, dtype=str).fillna("")
-        if "column" not in d:
-            continue
-        flagged = lambda col: [c for c, v in zip(d["column"], d[col]) if v.strip()] if col in d else []
-        out[path.stem] = {"name": called.get(path.stem, ""), "names": dict(zip(d["column"], d["name"].str.strip() if "name" in d else [""] * len(d))),
-                          "key": flagged("key"), "mandatory": flagged("mandatory")}
+        if "column" in d:
+            out[path.stem] = dictionary(d, called.get(path.stem, ""))
     return out
+
+
+def dictionary(d, name=""):
+    """One source object's dictionary from its table (column, and optionally name, key, mandatory, refers)."""
+    flagged = lambda col: [c for c, v in zip(d["column"], d[col]) if v.strip()] if col in d else []
+    return {"name": name, "names": dict(zip(d["column"], d["name"].str.strip() if "name" in d else [""] * len(d))),
+            "key": flagged("key"), "mandatory": flagged("mandatory"),
+            "refers": {c: v.strip() for c, v in zip(d["column"], d["refers"]) if v.strip()} if "refers" in d else {}}
 
 
 def load_table_names(target_dir):

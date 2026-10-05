@@ -901,3 +901,73 @@ def test_logical_names_in_bulk(monkeypatch):
         for side, table, column in (("target", T, "IMG_LOC"), ("source", "source_document_details", "ACCOUNT_REF"), ("target", "loan", "")):
             client.post("/api/v1/names", json={"side": side, "table": table, "column": column, "name": None}, headers=auth)
     assert client.get("/api/v1/names", headers=auth).json()["pending"] is False
+
+
+def test_several_files_joined_by_what_the_dictionaries_declare(monkeypatch):
+    monkeypatch.setattr(main, "ALLOW_WRITES", True)
+    auth = _admin(monkeypatch)
+    c = automap.synthetic()["customer"].head(30).reset_index(drop=True)
+    core = c[["customer_id", "legal_name", "customer_type", "tax_id", "country_code", "kyc_status"]].set_axis(
+        ["cust_no", "legal_nm", "cust_type", "tax_no", "ctry", "kyc"], axis=1)
+    contact = pd.DataFrame({"cust_no": c.customer_id[:25], "email": c.contact_email[:25], "phone": c.contact_phone[:25]})
+    contact = pd.concat([contact, contact.head(1).assign(email="second@example.org")], ignore_index=True)   # one customer with two contacts
+    notes = pd.DataFrame({"note_id": ["1", "2"], "text": ["a", "b"]})
+
+    # the dictionaries say what each file is and which column of one points at which of another
+    as_csv = lambda rows: ("d.csv", ("column,name,key,refers\n" + "\n".join(rows) + "\n").encode(), "text/csv")
+    give = lambda obj, rows, name="": client.post("/api/v1/dictionaries", files={"file": as_csv(rows)}, data={"object": obj, "name": name}, headers=auth)
+    assert client.get("/api/v1/dictionaries").status_code == 401 and client.post("/api/v1/dictionaries", files={"file": as_csv(["a,,,"])}, data={"object": "x"}).status_code == 401
+    assert give("bad name", ["a,,,"]).status_code == 422 and give("x", ["a,,,nowhere"]).status_code == 422
+    assert client.post("/api/v1/dictionaries", files={"file": ("d.csv", b"name\nx\n", "text/csv")}, data={"object": "x"}, headers=auth).status_code == 422
+    assert give("crm_customer", ["cust_no,Customer Number,Y,", "legal_nm,Legal Name,,", "cust_type,,,", "tax_no,,,", "ctry,,,", "kyc,,,"], "Customer").status_code == 200
+    assert give("crm_notes", ["note_id,,Y,", "text,,,"]).status_code == 200
+    listed = {d["object"]: d for d in give("crm_contact", ["cust_no,,,crm_customer.cust_no", "email,Contact Email,,", "phone,Contact Phone,,"], "Customer Contact").json()}
+    assert listed["crm_contact"]["refers"] == {"cust_no": "crm_customer.cust_no"} and listed["crm_contact"]["origin"] == "admin"
+    assert listed["source_document_details"]["origin"] == "file" and listed["crm_customer"]["key"] == ["cust_no"]
+
+    def send(path, more=(contact,), **data):
+        files = [("file", ("customers.csv", core.to_csv(index=False).encode(), "text/csv")),
+                 *[("more", (f"more{i}.csv", f.to_csv(index=False).encode(), "text/csv")) for i, f in enumerate(more)]]
+        return client.post(f"/api/v1/{path}", files=files, data=data)
+    try:
+        # each file is recognised by its dictionary; the table's rows come from the file that names most of it
+        found = send("suggest", source_system="CRM").json()
+        assert [f["object"] for f in found["files"]] == ["crm_customer", "crm_contact"] and found["files"][1]["rows"] == 26
+        assert found["links"] == [{"from": "crm_contact", "columns": ["cust_no"], "to": "crm_customer", "to_columns": ["cust_no"]}]
+        assert next(t for t in found["tables"] if t["table"] == "customer")["main"] == "crm_customer"
+
+        # the plan reads the customers with their contact beside them: a customer without one keeps its row, one with two has two
+        plan = send("plan", table="customer", source_system="CRM").json()
+        assert plan["join"] == {"main": "crm_customer", "files": {"crm_contact": {"path": "cust_no = crm_contact.cust_no", "no_partner": 5, "extra_rows": 1}}}
+        got = {a["target"].split(".")[1]: a["sources"] for a in plan["assignments"]}
+        assert plan["rows"] == 31 and got["customer_id"] == ["cust_no"] and got["legal_name"] == ["legal_nm"]
+        assert got["contact_email"] == ["crm_contact.email"] and got["contact_phone"] == ["crm_contact.phone"]
+        job = _tables(("customer", _pick(plan["assignments"])))
+        report = send("check", tables=job).json()
+        assert report["tables"][0]["rows"] == 31 and report["tables"][0]["join"]["files"]["crm_contact"]["extra_rows"] == 1
+        # a customer is one row of the target, and the second contact makes two that differ: said, and not written
+        assert report["tables"][0]["conflicts"] == 1 and report["tables"][0]["conflict_examples"][0]["differs"] == {"contact_email": [c.contact_email[0], "second@example.org"]}
+        assert send("export", tables=job).status_code == 422
+        out = pd.read_csv(io.StringIO(send("export", more=(contact.head(25),), tables=job).text), dtype=str).fillna("")
+        assert len(out) == 30 and out.contact_email[0] == c.contact_email[0] and out.contact_email[29] == "" and out.legal_name[29] == c.legal_name[29]
+        # the reviewer may name the main file; the link is then followed the other way
+        other = send("plan", table="customer", source_system="CRM", tables=json.dumps([{"table": "customer", "main": "crm_contact"}])).json()
+        assert other["join"]["main"] == "crm_contact" and other["rows"] == 26
+
+        # nothing is joined on a guess: a file no dictionary describes, or none links, is refused by name
+        assert send("plan", more=(contact, pd.DataFrame({"zz": ["1"]})), table="customer", source_system="CRM").status_code == 422
+        unlinked = send("plan", more=(contact, notes), table="customer", source_system="CRM")
+        assert unlinked.status_code == 422 and "crm_notes" in unlinked.json()["detail"] and "refers" in unlinked.json()["detail"]
+        assert send("plan", more=(contact, contact), table="customer", source_system="CRM").status_code == 422   # the same object twice
+        assert send("plan", more=(contact,) * 6, table="customer", source_system="CRM").status_code == 413
+        # not yet: the statement over several staging tables, and storing the files with their join
+        assert send("sql", tables=job, staging_table="stg").status_code == 422
+        assert send("mappings", tables=job, table="customer", source_system="CRM").status_code == 422
+        # one file alone is read as before
+        alone = send("plan", more=(), table="customer", source_system="CRM").json()
+        assert alone["join"] is None and alone["rows"] == 30
+    finally:
+        for obj in ("crm_customer", "crm_contact", "crm_notes"):
+            client.delete(f"/api/v1/dictionaries/{obj}", headers=auth)
+    assert "crm_customer" not in {d["object"] for d in client.get("/api/v1/dictionaries", headers=auth).json()}
+    assert client.delete("/api/v1/dictionaries/crm_customer", headers=auth).status_code == 404

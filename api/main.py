@@ -7,6 +7,7 @@ import hmac
 import io
 import json
 import os
+import re
 import threading
 import time
 import zipfile
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 import pandas as pd
-from fastapi import Body, Depends, FastAPI, Form, Header, HTTPException, Response, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -24,6 +25,7 @@ import automap
 import codemap
 import db
 import describe
+import joins
 import names
 import planner
 import rules
@@ -41,6 +43,7 @@ ALLOW_WRITES = os.environ.get("LIQ_API_ALLOW_WRITES", "0") == "1"
 # accounts in front before more than one admin needs access.
 ADMIN_PASSWORD = os.environ.get("LIQ_ADMIN_PASSWORD", "")
 TOKEN_TTL = 8 * 3600
+MAX_FILES = 6                 # of one upload: the main file and what is looked up from it
 MAX_UPLOAD = 5 * 1024 * 1024  # bytes; prediction samples each column, and a saved file is stored whole
 
 _mappers = None  # {target table: its ArticleMapper}
@@ -90,6 +93,8 @@ def _target_names():
 def _source_names():
     """The source dictionaries, with the admin's edits to their logical names on top."""
     out = {o: {**d, "names": dict(d["names"])} for o, d in automap.dictionaries().items()}
+    for obj, (name, content) in db.dictionaries().items():  # an admin's upload stands in place of the repository's file
+        out[obj] = automap.dictionary(pd.read_csv(io.StringIO(content), dtype=str).fillna(""), name)
     for (side, table, column), name in db.name_edits().items():
         if side == "source" and table in out and (not column or column in out[table]["names"]):
             if column:
@@ -191,6 +196,7 @@ class Group(BaseModel):
 class TableSpec(BaseModel):
     """How the file feeds one target table: its rows (structure.py) and how each column is filled."""
     table: str
+    main: str = ""  # with several files: the source object whose file gives the table its rows ("" = proposed)
     assignments: list[Assignment] = []
     value_mappings: list[ValuePair] = []
     filter: Filter | None = None
@@ -310,7 +316,7 @@ def _checked_values(mapper, assignments, pairs):
     return out
 
 
-NO_SOURCE = {"name": "", "names": {}, "key": [], "mandatory": []}
+NO_SOURCE = {"name": "", "names": {}, "key": [], "mandatory": [], "refers": {}}
 
 
 def _source(src, wanted=""):
@@ -327,18 +333,72 @@ def _source(src, wanted=""):
     return chosen, source
 
 
-def _job(file, tables, source_object=""):
-    """(the file, its bytes, one entry per target table of the request). tables: JSON list of TableSpec.
-    Each entry holds the table's mapper, its structure, the rows that feed it, and its checked
-    assignments and code-value choices. source_object: which source object the file is (see _source)."""
+def _others(more: list[UploadFile] = File([]), more_objects: str = Form("")):
+    """The files of an upload after the first, each with the source object the uploader says it is ("" = to be
+    recognised): what is looked up from the main file (joins.py)."""
+    said = _parse(str, more_objects, "more_objects") if more_objects.strip() else []
+    if len(more) + 1 > MAX_FILES:
+        raise HTTPException(413, f"at most {MAX_FILES} files in one upload")
+    return [(f, said[i] if i < len(said) else "") for i, f in enumerate(more)]
+
+
+def _frames(file, source_object, others):
+    """(the first file, its bytes, {source object: its file's rows}) for an upload of several files. Each
+    file must be a source object a dictionary describes: the links between dictionaries are what joins them."""
+    known = _sources or {}
     src, raw = _read_csv(file)
-    _, source = _source(src, source_object)
+    frames = {}
+    for f, frame, said in [(file, src, source_object), *((f, _read_csv(f)[0], said) for f, said in others)]:
+        obj = said if said in known else joins.recognise(list(frame.columns), known)
+        if not obj:
+            raise HTTPException(422, f"{f.filename}: no source dictionary names its columns. Upload its dictionary on the Admin page, "
+                                     "or say which source object the file is")
+        if obj in frames:
+            raise HTTPException(422, f"{f.filename}: another file of this upload is {obj} too")
+        frames[obj] = frame
+    return src, raw, frames
+
+
+def _context(source, others=()):
+    """What the matcher may know of a request's columns: their logical names (a looked-up column is named
+    object.column) and how alike the source object's name is to each target table's."""
+    known = _sources or {}
+    columns = {c: n for c, n in source["names"].items() if n}
+    columns.update({f"{o}.{c}": n for o in others for c, n in known[o]["names"].items() if n})
+    return {"columns": columns, "tables": names.table_terms(source["name"], {t: getattr(m, "table_name", "") for t, m in get_mappers().items()})}
+
+
+def _main(frames, mapper):
+    """The file that gives a table its rows, proposed: the one whose columns name the most of the table's."""
+    named = lambda frame: int((structure.similarity({"t": mapper}, list(frame.columns))["t"].max(axis=1) >= structure.MATCHED).sum())
+    return max(frames, key=lambda o: named(frames[o]))
+
+
+def _job(file, tables, source_object="", others=()):
+    """(the first file, its bytes, one entry per target table of the request). tables: JSON list of TableSpec.
+    Each entry holds the table's mapper, its structure, the rows that feed it ("src": the file, or with
+    several files the table's main file joined to the others), and its checked assignments and
+    code-value choices. source_object: which source object the file is (see _source)."""
     specs = _parse(TableSpec, tables, "tables")
     if not specs or len({s.table for s in specs}) != len(specs):
         raise HTTPException(422, "tables must name each target table once")
+    if others:
+        first, raw, frames = _frames(file, source_object, others)
+    else:
+        first, raw = _read_csv(file)
+        frames = None
+        _, source = _source(first, source_object)
     jobs = []
     for s in specs:
         mapper = get_mapper(s.table)
+        src, join = first, None
+        if frames:
+            main = s.main if s.main in frames else _main(frames, mapper)
+            try:
+                src, files = joins.frame(frames, _sources or {}, main)
+            except ValueError as e:
+                raise HTTPException(422, f"{s.table}: {e}")
+            source, join = (_sources or {})[main], {"main": main, "files": files}
         spec = {"filter": s.filter.model_dump() if s.filter else None, "group": s.group.model_dump() if s.group else None}
         try:
             structure.check(spec, src)
@@ -352,9 +412,12 @@ def _job(file, tables, source_object=""):
             translate.setdefault(target, {})[source_value] = target_value
         # a repeating group gives several rows per row of the file: the source's key says nothing about those
         source_key = [] if spec["group"] else source["key"]
+        if join and any(f["extra_rows"] for f in join["files"].values()):
+            source_key = []  # a row for each partner: the main file's key no longer names one row
         jobs.append({"table": s.table, "mapper": mapper, "spec": spec, "rows": rows, "chosen": chosen, "values": values, "translate": translate,
-                     "source_key": source_key, "source": source})
-    return src, raw, jobs
+                     "source_key": source_key, "source": source, "src": src, "join": join,
+                     "context": _context(source, [o for o in frames if o != join["main"]]) if join else names.CONTEXT.get()})
+    return first, raw, jobs
 
 
 def _one(jobs, table):
@@ -364,7 +427,7 @@ def _one(jobs, table):
     return job
 
 
-def _check(src, jobs):
+def _check(jobs):
     """What stands between the request and a save, across all its tables: source columns no table
     uses, and per table the mandatory columns not filled, the mandatory columns that rows leave
     blank ("blank_mandatory": {target: rows}), the columns holding values their declared type will not
@@ -372,6 +435,8 @@ def _check(src, jobs):
     columns the source's own dictionary calls mandatory, with the rows that leave them blank. Each
     job gets its output ("out") on the way."""
     used = set().union(*[structure.used(j["spec"], j["chosen"]) for j in jobs])
+    src = jobs[0]["src"]
+    columns = list(dict.fromkeys(c for j in jobs for c in j["src"].columns))  # with several files, each table's own joined rows
     tables = []
     for j in jobs:
         j["out"], report = structure.build(j["mapper"], j["rows"], j["chosen"], j["translate"], j["source_key"])
@@ -379,9 +444,9 @@ def _check(src, jobs):
         blank = {t: _blank(j["out"][t.split(".", 1)[1]]) for t in j["mapper"].mandatory if t in filled}
         tables.append({"table": j["table"], **report, "mandatory_unfilled": [t for t in j["mapper"].mandatory if t not in filled],
                        "blank_mandatory": {t: n for t, n in blank.items() if n},
-                       "type_misfits": structure.conform(j["mapper"], j["out"])})
+                       "type_misfits": structure.conform(j["mapper"], j["out"]), "join": j["join"]})
     source_blank = {c: _blank(src[c]) for c in jobs[0]["source"]["mandatory"] if c in src.columns}
-    return {"unused": [c for c in src.columns if c not in used], "tables": tables, "source_blank": {c: n for c, n in source_blank.items() if n}}
+    return {"unused": [c for c in columns if c not in used], "tables": tables, "source_blank": {c: n for c, n in source_blank.items() if n}}
 
 
 def _blank(column):
@@ -407,19 +472,44 @@ def _not_migrated(log, system, columns):
     return [c for c in columns if automap._name(c) in names]
 
 
-def _plan(job, jobs, src, log, system):
+def _plan(job, jobs, log, system):
+    src = job["src"]
+    names.CONTEXT.set(job["context"])  # this table's own columns and logical names
     out = set(_not_migrated(log, system, src.columns))
     cols = [c for c in structure.offered(get_mappers(), {j["table"]: j["spec"] for j in jobs}, job["table"], src, log, system) if c not in out]
     return planner.plan(job["mapper"], job["rows"][cols], log, system), cols
 
 
+def _suggest_joined(file, source_object, others, system):
+    """suggest for an upload of several files: each file's object, and per target table the file proposed to
+    give it its rows (the one whose own columns point at the table most) with the joined columns it would read."""
+    known = _sources or {}
+    _, _, frames = _frames(file, source_object, others)
+    per = {o: {t["table"]: t for t in structure.suggest(get_mappers(), f, db.approved_structures(system),
+                                                         names.table_terms(known[o]["name"], {t: getattr(m, "table_name", "") for t, m in get_mappers().items()}))}
+           for o, f in frames.items()}
+    tables = []
+    for table in get_mappers():
+        main = max(frames, key=lambda o: (per[o][table]["suggested"], len(per[o][table]["own"]), per[o][table]["matched"]))
+        tables.append({**per[main][table], "main": main})
+    tables.sort(key=lambda t: (not t["suggested"], -len(t["own"])))
+    first = next(iter(frames))
+    return {"tables": tables, "columns": list(frames[first].columns), "rows": int(len(frames[first])),
+            "files": [{"object": o, "name": known[o]["name"], "rows": int(len(f)), "columns": list(f.columns)} for o, f in frames.items()],
+            "links": [{"from": a, "columns": mine, "to": b, "to_columns": theirs} for a, mine, b, theirs in joins.links(known) if a in frames and b in frames],
+            "not_migrated": [], "filter_values": {}, "numbered": [],
+            "source_object": first, "source_objects": [{"object": o, "name": d["name"]} for o, d in known.items()]}
+
+
 @app.post("/api/v1/suggest")
-def suggest(file: UploadFile, source_system: str = Form(...), source_object: str = Form("")):
+def suggest(file: UploadFile, source_system: str = Form(...), source_object: str = Form(""), others=Depends(_others)):
     """Which target tables the file seems to feed, with the row filter and repeating group suggested
     for each, and what the page needs to let the reviewer change them. source_object: the source
     object the file is, when the uploader has said; the one proposed comes back, with all there are.
     Nothing is stored."""
     system = _system(source_system)
+    if others:
+        return _suggest_joined(file, source_object, others, system)
     src, _ = _read_csv(file)
     chosen, _ = _source(src, source_object)
     found = structure.suggest(get_mappers(), src, db.approved_structures(system), names.CONTEXT.get()["tables"])
@@ -431,26 +521,27 @@ def suggest(file: UploadFile, source_system: str = Form(...), source_object: str
 
 
 @app.post("/api/v1/plan")
-def plan(file: UploadFile, table: str = Form(...), source_system: str = Form(...), tables: str = Form(""), source_object: str = Form("")):
+def plan(file: UploadFile, table: str = Form(...), source_system: str = Form(...), tables: str = Form(""), source_object: str = Form(""), others=Depends(_others)):
     """For each column of one target table: the source column(s) and rule suggested to fill it, using
     what has been approved for this source system. tables: every table the file feeds, with its
     structure (default: this table alone, every row); it decides which rows and columns this table
     is planned from. Nothing is stored here."""
     system = _system(source_system)
-    src, _, jobs = _job(file, tables or json.dumps([{"table": table}]), source_object)
+    src, _, jobs = _job(file, tables or json.dumps([{"table": table}]), source_object, others)
     job = _one(jobs, table)
-    out, cols = _plan(job, jobs, src, db.load_log(), system)
+    out, cols = _plan(job, jobs, db.load_log(), system)
     out["sources"] = [{"name": c, "sample": ", ".join(automap._clean(job["rows"][c]).head(3))} for c in job["rows"].columns]
     out["rows"], out["offered"] = int(len(job["rows"])), cols
     out["names_unavailable"] = names.DOWN.get()  # logical names were to be compared and the server did not answer
+    out["join"] = job["join"]  # with several files: the main file, and per looked-up file its path and counts
     return out
 
 
 @app.post("/api/v1/preview")
-def preview(file: UploadFile, tables: str = Form(...), source_object: str = Form("")):
+def preview(file: UploadFile, tables: str = Form(...), source_object: str = Form(""), others=Depends(_others)):
     """What the given assignments produce on this file: a few outputs each, and the rows the rule
     did not fit. Called as the reviewer edits; nothing is stored."""
-    _, _, jobs = _job(file, tables, source_object)
+    _, _, jobs = _job(file, tables, source_object, others)
     return [{"target": a["target"], **planner.describe(a, j["rows"])} for j in jobs for a in j["chosen"]]
 
 
@@ -479,7 +570,7 @@ def _describe(state, mapper, table, rows, spec, lines):
 
 
 @app.post("/api/v1/describe")
-def describe_rules(file: UploadFile, table: str = Form(...), tables: str = Form(""), instructions: str = Form(""), source_object: str = Form("")):
+def describe_rules(file: UploadFile, table: str = Form(...), tables: str = Form(""), instructions: str = Form(""), source_object: str = Form(""), others=Depends(_others)):
     """Start turning instructions (one per line) into rules for one target table; {"id"} to ask
     /describe/{id} for the answers as they come. No instruction: only prepares the model for this
     table and file. An answer is a suggestion for the reviewer: nothing is stored or approved here."""
@@ -490,7 +581,7 @@ def describe_rules(file: UploadFile, table: str = Form(...), tables: str = Form(
         raise HTTPException(422, f"at most {MAX_LINES} instructions of {MAX_LINE_CHARS} characters each")
     if sum(not s["done"] for s in _describing.values()) >= MAX_WAITING:
         raise HTTPException(429, "the model is busy with other requests: try again in a minute")
-    _, _, jobs = _job(file, tables or json.dumps([{"table": table}]), source_object)
+    _, _, jobs = _job(file, tables or json.dumps([{"table": table}]), source_object, others)
     job = _one(jobs, table)
     spec = describe.specification(table, [TARGET_DIR, *sorted(Path(EXTRA_TARGETS).glob("*"))])
     for old in list(_describing)[:-50]:  # finished long ago
@@ -509,19 +600,19 @@ def described(job_id: str):
 
 
 @app.post("/api/v1/check")
-def check(file: UploadFile, tables: str = Form(...), source_object: str = Form("")):
+def check(file: UploadFile, tables: str = Form(...), source_object: str = Form(""), others=Depends(_others)):
     """Across all the tables of the request: the source columns nothing uses, and per table how many
     rows it reads and writes, rows left out for a blank key, identical rows collapsed, keys whose
     rows disagree, and mandatory columns not filled. Nothing is stored."""
-    src, _, jobs = _job(file, tables, source_object)
-    return _check(src, jobs)
+    src, _, jobs = _job(file, tables, source_object, others)
+    return _check(jobs)
 
 
 @app.post("/api/v1/value-suggestions")
-def value_suggestions(file: UploadFile, tables: str = Form(...), source_system: str = Form(""), source_object: str = Form("")):
+def value_suggestions(file: UploadFile, tables: str = Form(...), source_system: str = Form(""), source_object: str = Form(""), others=Depends(_others)):
     """For every coded target column being filled: the distinct values its rule produces, with the
     target code each one most likely means. Nothing is stored."""
-    _, _, jobs = _job(file, tables, source_object)
+    _, _, jobs = _job(file, tables, source_object, others)
     approved = db.approved_values(source_system.strip()) if source_system.strip() else {}
     out = []
     for j in jobs:
@@ -540,13 +631,13 @@ def value_suggestions(file: UploadFile, tables: str = Form(...), source_system: 
 
 
 @app.post("/api/v1/export")
-def export(file: UploadFile, tables: str = Form(...), source_object: str = Form("")):
+def export(file: UploadFile, tables: str = Form(...), source_object: str = Form(""), others=Depends(_others)):
     """The file in the targets' shape. Per table: one column per filled target column, in the target's
     order, each produced by its rule, coded values replaced by the codes chosen for them (a value with
     no chosen code is left as it is), one row per key. One table gives a CSV, several a zip of CSVs.
     Refused while rows with the same key disagree. Nothing is stored."""
-    src, _, jobs = _job(file, tables, source_object)
-    _conflicts(_check(src, jobs))
+    src, _, jobs = _job(file, tables, source_object, others)
+    _conflicts(_check(jobs))
     if len(jobs) == 1:
         return Response(jobs[0]["out"].to_csv(index=False), media_type="text/csv")
     buffer = io.BytesIO()
@@ -557,12 +648,14 @@ def export(file: UploadFile, tables: str = Form(...), source_object: str = Form(
 
 
 @app.post("/api/v1/sql")
-def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...), source_system: str = Form(""), source_object: str = Form("")):
+def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...), source_system: str = Form(""), source_object: str = Form(""), others=Depends(_others)):
     """The mapping in generic ANSI SQL, for the ETL team to review and adapt: one INSERT ... SELECT
     per target table, all reading the named staging table, which is expected to hold the file as
     loaded. Nothing is stored, and the statements are never run here."""
-    src, _, jobs = _job(file, tables, source_object)
-    report = _check(src, jobs)
+    if others:
+        raise HTTPException(422, "the SQL for a mapping over several files is not written yet")
+    src, _, jobs = _job(file, tables, source_object, others)
+    report = _check(jobs)
     script = []
     for j, r in zip(jobs, report["tables"]):
         mapper, table, chosen = j["mapper"], j["table"], j["chosen"]
@@ -601,7 +694,7 @@ def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...
 
 @app.post("/api/v1/mappings")
 def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(...), source_system: str = Form(""),
-                  not_migrated: str = Form("[]"), source_object: str = Form("")):
+                  not_migrated: str = Form("[]"), source_object: str = Form(""), others=Depends(_others)):
     """Store one table's part of a mapping: the reviewer's assignments (with the uploaded file), their
     code-value choices (pending crosswalks) and the table's structure (pending). tables holds every
     table the file feeds, and all of them are checked first: nothing is stored while a source column
@@ -616,9 +709,11 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
     if not ALLOW_WRITES:
         raise HTTPException(403, "saving is switched off on this deployment (LIQ_API_ALLOW_WRITES)")
     system = _system(source_system)
-    src, raw, jobs = _job(file, tables, source_object)
+    if others:
+        raise HTTPException(422, "a mapping over several files cannot be saved yet: the files and their join are not stored")
+    src, raw, jobs = _job(file, tables, source_object, others)
     job = _one(jobs, table)
-    report = _check(src, jobs)
+    report = _check(jobs)
     left_out = TypeAdapter(list[str]).validate_json(not_migrated) if not_migrated.strip() else []
     unused = [c for c in report["unused"] if c not in left_out]
     if unused:
@@ -637,7 +732,7 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
     filename = file.filename or "upload.csv"
     counts = {"added": 0, "auto_approved": 0, "pending": 0, "values_added": 0}
     if chosen:
-        shown = _plan(job, jobs, src, db.load_log(), system)[0]
+        shown = _plan(job, jobs, db.load_log(), system)[0]
         suggested = {planner.key(a): a for a in shown["assignments"]}
         threshold = _threshold(table)
         rows = []
@@ -767,6 +862,54 @@ def _glossary():
 
 
 _glossary()  # on start: the admin's edits are in force before the first request
+
+
+def _dictionaries():
+    """Every source dictionary: where it comes from and what it says, for the admin page."""
+    mine = db.dictionaries()
+    return [{"object": o, "name": d["name"], "origin": "admin" if o in mine else "file", "columns": len(d["names"]),
+             "key": d["key"], "mandatory": d["mandatory"], "refers": d["refers"]} for o, d in _source_names().items()]
+
+
+@app.get("/api/v1/dictionaries", dependencies=[Depends(require_admin)])
+def dictionaries():
+    return _dictionaries()
+
+
+@app.post("/api/v1/dictionaries", dependencies=[Depends(require_admin)])
+def upload_dictionary(file: UploadFile, object: str = Form(...), name: str = Form("")):
+    """Keep a source object's dictionary: a CSV with a `column` column and, as far as it says, `name` (the
+    logical name), `key` and `mandatory` (any mark), and `refers` (object.column: the column of another
+    object this one points at, which is what lets their files be joined). In force for the next file;
+    it replaces a dictionary of the same object, the repository's included."""
+    global _sources
+    obj = object.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_]+", obj):
+        raise HTTPException(422, "the source object's name must be letters, digits and underscores, such as customer_address")
+    raw = file.file.read(MAX_UPLOAD + 1)
+    try:
+        d = pd.read_csv(io.BytesIO(raw), dtype=str).fillna("")
+    except Exception:
+        raise HTTPException(400, "could not read the dictionary as CSV")
+    if len(raw) > MAX_UPLOAD or "column" not in d or d.empty or d["column"].str.strip().eq("").any() or d["column"].duplicated().any():
+        raise HTTPException(422, "a dictionary needs a `column` column naming each column of the source object once")
+    bad = [v for v in (d["refers"] if "refers" in d else []) if v.strip() and not re.fullmatch(r"[A-Za-z0-9_]+\.[^.\s]+", v.strip())]
+    if bad:
+        raise HTTPException(422, f"refers must read object.column, such as customer.customer_id; got {', '.join(bad[:3])}")
+    db.set_dictionary(obj, name.strip(), d.to_csv(index=False))
+    _sources = _source_names()
+    return _dictionaries()
+
+
+@app.delete("/api/v1/dictionaries/{obj}", dependencies=[Depends(require_admin)])
+def remove_dictionary(obj: str):
+    """Forget an admin's dictionary: the object goes back to the repository's file, or disappears."""
+    global _sources
+    if obj not in db.dictionaries():
+        raise HTTPException(404, f"no uploaded dictionary for {obj}")
+    db.set_dictionary(obj)
+    _sources = _source_names()
+    return _dictionaries()
 
 
 class RuleExample(BaseModel):

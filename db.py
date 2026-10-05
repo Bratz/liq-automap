@@ -102,6 +102,14 @@ shown_plans = sa.Table(
     sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
 )
 
+# Source dictionaries an admin uploaded, beside (and over) the repository's dictionaries/<object>.csv.
+source_dictionaries = sa.Table(
+    "source_dictionaries", metadata,
+    sa.Column("object", sa.Text, primary_key=True),
+    sa.Column("name", sa.Text, nullable=False, server_default=""),  # the object's logical name
+    sa.Column("content", sa.Text, nullable=False),                  # the CSV as uploaded: column, name, key, mandatory, refers
+)
+
 # Examples an admin gives the rule builder for a table: an instruction and the rule it should give.
 rule_examples = sa.Table(
     "rule_examples", metadata,
@@ -405,6 +413,22 @@ def delete_source_systems(systems):
         conn.execute(sa.delete(shown_plans).where(shown_plans.c.source_system.in_(systems)))
         gone["files"] = _drop_orphans(conn, files)
     return gone
+
+
+# ---- source dictionaries ---------------------------------------------------------------
+
+def dictionaries():
+    """{object: (logical name, CSV text)} as an admin uploaded them."""
+    with get_engine().connect() as conn:
+        return {o: (n, c) for o, n, c in conn.execute(sa.select(source_dictionaries)).tuples()}
+
+
+def set_dictionary(obj, name=None, content=None):
+    """Keep an admin's dictionary for a source object; content=None removes it."""
+    with get_engine().begin() as conn:
+        conn.execute(sa.delete(source_dictionaries).where(source_dictionaries.c.object == obj))
+        if content is not None:
+            conn.execute(sa.insert(source_dictionaries).values(object=obj, name=name or "", content=content))
 
 
 # ---- examples for the rule builder --------------------------------------------------------
