@@ -729,3 +729,36 @@ kept from a guess. No PDF.
 All five phases are built and live. Gaps that stay open: 1 and 7 (no labelled data from a real source
 system, no instructions written by reviewers), 13 (learned weights, waiting on those labels), 14, and
 32 to 34 (operations, left out by decision). Joined sources have no bench, only tests on demo data.
+
+### A bench for joined sources (`bench.py --joined`; also part of the full run)
+With target data only, joined sources with a known right answer are made by cutting: the simulated
+source of each table is split into two files, and into three, that share the table's key, with
+generated dictionaries that link them in a chain; the app's own join puts them back. The same columns
+with the same right targets are scored as one file and as joined files, so the difference is what the
+join costs. Each joined set is also run with 20% of every looked-up file's rows left out.
+
+Three seeds, 414 columns with a target per set:
+
+| Set | Right, before the fix | Wrong | No-target columns left unplaced | Right, after |
+|---|---|---|---|---|
+| One file | 412 | 2 | 100% | 412 |
+| 2 files joined | 405 | 9 | 84% | 412 |
+| 3 files joined | 406 | 8 | 87% | 412 |
+| either, 20% of partners missing | the same | the same | the same | 412 |
+
+- **What it found.** A looked-up column is named `object.column`, and the name matcher compared the
+  whole name: the object's name in front counted as words that match nothing and lowered the
+  similarity, which let columns with no target compete with well-named ones. Seven columns in 414
+  were lost. On the first seed alone it was one column; the three-seed run is what showed it.
+- **The fix.** `ArticleMapper._header_scores` compares a column by its own name as well as its
+  prefixed one and takes the better. Joined sources then score exactly as the one file does, on every
+  figure. A single file is unaffected.
+- Missing partners at 20% cost nothing, and two files or three made no difference.
+- **The files of `samples/join`** against `bench/truth_join.csv`: the document details file alone
+  16 of 17 right; with the party and image files joined 20 of 21, all four looked-up columns that
+  have a target placed right and the one that has none left unplaced.
+- **What this does not measure.** The cut deals one table's columns out to files; real joined sources
+  are different tables with different meanings. This measures the cost of the join's mechanics, not
+  whether the right source table is found for a column. The objects are named `src_a`, `src_b`: a real
+  object name in the prefix is no longer compared at all, which is safe but also means it cannot help.
+  The sample set's two looked-up files are invented, with logical names close to the target's.

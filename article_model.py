@@ -120,9 +120,11 @@ class ArticleMapper:
 
     def _header_scores(self, col):
         """Per target: the best similarity of this source header to any name known for it."""
-        name, best = _name(col), {}
+        # A column looked up from another file is named object.column (joins.py): its own name is what says
+        # what it is. With the object's name in front it matched less well, and bench.py --joined lost columns.
+        mine, best = {_name(col), _name(str(col).split(".", 1)[-1])}, {}
         for known_name, target in self.known:
-            best[target] = max(best.get(target, 0.0), header_similarity(name, known_name))
+            best[target] = max(best.get(target, 0.0), *(header_similarity(name, known_name) for name in mine))
         return np.array([best.get(t, 0.0) for t in self.name_model.classes])
 
     def _code_evidence(self, values):

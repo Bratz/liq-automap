@@ -7,6 +7,7 @@ target data only. Everything here is scored through planner.plan, as the site do
   ... --out FILE             also write the figures as JSON (compare two with: python bench.py --compare BEFORE AFTER)
   python bench.py --renames  ask the language model (LIQ_LLM_URL) for another name of every target column;
                              prints the lines of bench/renames.csv (run on the VM, by a workflow)
+  python bench.py --joined   several source files joined for one target table (see joined()); also part of the full run
   python bench.py --instructions   the rule builder on bench/instructions.json: each instruction in words against
                              the rule it should give, judged by what the rule writes (run on the VM, by a workflow)
 
@@ -27,6 +28,10 @@ file is still a figure on simulated sources.
 
 Real sets: bench/truth.csv names the right target of each column of a sample file (blank = no target).
 
+Joined sources: the same simulated source of a table, cut into files that share its key and joined again
+by joins.py, against the one file it was cut from. What is measured is what the join costs the matching:
+a looked-up column is named object.column, and where a row finds no partner the column is blank.
+
 Reported per set: precision, recall and F1 of what the planner placed, with an interval from
 resampling whole tables; recall at 1 and at 3 and the mean reciprocal rank of the right target in the
 matcher's ranking; how well the top score tells a column with a target from one without (AUROC); and
@@ -46,6 +51,7 @@ import pandas as pd
 import article_model
 import automap
 import codemap
+import joins
 import names
 import planner
 import structure
@@ -341,6 +347,85 @@ def real_sets(tables, fit_args, variants=True):
 
 # ---- output --------------------------------------------------------------------------------
 
+MISSING = 0.2  # of a looked-up file's rows, left out for the sets where partners are missing
+
+JOIN_TRUTH = Path("bench/truth_join.csv")  # column (as the joined rows name it), target: for the files of samples/join
+
+
+def _cut(src, key, parts, rng):
+    """One source of a table as `parts` files that share its key: {object: frame}, with the dictionaries that
+    link them in a chain (src_b refers to src_a, src_c to src_b) and say nothing else."""
+    rest = [c for c in src.columns if c != key]
+    rng.shuffle(rest)
+    objects = [f"src_{'abcdef'[i]}" for i in range(parts)]
+    frames = {o: src[[key, *rest[i::parts]]] for i, o in enumerate(objects)}
+    said = {o: {"name": "", "names": dict.fromkeys(f.columns, ""), "key": [key], "mandatory": [], "types": {},
+                "refers": {key: f"{objects[i - 1]}.{key}"} if i else {}} for i, (o, f) in enumerate(frames.items())}
+    return frames, said
+
+
+def joined(tables, fit_args, seeds):
+    """Records for joined sources. Per table and seed, the legacy-disguised source is scored as it is ("one
+    file"), then cut into two and into three files on the table's key and joined again, with every partner
+    there and with MISSING of each looked-up file's rows left out. The columns and their right targets are
+    the same in every set; only how they reach the matcher differs."""
+    keys = {k.split(".", 1)[0]: k.split(".", 1)[1] for k in fit_args[5]}
+    records = []
+    for seed in seeds:
+        train, sources = automap.simulate(tables, seed)
+        for (t, table), (src, truth) in zip(tables.items(), sources):
+            if t not in keys:
+                continue
+            key = src.columns[list(table.columns).index(keys[t])]  # simulate keeps the table's column order
+            mapper = article_model.ArticleMapper().fit({t: train[t]}, *fit_args)
+            records += score(mapper, src, truth, set="one file", seed=seed, table=t)
+            for parts in (2, 3):
+                for missing in (False, True):
+                    rng = random.Random(f"{seed}{t}{parts}")
+                    frames, said = _cut(src, key, parts, rng)
+                    if missing:
+                        frames = {o: f if o == "src_a" else f.sample(frac=1 - MISSING, random_state=seed) for o, f in frames.items()}
+                    rows, found = joins.frame(frames, said, "src_a")
+                    assert len(rows) == len(src) and all(f["extra_rows"] == 0 for f in found.values()), (t, found)
+                    named = {c: (c if c in frames["src_a"] else next(f"{o}.{c}" for o in frames if o != "src_a" and c in frames[o])) for c in src.columns}
+                    label = f"{parts} files joined" + (f", {MISSING:.0%} of partners missing" if missing else "")
+                    records += score(mapper, rows, {named[c]: want for c, want in truth.items()}, set=label, seed=seed, table=t)
+        print(f"  seed {seed}: joined sources done", flush=True)
+    return pd.DataFrame(records)
+
+
+def joined_samples(tables, fit_args):
+    """The files of samples/join (the document details sample, with a party file and an image file invented to
+    be looked up from it) against bench/truth_join.csv, and the document details file alone."""
+    table, folder = "IDS_GBP_BP_DOCUMNT", Path("samples/join")
+    mapper = article_model.fit_tables({table: tables[table]}, *fit_args)[table]
+    said = {q.stem: automap.dictionary(pd.read_csv(q, dtype=str).fillna("")) for q in sorted((folder / "dictionaries").glob("*.csv"))}
+    frames = {"source_document_details": pd.read_csv(folder / "document_details.csv", dtype=str, keep_default_na=False),
+              "source_party": pd.read_csv(folder / "party.csv", dtype=str, keep_default_na=False),
+              "source_document_image": pd.read_csv(folder / "document_image.csv", dtype=str, keep_default_na=False)}
+    rows, found = joins.frame(frames, said, "source_document_details")
+    want = dict(pd.read_csv(JOIN_TRUTH, dtype=str).fillna("").itertuples(index=False, name=None))
+    truth = lambda frame: {c: f"{table}.{want[c]}" if want.get(c) else None for c in frame.columns}
+    records = []
+    for label, frame, objects in (("document details alone", frames["source_document_details"], ["source_document_details"]),
+                                  ("with the party and image files joined", rows, list(frames))):
+        names.CONTEXT.set({"columns": {(c if o == objects[0] else f"{o}.{c}"): n for o in objects for c, n in said[o]["names"].items() if n}, "tables": {}})
+        records += score(mapper, frame, truth(frame), set=label, table=table)
+        names.CONTEXT.set(None)
+    return pd.DataFrame(records), found
+
+
+def show_joined(tables, fit_args, seeds):
+    records = joined(tables, fit_args, seeds)
+    show(f"Joined sources: one simulated source cut into files on its key and joined again, {len(tables)} tables, seeds {seeds}", report(records, "set"))
+    sample, found = joined_samples(tables, fit_args)
+    show("Joined sources: the files of samples/join (the party and image files are invented)", report(sample, "set"))
+    print("\n".join(f"  {o}: {f['path']}; {f['no_partner']} rows without a partner, {f['extra_rows']} rows added" for o, f in found.items()))
+    looked_up = sample[(sample.set != "document details alone") & sample.column.str.contains(".", regex=False)]
+    print("  looked-up columns: " + ", ".join(f"{c} {'right' if ok else 'placed wrongly' if placed else 'unplaced'}" for c, ok, placed in zip(looked_up.column, looked_up.right, looked_up.placed)))
+    return records, sample
+
+
 def show(title, rows):
     print(f"\n{title}")
     frame = pd.DataFrame(rows).T if isinstance(rows, dict) else rows
@@ -461,6 +546,8 @@ def main(argv):
         return instructions(only="conditions and chains", examples=EXAMPLES)  # what an admin's examples change
     if "--compare" in argv:
         return compare(*argv[argv.index("--compare") + 1:][:2])
+    if "--joined" in argv:
+        return show_joined(*targets(), SEEDS[:1] if "--fast" in argv else SEEDS)
     quick, fast = "--quick" in argv, "--fast" in argv
     seeds = SEEDS[:1] if quick or fast else SEEDS
     tables, fit_args = targets()
@@ -486,6 +573,7 @@ def main(argv):
         json.dump({**sets, **real_sets_}, open(argv[argv.index("--out") + 1], "w"), indent=1)
     if fast:
         return
+    show_joined(tables, fit_args, seeds)
     for title, p in (("simulated, seed 0, every disguise", parts), *((f"real: {s}", g) for s, g in real_parts.groupby("set", sort=False))):
         table = p.groupby("signals")["rank"].agg(**{"recall@1": lambda r: (r == 1).mean(), "mrr": lambda r: (1 / r).mean(), "columns": "size"})
         show(f"Signals counted, matcher's ranking ({title})", table.sort_values("recall@1", ascending=False))
