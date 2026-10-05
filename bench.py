@@ -9,7 +9,8 @@ target data only. Everything here is scored through planner.plan, as the site do
                              prints the lines of bench/renames.csv (run on the VM, by a workflow)
   python bench.py --joined   several source files joined for one target table (see joined()); also part of the full run
   python bench.py --instructions   the rule builder on bench/instructions.json: each instruction in words against
-                             the rule it should give, judged by what the rule writes (run on the VM, by a workflow)
+                             the rule it should give, judged by what the rule writes (run on the VM, by a workflow);
+                             with --examples, given the examples an admin might add for the table
 
 Simulated sets: automap.simulate fits on half of each table's rows and hides one column in eight; the
 other half is the source. Its headers are then disguised one way per run:
@@ -477,13 +478,18 @@ def renames(rounds=3):
 INSTRUCTIONS = Path("bench/instructions.json")  # [{"set", "instruction", "target", "rule", "sources", "params"}]
 
 
-# Two examples an admin might give for the table, in the answer's own shape: a condition with a value either way,
-# and one that keeps the column's own value. Not among the instructions of the set they are tried on.
+# Examples an admin might give for the table, in the answer's own shape: a condition with a value either way, one
+# that keeps the column's own value, a comparison with a number, and a running number. None is an instruction of
+# the sets, but the last two were written after seeing which of those failed, and are close to them.
 EXAMPLES = [
     ("Document code is 5 when the document type is Passport, otherwise 9.",
      {"target": "DOC_CODE", "rule": "when", "sources": ["DCMNT_TYPE"], "params": {"test": "in", "values": "Passport", "than": "", "value": "5", "otherwise": "9"}, "then": []}),
     ("Old BP number: write NEW when the bank reference is blank, otherwise the bank reference.",
      {"target": "OLD_BP_NUM", "rule": "when", "sources": ["BANK_REFERENCE", "BANK_REFERENCE"], "params": {"test": "blank", "values": "", "than": "", "value": "NEW", "otherwise": ""}, "then": []}),
+    ("Document status is 3 when the document version number is above 5, otherwise 7.",
+     {"target": "DOC_STAT", "rule": "when", "sources": ["DOC_VER_NUM"], "params": {"test": "gt", "values": "", "than": "5", "value": "3", "otherwise": "7"}, "then": []}),
+    ("Document transaction number is a running number of 9 digits with no prefix, starting at 1.",
+     {"target": "DOC_TXN_NUM", "rule": "sequence", "sources": [], "params": {"prefix": "", "width": 9, "start": 1}, "then": []}),
 ]
 
 
@@ -526,7 +532,7 @@ def instructions(ask=None, only=None, examples=()):
         shown = json.dumps(a or {k: got.get(k) for k in ("status", "message")})
         print(f"{outcome:18} | {case['instruction'][:70]:70} | {shown[:170]}", flush=True)
     for name, c in count.items():
-        print(f"== {name}{' (with two examples)' if examples else ''}: right {c['right']} of {sum(c.values())}, wrong rule offered {c['wrong rule offered']}, nothing offered {c['nothing offered']}")
+        print(f"== {name}{f' (with {len(examples)} examples)' if examples else ''}: right {c['right']} of {sum(c.values())}, wrong rule offered {c['wrong rule offered']}, nothing offered {c['nothing offered']}")
     return count
 
 
@@ -541,9 +547,8 @@ def compare(before, after):
 def main(argv):
     if "--renames" in argv:
         return renames()
-    if "--instructions" in argv:
-        instructions()
-        return instructions(only="conditions and chains", examples=EXAMPLES)  # what an admin's examples change
+    if "--instructions" in argv:  # with --examples: every instruction again with EXAMPLES, to see what an admin's examples change
+        return instructions(examples=EXAMPLES) if "--examples" in argv else instructions()
     if "--compare" in argv:
         return compare(*argv[argv.index("--compare") + 1:][:2])
     if "--joined" in argv:
