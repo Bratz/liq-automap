@@ -512,7 +512,6 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
 
   // ---- the action bar ----
   const blockers: { text: string; detail: string }[] = [];
-  if (found?.files) blockers.push({ text: "several files cannot be saved yet", detail: "Mapped file works. Saving and the SQL for a mapping over several files are not built yet." });
   if (loose.size > 0) blockers.push({ text: `${plural(loose.size, "column")} unused`, detail: `Neither used nor marked not migrated: ${[...loose].join(", ")}` });
   if (required.length > 0) blockers.push({ text: `${required.length} required not filled`, detail: required.join(", ") });
   if (conflicts.length > 0) blockers.push({ text: `rows disagree in ${conflicts.join(", ")}`, detail: "Rows with the same key differ. Change the mapping or correct the file." });
