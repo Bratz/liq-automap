@@ -186,6 +186,8 @@ export type Saved = {
 };
 export const getSourceSystems = () => call<SourceSystem[]>("/source-systems");
 export const getSaved = (sourceSystem: string) => call<Saved>(`/saved?source_system=${encodeURIComponent(sourceSystem)}`);
+/** The mapping specification of a source system as an Excel workbook: what has been saved, with where each decision stands. */
+export const specificationFile = async (sourceSystem: string) => (await request(`/saved/specification?source_system=${encodeURIComponent(sourceSystem)}`)).blob();
 
 // Admin
 export const login = (password: string) => call<{ token: string }>("/login", json("POST", { password }));

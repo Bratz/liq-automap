@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { getSaved, getSourceSystems } from "./api";
+import { Download } from "lucide-react";
+import { getSaved, getSourceSystems, specificationFile } from "./api";
 import type { MappingStatus, Saved as SavedData, SourceSystem } from "./api";
 import { describe, describeRows } from "./ruleText";
-import { Alert, Badge, type Tone } from "./ui";
+import { Alert, Badge, Button, type Tone } from "./ui";
 
 const LABEL: Record<string, string> = { pending: "Waiting for an admin", auto_approved: "Approved automatically", approved: "Approved", rejected: "Rejected" };
 const TONE: Record<MappingStatus, Tone> = { pending: "warning", auto_approved: "info", approved: "success", rejected: "error" };
@@ -52,6 +53,21 @@ export default function Saved({ visible }: { visible: boolean }) {
           ))}
         </select>
         <span className="caption">Read-only: what a source system has saved, and whether it is in effect.</span>
+        <span className="flex-1" />
+        <Button size="sm" variant="outline" disabled={!data || data.mappings.length === 0} icon={<Download className="h-4 w-4" aria-hidden />}
+                title="Every column of the tables this system fills, with its source, its rule in words and where the decision stands; the columns left out, the code values and the table choices"
+                onClick={() =>
+                  specificationFile(system)
+                    .then((blob) => {
+                      const a = document.createElement("a");
+                      a.href = URL.createObjectURL(blob);
+                      a.download = `mapping_specification_${system.replace(/[^A-Za-z0-9_-]+/g, "_")}.xlsx`;
+                      a.click();
+                      URL.revokeObjectURL(a.href);
+                    })
+                    .catch((e: Error) => setError(e.message))}>
+          Specification (Excel)
+        </Button>
       </div>
 
       {data && (
