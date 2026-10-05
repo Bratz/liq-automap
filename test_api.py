@@ -1257,3 +1257,17 @@ def test_notes_dialects_status_progress_a_specification_read_back_the_package_an
 
     client.post("/api/v1/source-systems/delete", json={"source_systems": [S]}, headers=auth)
     assert main.db.notes(S) == {}                                                    # the notes go with the source system
+
+
+def test_dates_under_names_that_say_nothing_are_told_apart_by_how_they_stand_in_a_row():
+    T = "IDS_GBP_BP_DOCUMNT"
+    src = pd.read_csv("samples/bancs_document_details.csv", dtype=str, keep_default_na=False)
+    dates = {"DMND_DT": "DEMAND_DT", "SIGNED_DATE": "SIGNED_DT", "EXPRY_DT": "EXPIRY_DT", "ISSUE_DATE": "ISSUE_DT", "NEXT_RVW_DT": "NXT_REVIEW_DT", "RCVD_DT": "RCVD_DT"}
+    hidden = {c: f"XQ{i:02d}ZV" for i, c in enumerate(src.columns)}
+    plan = client.post("/api/v1/plan", files=_csv(src.rename(columns=hidden), "a.csv"), data={"table": T, "source_system": "SYS-ROWS"}).json()
+    by = {a["sources"][0]: a for a in plan["assignments"] if len(a["sources"]) == 1}
+    assert {c: by[hidden[c]]["target"] for c in dates} == {c: f"{T}.{t}" for c, t in dates.items()}       # which date is which: from order, gap and blanks
+    alone = [a for a in by.values() if a["basis"] == main.planner.SPREAD_BASIS]
+    assert len(alone) >= 4 and all(a["rule"] == "date" and a["params"]["format"] == "DD-Mon-YYYY" for a in alone)   # and still rewritten the target's way
+    named = client.post("/api/v1/plan", files=_csv(src, "a.csv"), data={"table": T, "source_system": "SYS-ROWS"}).json()
+    assert not [a for a in named["assignments"] if a["basis"] == main.planner.SPREAD_BASIS]                 # a name that says something is not overruled

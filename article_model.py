@@ -95,6 +95,10 @@ class ArticleMapper:
         self.datatypes = {k: datatypes[k] for k in self.targets}  # declared types: for the generated SQL's casts
         # where each date or number column's values lie (not the coded ones: a code number is a name, not an amount)
         self.spreads = {k: q for k, s in cols if k not in (code_links or {}) for q in [planner.spread(s, self.profiles[k])] if q}
+        # and how those of one kind stand to each other in a row: which comes first, how far apart, how often each is filled
+        series = dict(cols)
+        self.beside = {kind: planner.beside({k: planner._measure(series[k], self.profiles[k]) for k in self.spreads if (self.profiles[k].get("date", 0) >= 0.9) == (kind == "date")})
+                       for kind in ("date", "number")}
         self.keys = [k for k in self.targets if k in set(keys)]  # what identifies a row: the output holds one row per key
         self.mandatory = [k for k in self.targets if k in set(mandatory) | set(keys)]  # a key cannot be left empty
         self.code_of = {k: n for k, n in (code_links or {}).items() if k in self.targets}

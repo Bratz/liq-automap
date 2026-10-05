@@ -841,7 +841,7 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
         for a in chosen:
             s = suggested.get(planner.key(a))  # None: the reviewer changed something
             auto = (s is not None and threshold is not None and s["confidence"] >= threshold
-                    and s["basis"] not in (*automap.ONE_SIDED, planner.GENERATED))
+                    and s["basis"] not in (*automap.ONE_SIDED, planner.GENERATED, planner.SPREAD_BASIS))
             rows.append({"source_system": system, "source_file": filename, "target": a["target"], "rule": a["rule"],
                          "sources": a["sources"], "params": a["params"],
                          "status": "auto_approved" if auto else "pending", "confidence": s["confidence"] if s else None})

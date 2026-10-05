@@ -332,4 +332,16 @@ def test_where_values_lie_tells_two_columns_of_dates_apart():
     assert planner.spread_alike(issued, issued) == 1.0 and planner.spread_alike(planner.spread(day(range(2, 402, 4)), dates), issued) > 0.99
     assert planner.spread_alike(expires, issued) == 0.0                                  # five years on: not the same column
     assert planner.spread(pd.Series(["a", "b"] * 20), dates) is None and planner.spread(day(range(5)), dates) is None   # not dates; too few
-    assert planner.spread(pd.Series(map(str, range(100))), {"numeric": 1.0})[-1] == 99.0 and planner.SPREAD is False
+    assert planner.spread(pd.Series(map(str, range(100))), {"numeric": 1.0})[-1] == 99.0 and (planner.SPREAD, planner.SPREAD_KINDS) == ("rows", ("date",))
+    # the row-wise form: which of two columns comes first, how far apart they are, how often each is filled
+    frame = lambda **cols: {c: pd.to_datetime(v, errors="coerce") for c, v in cols.items()}
+    issue = day(range(0, 400, 4))
+    target = planner.beside(frame(ISSUE=issue, RECEIVED=day(range(10, 410, 4)), EXPIRY=day(range(1825, 2225, 4)).where(pd.Series(range(100)) % 2 == 0, "")))
+    assert target[0] == {"ISSUE": 1.0, "RECEIVED": 1.0, "EXPIRY": 0.5} and target[1][("ISSUE", "RECEIVED")][0] == 1.0 and target[1][("RECEIVED", "ISSUE")][0] == 0.0
+    assert target[1][("ISSUE", "EXPIRY")][1][10] == 1825.0                                # the usual gap, in days
+    later = day(range(3000, 3400, 4))                                                     # another period altogether: the gaps are what is held
+    source = planner.beside(frame(a=later.map(lambda d: str(pd.Timestamp(d) + pd.Timedelta(days=1820))[:10]).where(pd.Series(range(100)) % 2 == 1, ""),
+                                  b=later, c=later.map(lambda d: str(pd.Timestamp(d) + pd.Timedelta(days=12))[:10])))
+    right = planner.stands({"a": "EXPIRY", "b": "ISSUE", "c": "RECEIVED"}, source, target)
+    wrong = planner.stands({"a": "ISSUE", "b": "RECEIVED", "c": "EXPIRY"}, source, target)
+    assert all(v[0] > 0.95 and v[1] == 2 for v in right.values()) and sum(v[0] for v in wrong.values()) < 2

@@ -1049,3 +1049,34 @@ resting on it alone has the basis "spread of values". `planner.SPREAD = False`.
   by hand the same day, is the row-wise form: the order of two dates in a row, the gap between them
   and how often each is blank (6 of 6, the true assignment first of 5,040). That is not built, and
   both samples are invented with the same relationships, so it is not evidence yet either.
+
+### The row-wise form: built, measured, switched on for dates (2026-10-05)
+In place of where one column's values lie, how two columns of a kind stand to each other in a row:
+the share of rows where one is on or before the other, the gap between them as a distribution
+(compared by the same Earth Mover's Distance), and how often each is filled (`planner.beside`,
+`stands`; the model keeps these per table for its date columns and for its number columns). Among
+source columns whose name says nothing, every way of giving the date columns their date targets is
+tried (up to 50,000 ways) and the one where score and standing together are highest is kept. A
+column placed on this alone has the basis "spread of values": shown as to check, with "From the
+order and gaps between the dates", and never approved automatically.
+
+| Set | Off: right / wrong | Rows, dates and numbers | Rows, dates only (kept) |
+|---|---|---|---|
+| System A file, cryptic headers (17 with a target; no-target columns placed) | 10 / 0 (2) | 14 / 0 (4) | 15 / 0 (2) |
+| System A file, its own headers | 16 / 0 | 16 / 0 | 16 / 0 |
+| simulated, headers that say something (414 x 3 seeds) | 411 / 3 | 411 / 3 | 411 / 3 |
+| simulated, headers that say nothing | 359 / 21 | 385 / 13 | 383 / 14 |
+| simulated, numbered headers | 332 / 53 | 358 / 44 | 355 / 46 |
+
+- Dates only: more right and fewer wrong on every set where it acts, and nothing changed where names
+  say something. Every column it placed on this evidence alone in the simulated sets was right
+  (17 of 17 and 16 of 16). `planner.SPREAD = "rows"`, `SPREAD_KINDS = ("date",)`.
+- With numbers as well the simulated sets gain two or three more columns, but on the System A file a
+  column with no target (`DCMNT_SBMTD_ID`) took `DOC_TXN_NUM` from the column that rightly held it,
+  and another was placed on `OLD_INSTRMNT_ID`: the gap between two unrelated identifiers says
+  nothing. A mixed result, so numbers are left out.
+- What this rests on: the simulated sources are cut from the target's own tables, and the System A
+  sample and the target's sample are both invented with the same relationships between dates. This
+  is the case most in its favour. Real dates have backdating, placeholder dates and columns filled
+  for some products only. To be measured again on real target data.
+- A model saved before this holds no such facts and behaves as before until it is retrained.
