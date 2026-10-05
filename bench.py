@@ -392,7 +392,17 @@ def renames(rounds=3):
 INSTRUCTIONS = Path("bench/instructions.json")  # [{"set", "instruction", "target", "rule", "sources", "params"}]
 
 
-def instructions(ask=None):
+# Two examples an admin might give for the table, in the answer's own shape: a condition with a value either way,
+# and one that keeps the column's own value. Not among the instructions of the set they are tried on.
+EXAMPLES = [
+    ("Document code is 5 when the document type is Passport, otherwise 9.",
+     {"target": "DOC_CODE", "rule": "when", "sources": ["DCMNT_TYPE"], "params": {"test": "in", "values": "Passport", "than": "", "value": "5", "otherwise": "9"}, "then": []}),
+    ("Old BP number: write NEW when the bank reference is blank, otherwise the bank reference.",
+     {"target": "OLD_BP_NUM", "rule": "when", "sources": ["BANK_REFERENCE", "BANK_REFERENCE"], "params": {"test": "blank", "values": "", "than": "", "value": "NEW", "otherwise": ""}, "then": []}),
+]
+
+
+def instructions(ask=None, only=None, examples=()):
     """The rule builder (describe.py) against the model: per instruction, is the rule it gives the right one?
     Right: the same target, and the rule writes what the expected rule writes on the sample file (so "upper"
     for "trim, then upper" is right). For an instruction no rule can do, right is offering nothing.
@@ -408,8 +418,15 @@ def instructions(ask=None):
     spec = describe.specification(table, sorted(Path("targets").glob("*")))
     run = lambda a: rules.apply(a["rule"], [src[c] for c in a["sources"]], a["params"], src.index)[0].tolist()
     count = collections.defaultdict(collections.Counter)
+    def same(a, gold):
+        try:
+            return run(a) == run(gold)
+        except (ValueError, KeyError):  # a rule that cannot run is a wrong rule
+            return False
     for case in json.load(open(INSTRUCTIONS, encoding="utf-8")):
-        got = (ask or describe.rule_for)(mapper, table, src, spec, case["instruction"])
+        if only and case["set"] != only:
+            continue
+        got = ask(mapper, table, src, spec, case["instruction"]) if ask else describe.rule_for(mapper, table, src, spec, case["instruction"], examples)
         a = got.get("assignment")
         if case["rule"] == "unsupported":
             ok = got["status"] != "ok"
@@ -418,13 +435,13 @@ def instructions(ask=None):
             if case["rule"] == "date":  # the format is read from the data and written as the target writes dates
                 gold["params"] = {"format": rules.detect_date_format([v for v in src[case["sources"][0]] if v])[0],
                                   **planner._to(mapper.profiles[f"{table}.{case['target']}"].get("date_format") or planner.ISO)}
-            ok = got["status"] == "ok" and a["target"] == f"{table}.{case['target']}" and run(a) == run(gold)
+            ok = got["status"] == "ok" and a["target"] == f"{table}.{case['target']}" and same(a, gold)
         outcome = "right" if ok else "wrong rule offered" if got["status"] == "ok" else "nothing offered"
         count[case["set"]][outcome] += 1
         shown = json.dumps(a or {k: got.get(k) for k in ("status", "message")})
         print(f"{outcome:18} | {case['instruction'][:70]:70} | {shown[:170]}", flush=True)
     for name, c in count.items():
-        print(f"== {name}: right {c['right']} of {sum(c.values())}, wrong rule offered {c['wrong rule offered']}, nothing offered {c['nothing offered']}")
+        print(f"== {name}{' (with two examples)' if examples else ''}: right {c['right']} of {sum(c.values())}, wrong rule offered {c['wrong rule offered']}, nothing offered {c['nothing offered']}")
     return count
 
 
@@ -440,7 +457,8 @@ def main(argv):
     if "--renames" in argv:
         return renames()
     if "--instructions" in argv:
-        return instructions()
+        instructions()
+        return instructions(only="conditions and chains", examples=EXAMPLES)  # what an admin's examples change
     if "--compare" in argv:
         return compare(*argv[argv.index("--compare") + 1:][:2])
     quick, fast = "--quick" in argv, "--fast" in argv

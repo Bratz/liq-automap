@@ -35,6 +35,9 @@ PARAMS = {"lpad": {"width": INT, "fill": STR}, "split_part": {"index": INT}, "su
           "when": {"test": {"enum": list(rules.TESTS)}, "values": STR, "than": STR, "value": STR, "otherwise": STR}}
 UNSUPPORTED = "unsupported"
 CONDITION = re.compile(r"\b(if|when|unless|otherwise|else)\b", re.I)  # an instruction with one of these is not a constant
+# What the model was seen to do with the 58 instructions of bench/instructions.json, and is now refused:
+CALCULATION = re.compile(r"\b(plus|minus|times|multiplied|divided|subtract\w*|sum of)\b", re.I)  # "issue date plus one year" came back as a date rule
+NUMBERING = re.compile(r"\b(numbered|numbering|running number|digits)\b", re.I)                   # "prefix R, 16 digits, numbered from 1" came back as the constant R
 FOLLOWING = [r for r in rules.STEPS if r not in DETECTED]  # the rules the model may put after a rule: those it can fill in itself
 MAX_EXAMPLES = 5    # per table: each one lengthens the prompt the model reads for every instruction
 
@@ -138,10 +141,12 @@ def tidy(answer, line, rows, table, profile=None, coded=False):
     found in the target's own data (how it writes dates, its length, its case); coded: it has a code list."""
     rule, sources, params = answer["rule"], list(answer["sources"]), dict(answer["params"])
     date_format = (profile or {}).get("date_format") or planner.ISO
-    if rule == UNSUPPORTED:
+    if rule == UNSUPPORTED or CALCULATION.search(line):  # no rule calculates, whatever the model made of it
         return None
     if rule == "constant":
         value = str(params.get("value", "")).strip()
+        if NUMBERING.search(line):
+            raise ValueError("the instruction reads like a running number and the answer was a constant: set the rule by hand")
         if CONDITION.search(line):  # "3 when expired, otherwise 7" came back as the constant 3: wrong, and it runs without error
             return None
         if value in rows.columns:  # the model sometimes writes the column's name as the constant
@@ -152,7 +157,7 @@ def tidy(answer, line, rows, table, profile=None, coded=False):
             params = {"value": value}
     values = _values(rows, sources[0]) if sources else []
     if rule == "when":
-        params, sources = _condition(params, sources, line, values)
+        params, sources = _condition(params, sources, line, values, list(rows.columns))
     if rule == "date":
         found = rules.detect_date_format(values)
         if not found:
@@ -177,13 +182,13 @@ def tidy(answer, line, rows, table, profile=None, coded=False):
     return {"target": f"{table}.{answer['target']}", "rule": rule, "sources": sources, "params": params}
 
 
-def _condition(params, sources, line, values):
+def _condition(params, sources, line, values, columns=()):
     """A "when" answer held to the instruction: every value it writes or tests for is one the instruction
     names. The model fills every parameter because the schema asks for all; only those of its test are kept."""
     said, test = line.lower(), params.get("test")
     named = lambda v: str(v).strip() != "" and str(v).strip().lower() in said
     out = {"test": test, "value": str(params.get("value", "")).strip()}
-    if not named(out["value"]):
+    if not named(out["value"]) or out["value"] in columns:  # "RMRKS" came back as the value to write when RMRKS is blank
         raise ValueError("the value to write could not be read from the instruction")
     if test == "in":
         listed = [v.strip() for v in str(params.get("values", "")).split("|") if v.strip()]
@@ -199,6 +204,10 @@ def _condition(params, sources, line, values):
             out["format"] = found[0]
     other = sources[1] if len(sources) > 1 else None
     otherwise = str(params.get("otherwise", "")).strip()
+    if otherwise == out["value"]:  # "3 when expired, otherwise 7" came back as 7 either way
+        raise ValueError("the two values to choose between could not be read from the instruction")
+    if otherwise in columns:       # the column's name given as the value: the column is what is meant
+        other, otherwise = other or otherwise, ""
     if test == "same_as":
         if not other:
             raise ValueError("the column to compare with could not be read from the instruction")
@@ -252,7 +261,10 @@ def demo():
     assert cond({**full, "test": "blank", "otherwise": ""}, ("STATE", "AMT"))["params"] == {"test": "blank", "value": "3", "otherwise_column": "AMT"}
     assert cond({**full, "test": "gt", "than": "100000", "otherwise": ""}, ("ISSUE_DATE",), "3 when issued after 100000")["params"] == {"test": "gt", "value": "3", "than": "100000", "format": "DD-Mon-YYYY", "otherwise": ""}
     assert cond({**full, "test": "same_as"}, ("STATE", "AMT"))["params"] == {"test": "same_as", "value": "3", "same_as": "AMT", "otherwise": "7"}
-    for bad in ({**full, "value": "9"}, {**full, "values": "expired|closed"}, {**full, "otherwise": "8"}, {**full, "test": "gt", "than": "50"}):
+    assert cond({**full, "test": "blank", "otherwise": "STATE"})["params"] == {"test": "blank", "value": "3", "otherwise_column": "STATE"}   # a column named as the other value
+    assert go("date", ["ISSUE_DATE"], {}, "Expiry date is the issue date plus one year.") is None                                        # no rule calculates
+    for bad in ({**full, "value": "9"}, {**full, "values": "expired|closed"}, {**full, "otherwise": "8"}, {**full, "test": "gt", "than": "50"},
+                {**full, "otherwise": "3"}, {**full, "value": "STATE"}):
         try:
             cond(bad)
             raise AssertionError(bad)
@@ -263,7 +275,8 @@ def demo():
     assert chained["params"] == {"delimiter": "-", "index": 2, "then": '[{"rule": "lpad", "params": {"width": 8, "fill": "0"}}]'}
     said = messages(type("M", (), {"targets": ["TAB.T1"], "datatypes": {}})(), "TAB", rows, "", "x", [("Status is always 7.", {"target": "T1", "rule": "constant"})])[0]["content"]
     assert said.endswith('Examples for this table:\nInstruction: Status is always 7.\nAnswer: {"target": "T1", "rule": "constant"}')
-    for bad in (("constant", [], {"value": "}}}"}, "Status is always 7."), ("date", ["ACCOUNT_REF"], {}, "x")):
+    for bad in (("constant", [], {"value": "}}}"}, "Status is always 7."), ("date", ["ACCOUNT_REF"], {}, "x"),
+                ("constant", [], {"value": "R"}, "ROW_ID: prefix R, 16 digits, numbered from 1.")):
         try:
             go(*bad)
             raise AssertionError(bad)
