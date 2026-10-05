@@ -823,6 +823,60 @@ def saved(source_system: str):
             "code_values": _records(values[values.source_system == system][["code_name", "source_value", "target_value", "status"]])}
 
 
+@app.get("/api/v1/saved/specification")
+def specification(source_system: str):
+    """The mapping specification of one source system as an Excel workbook: what has been saved, with where
+    each decision stands. One row per column of every target table the system has mappings for, filled or
+    not; then the columns left out, the code values and the table choices. Read-only, like /saved."""
+    system = _system(source_system)
+    log, values, shapes = db.load_log(), db.load_value_log(), db.load_structures()
+    mine = log[log.source_system == system]
+    if mine.empty:
+        raise HTTPException(404, f"nothing has been saved for {system}")
+    mappers, names_ = get_mappers(), _target_names()[0]
+    by_target = {m.target: m for m in mine[mine.rule != SKIP].itertuples()}  # the last saved for a target stands
+    rows = []
+    for table in dict.fromkeys(t.split(".", 1)[0] for t in by_target):
+        mapper = mappers.get(table)
+        for target in (mapper.targets if mapper else [t for t in by_target if t.startswith(table + ".")]):
+            m = by_target.get(target)
+            rows.append({
+                "Target table": table, "Target column": target.split(".", 1)[1], "Logical name": names_.get(target, ""),
+                "Datatype": mapper.datatypes.get(target, "") if mapper else "", "Mandatory": "Y" if mapper and target in mapper.mandatory else "",
+                "Key": "Y" if mapper and target in mapper.keys else "", "Code list": mapper.code_of.get(target, "") if mapper else "",
+                "Source column(s)": ", ".join(m.sources) if m else "", "Rule": m.rule if m else "",
+                "How it is filled": rules.words(m.rule, list(m.sources), m.params) if m else "not mapped",
+                "Status": m.status if m else "", "Confidence when suggested": "" if m is None or pd.isna(m.confidence) else round(float(m.confidence), 2),
+                "Source file": m.source_file if m else ""})
+    left = mine[mine.rule == SKIP]
+    codes = values[values.source_system == system]
+    means = {(n, str(v)): d for m in mappers.values() for n, entries in m.codes.items() for v, d in entries.items()}
+    chosen = shapes[shapes.source_system == system]
+    sheets = {
+        "Mappings": pd.DataFrame(rows),
+        "Not migrated": pd.DataFrame({"Source column": [s[0] for s in left.sources], "Status": list(left.status), "Source file": list(left.source_file)}),
+        "Code values": pd.DataFrame({"Code list": list(codes.code_name), "Source value": list(codes.source_value), "Target code": list(codes.target_value),
+                                     "Meaning": [means.get((n, str(v)), "") for n, v in zip(codes.code_name, codes.target_value)], "Status": list(codes.status)}),
+        "Table choices": pd.DataFrame({"Target table": list(chosen.table_name),
+                                       "Rows": ["only rows where " + f["column"] + " is " + " or ".join(map(str, f["values"])) if f else "every row" for f in chosen["filter"]],
+                                       "Repeating group": ["one row for each of " + " | ".join(", ".join(m) for m in g["members"]) if g else "" for g in chosen["group"]],
+                                       "Status": list(chosen.status), "Source file": list(chosen.source_file)}),
+        "About": pd.DataFrame({"": ["Source system", "Written", "Mappings saved", "Approved", "Approved automatically", "Waiting for an admin", "Rejected", "Model"],
+                               " ": [system, time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), len(mine), int((mine.status == "approved").sum()),
+                                     int((mine.status == "auto_approved").sum()), int((mine.status == "pending").sum()), int((mine.status == "rejected").sum()), _run()]}),
+    }
+    book = io.BytesIO()
+    with pd.ExcelWriter(book, engine="openpyxl") as writer:
+        for name, frame in sheets.items():
+            frame.to_excel(writer, sheet_name=name, index=False)
+            for i, column in enumerate(frame.columns):  # wide enough to read without dragging
+                width = max([len(str(column)), *(len(str(v)) for v in frame[column].head(200))], default=8)
+                writer.sheets[name].column_dimensions[chr(65 + i)].width = min(max(width + 2, 10), 70)
+            writer.sheets[name].freeze_panes = "A2"
+    return Response(book.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="mapping_specification_{re.sub(r"[^A-Za-z0-9_-]+", "_", system)}.xlsx"'})
+
+
 @app.post("/api/v1/login")
 def login(req: Login):
     if not ADMIN_PASSWORD or not hmac.compare_digest(req.password.encode(), ADMIN_PASSWORD.encode()):

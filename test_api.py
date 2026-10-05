@@ -215,6 +215,17 @@ def test_save_review_and_retrain(monkeypatch):
     assert all("id" not in m for m in mine["mappings"]) and len(mine["code_values"]) == len(ODD)
     assert client.get("/api/v1/saved", params={"source_system": "NOBODY"}).json()["mappings"] == []
     assert client.get("/api/v1/saved", params={"source_system": " "}).status_code == 422
+    # the same as a mapping specification in Excel: every column of the table, filled or not, with its rule in words
+    book = client.get("/api/v1/saved/specification", params={"source_system": "SYS-A"})
+    assert book.status_code == 200 and "mapping_specification_SYS-A.xlsx" in book.headers["content-disposition"]
+    sheets = pd.read_excel(io.BytesIO(book.content), sheet_name=None, dtype=str, keep_default_na=False)
+    assert list(sheets) == ["Mappings", "Not migrated", "Code values", "Table choices", "About"]
+    spec = sheets["Mappings"].set_index("Target column")
+    assert len(spec) == len(main.get_mapper("loan").targets) and set(spec["Target table"]) == {"loan"}
+    assert spec.loc["booking_branch", "How it is filled"] == "booking_branch, in upper case" and spec.loc["booking_branch", "Status"] == "pending"
+    assert spec.loc["loan_id", "Status"] == "auto_approved" and spec.loc["loan_id", "Key"] == "Y" and spec.loc["status", "Code list"] == "d_LoanStatus"
+    assert len(sheets["Code values"]) == len(ODD) and sheets["Code values"]["Meaning"][0] == "Active" and sheets["Table choices"]["Rows"][0] == "every row"
+    assert client.get("/api/v1/saved/specification", params={"source_system": "NOBODY"}).status_code == 404
 
     # an auto-approved mapping is in effect at once for its own source system...
     assert _by_target()["loan.loan_id"]["basis"] == "approved earlier"

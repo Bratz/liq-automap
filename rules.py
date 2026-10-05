@@ -78,6 +78,35 @@ def _parse_number(value, thousands, decimal):
     return (value.replace(thousands, "") if thousands else value).replace(decimal, ".")
 
 
+_TESTS = {"in": "is one of", "blank": "is blank", "not_blank": "is not blank", "gt": "is above", "lt": "is below", "same_as": "equals"}
+
+
+def words(rule, sources, params=None):
+    """A rule in a sentence, for a document a person reads (the mapping specification)."""
+    p, source = params or {}, " + ".join(sources)
+    said = {
+        "copy": source, "trim": f"{source}, spaces trimmed", "upper": f"{source}, in upper case", "lower": f"{source}, in lower case",
+        "lpad": f"{source}, padded on the left to {p.get('width')} with {p.get('fill', '0')!r}",
+        "first_word": f"first word of {source}", "last_word": f"last word of {source}", "middle_words": f"words between the first and last of {source}",
+        "split_part": f"part {p.get('index')} of {source}, split on {p.get('delimiter', ',')!r}",
+        "substring": f"{p.get('length')} characters of {source} from character {p.get('start')}",
+        "join": f"{source}, joined with {p.get('separator', ' ')!r}",
+        "date": f"{source}, read as a date written {p.get('format', 'YYYY-MM-DD')}" + (f" and written {p['to']}" if p.get("to") else ""),
+        "number": f"{source}, read as a number written {p.get('style', '1234.56')}",
+        "constant": f"the value {str(p.get('value', ''))!r} on every row",
+        "sequence": f"a running number from {p.get('prefix', '')}{str(p.get('start', 1)).zfill(int(p.get('width', 1) or 1))}",
+        "skip": f"{source} is not migrated",
+    }.get(rule, f"{rule} of {source}")
+    if rule == "when":
+        test = p.get("test", "in")
+        what = {"in": " " + " or ".join(str(p.get("values", "")).split("|")), "gt": f" {p.get('than', '')}", "lt": f" {p.get('than', '')}", "same_as": f" {p.get('same_as', '')}"}.get(test, "")
+        said = f"{str(p.get('value', ''))!r} when {sources[0] if sources else ''} {_TESTS.get(test, test)}{what}, otherwise {p.get('otherwise_column') or repr(str(p.get('otherwise', '')))}"
+    try:
+        return said + "".join(f"; then {words(r, ['that'], q)}" for r, q in steps(p))
+    except ValueError:
+        return said
+
+
 def steps(params):
     """The rules that follow a rule, from its params: [(rule, params)]. ValueError if they cannot."""
     raw = (params or {}).get("then")
@@ -299,6 +328,9 @@ def demo():
             raise AssertionError(bad)
         except ValueError:
             pass
+    assert words("split_part", ["REF"], {"delimiter": "-", "index": 2, "then": '[{"rule": "lpad", "params": {"width": 5}}]'}) == "part 2 of REF, split on '-'; then that, padded on the left to 5 with '0'"
+    assert words("when", ["STATE"], {"test": "in", "values": "Expired|Lost", "value": "3", "otherwise": "7"}) == "'3' when STATE is one of Expired or Lost, otherwise '7'"
+    assert words("join", ["A", "B"], {"separator": ", "}) == "A + B, joined with ', '" and words("constant", [], {"value": "EUR"}) == "the value 'EUR' on every row"
     # a rule followed by others, each on the output of the one before; a misfit of any is a misfit
     out, misfit = apply("split_part", [S("LN - 42", "LN - 1234567", "nodash")], {"delimiter": "-", "index": 2, "then": '[{"rule": "lpad", "params": {"width": 5}}]'})
     assert out.tolist() == ["00042", "1234567", ""] and misfit.tolist() == [False, True, True]
