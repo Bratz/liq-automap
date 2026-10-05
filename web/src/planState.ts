@@ -18,6 +18,7 @@ export const APPROVED = "approved earlier"; // already approved for this source 
 export const ELSEWHERE = "approved for another source system"; // a hint, not a rule
 export const GENERATED = "generated"; // a running number where no source column fits: the reviewer sets its start
 export const DESCRIBED = "described"; // built by the language model from the reviewer's words: to be checked
+export const IMPORTED = "imported"; // brought in from a mapping specification: to be checked
 const DOUBT_SCORE = 0.3; // a described rule is questioned when the app's own matching scores its column under this for the target
 export const ONE_SIDED = [HEADER_ONLY, VALUES_ONLY];
 // Column suggestions: High from 0.8, Low below 0.6. Measured with bench.py (three seeds): on simulated
@@ -40,13 +41,14 @@ export type TableState = {
   plan: Plan;
   rows: Row[];
   codes: CodeColumn[] | null; // null = not asked for yet (or stale)
+  notes?: Record<string, string>; // target -> what the reviewer wants said about it; kept on save
 };
 /** Change one table's state. Always a function of the current state: answers from the server arrive late. */
 export type Update = (table: string, change: (s: TableState) => TableState) => void;
 
 export const edited = (r: Row) => !r.suggested || keyOf(r) !== keyOf(r.suggested);
 export const needsCheck = (r: Row) =>
-  !!r.error || r.misfits.count > 0 || r.basis === DESCRIBED || (!edited(r) && (["medium", "low"].includes(levelOf(r)) || [...ONE_SIDED, ELSEWHERE, GENERATED].includes(r.basis)));
+  !!r.error || r.misfits.count > 0 || r.basis === DESCRIBED || r.basis === IMPORTED || (!edited(r) && (["medium", "low"].includes(levelOf(r)) || [...ONE_SIDED, ELSEWHERE, GENERATED].includes(r.basis)));
 /** The colour of a line in the picture. */
 export const toneOf = (r: Row): Tone => {
   if (r.error) return "bad";
@@ -59,7 +61,7 @@ export const valuePairs = (s: TableState): ValuePair[] =>
   (s.codes ?? []).flatMap((c) => c.values.filter((v) => v.chosen).map((v) => ({ target: c.target, source_value: v.source_value, target_value: v.chosen })));
 export const valuesEdited = (s: TableState) => (s.codes ?? []).some((c) => c.values.some((v) => v.chosen !== (v.target_value ?? "")));
 /** The table's part of a request to the server. */
-export const jobOf = (s: TableState): TableJob => ({ table: s.table, ...s.structure, assignments: s.rows, value_mappings: valuePairs(s) });
+export const jobOf = (s: TableState): TableJob => ({ table: s.table, ...s.structure, assignments: s.rows, value_mappings: valuePairs(s), notes: s.notes ?? {} });
 
 /** The first member's column for any column of the table's repeating group; other columns as they are. */
 export function canonical(structure: Structure, source: string): string {
@@ -107,11 +109,11 @@ export function editor(file: File, s: TableState, update: Update, arity: (rule: 
       codes: null, // code values were suggested for the old assignments
       rows: cur.rows.some((r) => r.target === next.target) ? cur.rows.map((r) => (r.target === next.target ? next : r)) : [...cur.rows, next],
     }));
-    void refresh(next);
+    return refresh(next);
   };
   const used = new Set(s.rows.flatMap((r) => r.sources));
   const spare = () => (s.plan.sources.find((c) => !used.has(c.name)) ?? s.plan.sources[0]).name; // a column this table does not use yet
-  const edit = (r: Row, change: Partial<Assignment>) => put({ ...r, ...change, basis: r.basis === DESCRIBED ? "" : r.basis, error: undefined, checked: false });
+  const edit = (r: Row, change: Partial<Assignment>) => put({ ...r, ...change, basis: r.basis === DESCRIBED || r.basis === IMPORTED ? "" : r.basis, error: undefined, checked: false });
   // ticking changes no rule: nothing to ask the server, and the code values stand
   const tick = (targets: string[], on: boolean) => set((cur) => ({ ...cur, rows: cur.rows.map((r) => (targets.includes(r.target) ? { ...r, checked: on } : r)) }));
   const clear = (target: string) => set((cur) => ({ ...cur, codes: null, rows: cur.rows.filter((r) => r.target !== target) }));
@@ -119,6 +121,17 @@ export function editor(file: File, s: TableState, update: Update, arity: (rule: 
   return {
     edit,
     tick,
+    /** What the reviewer wants said about a target, filled or not; "" forgets it. Changes no rule. */
+    note: (target: string, text: string) => set((cur) => ({ ...cur, notes: { ...cur.notes, [target]: text } })),
+    /** Empty many targets at once. */
+    clearMany: (targets: string[]) => set((cur) => ({ ...cur, codes: null, rows: cur.rows.filter((r) => !targets.includes(r.target)) })),
+    /** Many targets back to what was suggested for them: filled as suggested, or empty where nothing was. */
+    reset: (targets: string[]) =>
+      set((cur) => ({
+        ...cur,
+        codes: null,
+        rows: [...cur.rows.filter((r) => !targets.includes(r.target)), ...cur.plan.assignments.filter((a) => targets.includes(a.target)).map((a) => ({ ...a, suggested: a }))],
+      })),
     clear,
     fill,
     spare,
@@ -129,8 +142,9 @@ export function editor(file: File, s: TableState, update: Update, arity: (rule: 
       edit(r, { rule, params: DEFAULT_PARAMS[rule] ?? {}, sources: arity(rule) === 0 ? [] : arity(rule) === 1 || rule === "when" ? from.slice(0, 1) : from });
     },
     setParam: (r: Row, name: string, value: string | number) => edit(r, { params: { ...r.params, [name]: value } }),
-    /** A rule built from the reviewer's words: it replaces what filled the target and is marked until it is changed. */
-    apply: (a: Assignment) => {
+    /** A rule built from the reviewer's words, or brought in from a specification (basis): it replaces what filled
+     *  the target and is marked until it is changed. */
+    apply: (a: Assignment, basis = DESCRIBED) => {
       const was = s.rows.find((r) => r.target === a.target)?.suggested;
       // the same rule the planner suggested: that suggestion stands, with its own confidence
       // a second opinion from the app's own matching (names and values): the column the words picked scores low for this target
@@ -138,7 +152,7 @@ export function editor(file: File, s: TableState, update: Update, arity: (rule: 
       const at = ranked.findIndex((c) => c.source === a.sources[0]);
       const note = at >= 0 && ranked[at].score < DOUBT_SCORE
         ? `${a.sources[0]} does not look like this target to the app's own matching (${pct(ranked[at].score)}): check the column` : "";
-      put(was && keyOf(was) === keyOf(a) ? { ...was, suggested: was } : { ...BLANK, ...a, basis: DESCRIBED, note, suggested: was });
+      return put(was && keyOf(was) === keyOf(a) ? { ...was, suggested: was } : { ...BLANK, ...a, basis, note, suggested: was });
     },
     fillSequence: (target: string) => put({ target, rule: "sequence", sources: [], params: DEFAULT_PARAMS.sequence, ...BLANK }),
     // nothing to ask the server until a value is typed, so the row starts out asking for one

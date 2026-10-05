@@ -1,11 +1,11 @@
-import { Download, GitBranch, Plus, Table2, Undo2, Wand2, X } from "lucide-react";
+import { Download, GitBranch, MessageSquare, Plus, Table2, Undo2, Wand2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import Describe from "./Describe";
 import { getRows, valueSuggestions } from "./api";
-import type { Params, RowsShown, RuleCatalogue, TableReport, TargetTable } from "./api";
+import type { Params, Ranked, RowsShown, RuleCatalogue, TableReport, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
 import {
-  DESCRIBED, edited, editor, ELSEWHERE, GENERATED, HEADER_ONLY, jobOf, LEVEL_LABEL, levelOf, needsCheck, pct, toneOf, valueLevel, VALUES_ONLY,
+  APPROVED, DESCRIBED, edited, editor, ELSEWHERE, GENERATED, HEADER_ONLY, IMPORTED, jobOf, LEVEL_LABEL, levelOf, needsCheck, pct, toneOf, valueLevel, VALUES_ONLY,
   type Level, type Row, type TableState, type Update,
 } from "./planState";
 import { DEFAULT_PARAMS, LABEL, MAX_STEPS, RULE_GROUPS, SHORT, TESTS, stepsOf, type Step } from "./ruleText";
@@ -41,8 +41,14 @@ export default function TableReview({ state, info, rules, file, system, update, 
   const [query, setQuery] = useState(""); // part of a target or source column's name
   const [unticked, setUnticked] = useState(false); // only the rules not yet ticked as checked
   const [expanded, setExpanded] = useState<Set<string>>(new Set()); // targets showing their full ranking
+  const [noting, setNoting] = useState<string | null>(null); // the target whose note is being written
 
   const { table, plan, rows, codes, structure } = state;
+  const notes = state.notes ?? {};
+  // what a score was made of, for the pairs the server says it of
+  const made = (c?: Ranked) =>
+    c?.votes == null ? "" : [`values ${pct(c.votes)}`, `name ${pct(c.name ?? 0)}`, c.labels ? `code labels ${pct(c.labels)}` : "",
+                             c.field != null ? `logical name ${pct(c.field)}` : "", c.table != null ? `table name ${pct(c.table)}` : ""].filter(Boolean).join(" · ");
   const column = (target: string) => target.slice(table.length + 1); // "loan.status" -> "status"
   const codeListOf = (target: string) => info.coded[target];
   const arity = (rule: string) => rules?.rules.find((r) => r.rule === rule)?.sources ?? 1; // null = any number (join)
@@ -80,6 +86,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
   const said = query.trim().toLowerCase();
   const named = (t: string) => !said || column(t).toLowerCase().includes(said) || (byTarget.get(t)?.sources ?? []).some((c) => c.toLowerCase().includes(said));
   const shownTargets = targets.filter((t) => (!onlyCheck || attention(t)) && named(t) && (!unticked || (byTarget.has(t) && !byTarget.get(t)!.checked)));
+  const shownFilled = shownTargets.filter((t) => byTarget.has(t));
   const ticked = rows.filter((r) => r.checked).length;
   const sure = rows.filter((r) => !r.checked && !r.error && r.confidence >= 0.8 && !attention(r.target)).map((r) => r.target);
   const toCheck = targets.filter((t) => byTarget.has(t) && attention(t)).length;
@@ -335,7 +342,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
     if (edited(r))
       return (
         <span className="inline-flex items-center gap-1.5">
-          <Badge tone={r.basis === DESCRIBED ? "warning" : "info"}>{r.basis === DESCRIBED ? "From your words" : "Changed"}</Badge>
+          <Badge tone={r.basis === DESCRIBED || r.basis === IMPORTED ? "warning" : "info"}>{r.basis === DESCRIBED ? "From your words" : r.basis === IMPORTED ? "Imported" : "Changed"}</Badge>
           <button type="button" className="rounded-sm p-1 text-neutral-400 hover:text-primary-900 dark:hover:text-neutral-50" aria-label={`Undo the change to ${column(r.target)}`} onClick={() => ed.undo(r)}>
             <Undo2 className="h-3.5 w-3.5" aria-hidden />
           </button>
@@ -346,6 +353,8 @@ export default function TableReview({ state, info, rules, file, system, update, 
       : r.basis === HEADER_ONLY ? "From the name alone" : r.basis === GENERATED ? "Generated: set where it starts" : "";
     // a score resting on one kind of evidence is not "High", whatever the number
     const check = why !== "" && (level === "high" || level === "medium");
+    // an approved rule or a generated number has no score to explain
+    const scored = r.sources.length === 1 && ![APPROVED, ELSEWHERE, GENERATED].includes(r.basis) ? made(plan.ranking[r.target]?.find((c) => c.source === r.sources[0])) : "";
     return (
       <>
         <Badge tone={check ? "warning" : LEVEL_TONE[level]} dot>
@@ -353,6 +362,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
           {level !== "approved" && <span className="font-normal opacity-80">{pct(r.confidence)}</span>}
         </Badge>
         {why && <div className="mt-1 text-caption text-warning-700 dark:text-warning-300">{why}</div>}
+        {scored && <div className="caption mt-1 whitespace-nowrap" title="What the score was made of">{scored}</div>}
       </>
     );
   };
@@ -365,7 +375,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
     return (
       <div className="flex flex-wrap items-center gap-1">
         {shown.map((c) => (
-          <button type="button" key={c.source} className={chip} title={`Fill ${column(target)} from ${c.source} instead`} onClick={() => ed.useSource(target, c.source)}>
+          <button type="button" key={c.source} className={chip} title={`Fill ${column(target)} from ${c.source} instead${made(c) ? ` (${made(c)})` : ""}`} onClick={() => ed.useSource(target, c.source)}>
             <span className="font-mono">{c.source}</span> <span className="text-neutral-400">{pct(c.score)}</span>
           </button>
         ))}
@@ -515,8 +525,16 @@ export default function TableReview({ state, info, rules, file, system, update, 
                       onClick={() => ed.tick(sure, true)}>
                 Tick the {sure.length} at 80% and above
               </button>
-              <button type="button" className={link} onClick={() => ed.tick(shownTargets.filter((t) => byTarget.has(t)), true)}>
+              <button type="button" className={link} onClick={() => ed.tick(shownFilled, true)}>
                 Tick those shown
+              </button>
+              <button type="button" className={link} title="The columns shown go back to what was suggested for them"
+                      onClick={() => window.confirm(`Put the ${shownTargets.length} columns shown back to what was suggested? Your changes to them are lost.`) && ed.reset(shownTargets)}>
+                Reset those shown
+              </button>
+              <button type="button" className={link} disabled={shownFilled.length === 0} title="The filled columns shown are emptied"
+                      onClick={() => window.confirm(`Empty the ${shownFilled.length} filled columns shown?`) && ed.clearMany(shownFilled)}>
+                Clear those shown
               </button>
               {ticked > 0 && (
                 <button type="button" className={link} onClick={() => ed.tick(rows.map((r) => r.target), false)}>
@@ -538,6 +556,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
                 {shownTargets.map((t) => {
                   const r = byTarget.get(t);
                   const name = (
+                    <>
                     <span className="inline-flex flex-wrap items-center gap-1.5">
                       {r && (
                         <input type="checkbox" aria-label={`${column(t)} is checked`} title="Tick when you have checked this rule" checked={!!r.checked}
@@ -547,7 +566,17 @@ export default function TableReview({ state, info, rules, file, system, update, 
                       {keys.has(t) && <Badge tone="accent">key</Badge>}
                       {mandatory.has(t) && !keys.has(t) && <Badge tone={r ? "neutral" : "error"}>required</Badge>}
                       {codeListOf(t) && <span className="caption" title={`Code list ${codeListOf(t)}`}>coded</span>}
+                      <button type="button" className={`rounded-sm p-1 hover:text-primary-900 dark:hover:text-neutral-50 ${notes[t] ? "text-accent-700 dark:text-accent-300" : "text-neutral-400"}`}
+                              aria-label={`Note on ${column(t)}`} aria-expanded={noting === t || !!notes[t]} title="A note for the admin and the specification"
+                              onClick={() => setNoting(noting === t ? null : t)}>
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden />
+                      </button>
                     </span>
+                    {(noting === t || notes[t]) && (
+                      <input type="text" className="control-sm mt-1 block w-full min-w-[11rem]" maxLength={500} placeholder="Note" aria-label={`The note on ${column(t)}`}
+                             value={notes[t] ?? ""} onChange={(e) => ed.note(t, e.target.value)} />
+                    )}
+                    </>
                   );
                   if (!r)
                     return (

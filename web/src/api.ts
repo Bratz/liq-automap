@@ -27,13 +27,16 @@ export type Plan = {
   unfilled: string[];
   mandatory_unfilled: string[];
   unused: string[];
-  ranking: Record<string, { source: string; score: number }[]>; // per target: every source column, best first
+  ranking: Record<string, Ranked[]>; // per target: every source column, best first
   sources: { name: string; sample: string }[]; // the columns the table's rules can read
   rows: number; // how many rows of the file feed the table
   offered: string[]; // the columns the suggestions were made from
   names_unavailable?: boolean; // logical names were to be compared and the service did not answer
   join?: Join | null;
 };
+// The best few of a ranking also say what the score was made of: the share of values voting for the target, how alike
+// the names are, how much of the column is labels of its code list, and the two logical-name terms (null = left out).
+export type Ranked = { source: string; score: number; votes?: number | null; name?: number | null; labels?: number | null; field?: number | null; table?: number | null };
 export type RuleCatalogue = {
   rules: { rule: string; family: string; sources: number | null; params: string[] }[];
   date_formats: string[];
@@ -49,7 +52,7 @@ export type Structure = { filter: RowFilter | null; group: Group | null; main?: 
 // the main rows that found no partner in it and the rows added because a row found several.
 export type Join = { main: string; files: Record<string, { path: string; no_partner: number; extra_rows: number }> };
 /** One target table's part of a request. */
-export type TableJob = Structure & { table: string; assignments: Assignment[]; value_mappings?: ValuePair[] };
+export type TableJob = Structure & { table: string; assignments: Assignment[]; value_mappings?: ValuePair[]; notes?: Record<string, string> };
 export type Numbered = { template: string; columns: Record<string, string> }; // "collateral # type" -> {1: name, 2: name}
 export type SuggestedTable = Structure & { table: string; suggested: boolean; basis: string; matched: number; own: string[] };
 export type Suggestion = {
@@ -85,6 +88,7 @@ export type ValueRow = { source_value: string; count: number; target_value: stri
 export type ColumnValues = { target: string; sources: string[]; code_name: string; distinct: number; too_many: boolean; values: ValueRow[] };
 export type ValuePair = { target: string; source_value: string; target_value: string };
 export type Mapping = Assignment & {
+  note: string; // what the reviewer wanted said about it
   id: number;
   source_system: string;
   source_file: string;
@@ -177,9 +181,25 @@ export const saveMappings = (file: File, jobs: TableJob[], table: string, source
 /** The file in the targets' shape: a CSV for one table, a zip of CSVs for several. */
 export const exportFile = async (file: File, jobs: TableJob[]) => (await request("/export", upload(file, { tables: tables(jobs) }))).blob();
 
-/** The mapping as generic ANSI SQL, one INSERT ... SELECT per table, reading from the named staging table. */
-export const sqlFile = async (file: File, jobs: TableJob[], sourceSystem: string, stagingTable: string) =>
-  (await request("/sql", upload(file, { tables: tables(jobs), source_system: sourceSystem, staging_table: stagingTable }))).blob();
+// The databases the SQL can be written for. Only the generic and the PostgreSQL forms are ever run (in tests); each file says so.
+export const DIALECTS: [string, string][] = [["ansi", "ANSI SQL"], ["postgresql", "PostgreSQL"], ["oracle", "Oracle (never run)"], ["db2", "DB2 LUW (never run)"]];
+/** The mapping as SQL, one INSERT ... SELECT per table, reading from the named staging table. */
+export const sqlFile = async (file: File, jobs: TableJob[], sourceSystem: string, stagingTable: string, dialect = "ansi") =>
+  (await request("/sql", upload(file, { tables: tables(jobs), source_system: sourceSystem, staging_table: stagingTable, dialect }))).blob();
+/** What happens to the file's rows under the mapping, as an Excel workbook: read, written, left out and why. */
+export const reconciliationFile = async (file: File, jobs: TableJob[], sourceSystem: string) =>
+  (await request("/reconciliation", upload(file, { tables: tables(jobs), source_system: sourceSystem }))).blob();
+
+// A mapping specification read for import: a row has a rule (read exactly, or a plain copy) or an instruction for the rule builder
+export type SpecRow = { table: string; column: string; sources: string[]; rule: string; params: Params; instruction: string; note: string };
+export type SpecRead = { own: boolean; headings: string[]; roles: Record<string, string>; rows: SpecRow[]; sheets: string[]; sheet: string };
+export const readSpecification = (file: File, roles?: Record<string, string>, sheet?: string) => {
+  const body = new FormData();
+  body.append("file", file);
+  if (roles) body.append("roles", JSON.stringify(roles));
+  if (sheet) body.append("sheet", sheet);
+  return call<SpecRead>("/specification/read", { method: "POST", body });
+};
 
 // Drafts: work in progress kept on the server, listed per source system and open to whoever names it
 export type DraftInfo = { id: number; source_system: string; files: string[]; size: number; updated_at: string };
@@ -197,6 +217,7 @@ export type SourceSystem = { source_system: string; mappings: number; code_value
 export type Saved = {
   source_system: string;
   mappings: (Assignment & { status: MappingStatus; confidence: number | null; source_file: string })[];
+  notes: Record<string, string>; // target column -> the reviewer's note
   structures: SavedStructure[];
   code_values: { code_name: string; source_value: string; target_value: string; status: Status }[];
 };
@@ -205,7 +226,18 @@ export const getSaved = (sourceSystem: string) => call<Saved>(`/saved?source_sys
 /** The mapping specification of a source system as an Excel workbook: what has been saved, with where each decision stands. */
 export const specificationFile = async (sourceSystem: string) => (await request(`/saved/specification?source_system=${encodeURIComponent(sourceSystem)}`)).blob();
 
+/** Everything for the ETL team in one zip, from approved mappings only: the specification, SQL per table, the code crosswalks. */
+export const packageFile = async (sourceSystem: string, dialect: string) =>
+  (await request(`/saved/package?source_system=${encodeURIComponent(sourceSystem)}&dialect=${dialect}`)).blob();
+
 // Admin
+export type ServiceStatus = {
+  model_run: string; trained: string; tables: number; columns: number; waiting: string[]; services: { name: string; state: string }[];
+  saving: boolean; source_systems: number; mappings: number; drafts: number;
+};
+export type Progress = { source_system: string; table: string; columns: number | null; mapped: number; approved: number; pending: number; rejected: number; mandatory_unfilled: string[] };
+export const getStatus = (token: string) => call<ServiceStatus>("/status", { headers: auth(token) });
+export const getProgress = (token: string) => call<Progress[]>("/progress", { headers: auth(token) });
 export const login = (password: string) => call<{ token: string }>("/login", json("POST", { password }));
 export const getMappings = (token: string) => call<Mapping[]>("/mappings", { headers: auth(token) });
 export const setStatusBulk = (token: string, ids: number[], status: Status) =>

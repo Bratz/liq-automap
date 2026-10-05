@@ -2,8 +2,10 @@ import { Download, FileSpreadsheet, Save, Search, Table2, Upload, Wand2, X } fro
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  check, deleteDraft, draftFile, exportFile, getDrafts, getPlan, keepDraft, openDraft, saveMappings, setMoreFiles, setSourceObject, sqlFile, startDraft, suggestTables,
+  check, deleteDraft, DIALECTS, draftFile, exportFile, getDrafts, getPlan, keepDraft, openDraft, reconciliationFile, saveMappings, setMoreFiles, setSourceObject, sqlFile,
+  startDraft, suggestTables,
 } from "./api";
+import ImportSpec from "./ImportSpec";
 import type { DraftInfo } from "./api";
 import type { Check, Group, Numbered, RuleCatalogue, Structure, Suggestion, TableJob, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
@@ -51,6 +53,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const [tab, setTab] = useState("overview"); // "overview" or a table
   const [open, setOpen] = useState<{ table: string; target: string } | null>(null);
   const [staging, setStaging] = useState(""); // the staging table the SQL reads from; blank = stg_<file>
+  const [dialect, setDialect] = useState("ansi"); // the database the SQL is written for
   const [status, setStatus] = useState<Status>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
   const [kept, setKept] = useState(""); // the choices as last saved or downloaded
@@ -103,9 +106,10 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const routes = new Set(all.flatMap((s) => (s.structure.filter ? [s.structure.filter.column] : []))); // columns that decide which rows feed a table
   const blocking = (s: TableState) => requiredOf(s).length + (reportOf(s.table)?.conflicts ?? 0) + blanksOf(s.table) + unfitOf(s.table);
 
-  const choiceKey = JSON.stringify([skipped, all.map((s) => [s.table, s.structure, s.rows.map(keyOf).sort(), valuePairs(s)])]);
+  const choiceKey = JSON.stringify([skipped, all.map((s) => [s.table, s.structure, s.rows.map(keyOf).sort(), valuePairs(s), s.notes ?? {}])]);
   const skipEdited = !!found && JSON.stringify([...skipped].sort()) !== JSON.stringify([...found.not_migrated].sort());
-  const dirty = !!states && (skipEdited || all.some((s) => s.rows.some(edited) || valuesEdited(s))) && choiceKey !== kept; // edits neither saved nor downloaded
+  const noted = (s: TableState) => Object.values(s.notes ?? {}).some(Boolean);
+  const dirty = !!states && (skipEdited || all.some((s) => s.rows.some(edited) || valuesEdited(s) || noted(s))) && choiceKey !== kept; // edits neither saved nor downloaded
 
   useEffect(() => {
     if (!dirty) return;
@@ -115,7 +119,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   }, [dirty]);
 
   // After every change, ask the server what the tables now produce: rows written, keys that disagree.
-  const jobsKey = JSON.stringify(jobs);
+  const jobsKey = JSON.stringify(jobs.map(({ notes: _, ...j }) => j)); // a note changes nothing the tables produce
   useEffect(() => {
     setReport(null);
     if (!file || !states || broken > 0 || filled === 0) return;
@@ -132,7 +136,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   }, [jobsKey, file]);
 
   // ---- drafts: the work is kept on the server as it goes, and can be gone on with after a reload or elsewhere ----
-  const snapshot = states ? JSON.stringify({ found, picked, states, skipped, tab, staging }) : "";
+  const snapshot = states ? JSON.stringify({ found, picked, states, skipped, tab, staging, dialect }) : "";
   useEffect(() => {
     if (!writes || !file || !snapshot) return;
     const timer = setTimeout(() => {
@@ -151,7 +155,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     run(async () => {
       const got = await openDraft(d.id);
       const files = await Promise.all(got.files.map((name, n) => draftFile(d.id, n, name)));
-      const kept = JSON.parse(got.state) as { found: Suggestion; picked: Record<string, Structure>; states: TableState[]; skipped: string[]; tab: string; staging: string };
+      const kept = JSON.parse(got.state) as { found: Suggestion; picked: Record<string, Structure>; states: TableState[]; skipped: string[]; tab: string; staging: string; dialect?: string };
       setMoreFiles(files.slice(1));
       setSourceObject(kept.found.source_object);
       setFile(files[0]);
@@ -163,6 +167,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
       setSkipped(kept.skipped);
       setTab(kept.tab);
       setStaging(kept.staging);
+      setDialect(kept.dialect ?? "ansi");
       setDraft(d.id);
       return `Going on with the draft of ${got.files.join(" + ")}, as it was left.`;
     });
@@ -342,8 +347,19 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const downloadSql = (which: TableJob[]) =>
     run(async () => {
       const name = `${which.length > 1 ? "mapping" : which[0].table}_from_${base}.sql`;
-      hand(await sqlFile(file!, which, system.trim(), stagingTable), name);
-      return `Downloaded ${name}, reading from ${stagingTable}. It has not been run anywhere.`;
+      hand(await sqlFile(file!, which, system.trim(), stagingTable, dialect), name);
+      return `Downloaded ${name}, reading from ${stagingTable}. It has not been run against your database.`;
+    });
+  const downloadReconciliation = () =>
+    run(async () => {
+      const name = `reconciliation_${base}.xlsx`;
+      const blob = await reconciliationFile(file!, jobs, system.trim());
+      const a = document.createElement("a"); // not a download of the choices: it does not count as keeping them
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      return `Downloaded ${name}: the rows read, written and left out, per table and column.`;
     });
 
   // ---- the side rail: the file, and the tables it feeds ----
@@ -631,6 +647,11 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
                   <span className="font-mono">{c}</span> not migrated
                 </button>
               ))}
+              {loose.size > 1 && (
+                <button type="button" className={cn(chip, "ml-2 bg-surface-card font-medium")} onClick={() => setSkipped((now) => [...now, ...loose])}>
+                  Leave all {loose.size} out
+                </button>
+              )}
             </Alert>
           )}
           {states.some((s) => s.plan.names_unavailable) && (
@@ -664,6 +685,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
               it alone filled. The choice is saved, and once an admin approves it the column is left out of this source system's next file.
             </Help>
           </div>
+          <ImportSpec file={file} states={all} info={info} update={update} arity={arity} busy={busy} run={run} />
           {all.length > 1 && (
             <div role="tablist" aria-label="Target tables" className="mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-edge">
               {tabButton("overview", "Overview")}
@@ -780,8 +802,14 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
                 <span className="hidden xl:inline">Staging table</span>
                 <input type="text" className="control-sm w-40 font-mono text-caption" aria-label="Staging table the SQL reads from" maxLength={120} value={staging} placeholder={stagingTable} onChange={(e) => setStaging(e.target.value)} />
               </label>
+              <select className="control-sm w-auto" aria-label="The database the SQL is written for" value={dialect} onChange={(e) => setDialect(e.target.value)}>
+                {DIALECTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
               <Button size="sm" icon={<Download className="h-4 w-4" aria-hidden />} onClick={() => downloadSql(jobs)} disabled={busy || broken > 0 || filled === 0}>
                 SQL
+              </Button>
+              <Button size="sm" variant="ghost" title="Rows read, written and left out, per table and column (Excel)" onClick={downloadReconciliation} disabled={busy || broken > 0 || filled === 0}>
+                Reconciliation
               </Button>
               <Button size="sm" icon={<Download className="h-4 w-4" aria-hidden />} onClick={() => download(jobs)} disabled={busy || broken > 0 || filled === 0 || conflicts.length > 0}>
                 {all.length > 1 ? "Files (zip)" : "Mapped file"}

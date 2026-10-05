@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Download } from "lucide-react";
-import { getSaved, getSourceSystems, specificationFile } from "./api";
+import { DIALECTS, getSaved, getSourceSystems, packageFile, specificationFile } from "./api";
 import type { MappingStatus, Saved as SavedData, SourceSystem } from "./api";
 import { describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, type Tone } from "./ui";
@@ -25,6 +25,15 @@ export default function Saved({ visible }: { visible: boolean }) {
   const [system, setSystem] = useState("");
   const [data, setData] = useState<SavedData | null>(null);
   const [error, setError] = useState("");
+  const [dialect, setDialect] = useState("ansi"); // the database the package's SQL is written for
+  const slug = system.replace(/[^A-Za-z0-9_-]+/g, "_");
+  const hand = (name: string) => (blob: Blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
 
   useEffect(() => {
     if (!visible) return;
@@ -56,17 +65,16 @@ export default function Saved({ visible }: { visible: boolean }) {
         <span className="flex-1" />
         <Button size="sm" variant="outline" disabled={!data || data.mappings.length === 0} icon={<Download className="h-4 w-4" aria-hidden />}
                 title="Every column of the tables this system fills, with its source, its rule in words and where the decision stands; the columns left out, the code values and the table choices"
-                onClick={() =>
-                  specificationFile(system)
-                    .then((blob) => {
-                      const a = document.createElement("a");
-                      a.href = URL.createObjectURL(blob);
-                      a.download = `mapping_specification_${system.replace(/[^A-Za-z0-9_-]+/g, "_")}.xlsx`;
-                      a.click();
-                      URL.revokeObjectURL(a.href);
-                    })
-                    .catch((e: Error) => setError(e.message))}>
+                onClick={() => { setError(""); specificationFile(system).then(hand(`mapping_specification_${slug}.xlsx`)).catch((e: Error) => setError(e.message)); }}>
           Specification (Excel)
+        </Button>
+        <select className="control-sm w-auto" aria-label="The database the package's SQL is written for" value={dialect} onChange={(e) => setDialect(e.target.value)}>
+          {DIALECTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <Button size="sm" variant="outline" disabled={!data || count("approved") + count("auto_approved") === 0} icon={<Download className="h-4 w-4" aria-hidden />}
+                title="For the ETL team, from approved mappings only: the specification, the SQL of each table, the code crosswalks and a note of what is in it"
+                onClick={() => { setError(""); packageFile(system, dialect).then(hand(`mapping_package_${slug}.zip`)).catch((e: Error) => setError(e.message)); }}>
+          Package (zip)
         </Button>
       </div>
 
@@ -91,7 +99,10 @@ export default function Saved({ visible }: { visible: boolean }) {
                 {data.mappings.map((m, i) => (
                   <tr key={i}>
                     <td data-label="Target column" className="ident font-medium">{m.target}</td>
-                    <td data-label="Filled by">{describe(m)}</td>
+                    <td data-label="Filled by">
+                      {describe(m)}
+                      {data.notes?.[m.target] && <div className="caption mt-0.5">Note: {data.notes[m.target]}</div>}
+                    </td>
                     <td data-label="Status"><StatusBadge status={m.status} /></td>
                     <td data-label="Confidence" className="tabular-nums">{m.confidence == null ? "changed by user" : `${Math.round(m.confidence * 100)}%`}</td>
                     <td data-label="From file" className="caption">{m.source_file}</td>

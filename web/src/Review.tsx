@@ -1,10 +1,11 @@
 import { Download, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getRuleExamples, getTargets, keepDictionary,
+  addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getRuleExamples, getTargets, keepDictionary,
   readDictionary, readTargetDictionary, setDemoTables, uploadTarget, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
+import type { Progress, ServiceStatus } from "./api";
 import type { Changes, Dictionary, DictionaryRead, DictionaryRow, DraftInfo, GlossaryEntry, TargetRead, Targets, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { LABEL as RULE_LABEL, describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
@@ -466,6 +467,88 @@ function TargetTables({ found, busy, onRead, onAdd, onDelete, onDemo, onRetrain 
 }
 
 // Drafts: work in progress reviewers left on the server, with the files they uploaded. They stay until deleted.
+/** What the service runs on, and how far along each source system is. */
+function StatusView({ status, progress }: { status: ServiceStatus; progress: Progress[] }) {
+  const label = "w-56 font-medium";
+  return (
+    <>
+      <section className="card-base">
+        <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+          <h2 className="section-title">Model and services</h2>
+          <span className="caption">As of when this page was opened.</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="data">
+            <tbody>
+              <tr>
+                <td className={label}>Model in use</td>
+                <td>Trained {status.trained || "at an unknown time"} on {status.tables} tables, {status.columns} columns <span className="caption ml-2 font-mono">{status.model_run}</span></td>
+              </tr>
+              <tr>
+                <td className={label}>Waiting for a retrain</td>
+                <td>{status.waiting.length ? status.waiting.join(", ") : "nothing"}</td>
+              </tr>
+              {status.services.map((s) => (
+                <tr key={s.name}>
+                  <td className={label}>{s.name}</td>
+                  <td><Badge tone={s.state === "answers" ? "success" : s.state === "not set up" ? "neutral" : "error"} dot>{s.state}</Badge></td>
+                </tr>
+              ))}
+              <tr>
+                <td className={label}>Saving on the mapping page</td>
+                <td>{status.saving ? "on" : "off"}</td>
+              </tr>
+              <tr>
+                <td className={label}>Kept</td>
+                <td>{status.mappings} mappings of {status.source_systems} source systems, {status.drafts} drafts</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="card-base">
+        <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+          <h2 className="section-title">Progress</h2>
+          <Help label="About progress">
+            Per source system and target table, from what has been saved: the last rule saved for a column stands, and a rejected one
+            does not count as mapped. Columns nobody has saved a rule for are simply not mapped yet.
+          </Help>
+        </div>
+        {progress.length === 0 ? (
+          <p className="caption px-4 py-6">Nothing has been saved yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th scope="col">Source system</th><th scope="col">Target table</th><th scope="col">Mapped</th><th scope="col">Approved</th>
+                  <th scope="col">Waiting</th><th scope="col">Rejected</th><th scope="col">Mandatory, not filled</th>
+                </tr>
+              </thead>
+              <tbody>
+                {progress.map((p) => (
+                  <tr key={p.source_system + " " + p.table} className={p.mandatory_unfilled.length ? "attention" : undefined}>
+                    <td data-label="Source system">{p.source_system}</td>
+                    <td data-label="Target table" className="ident font-medium">{p.table}</td>
+                    <td data-label="Mapped" className="tabular-nums">
+                      {p.mapped} <span className="caption">of {p.columns ?? "?"}</span>
+                      {p.columns ? <progress className="ml-2 h-1.5 w-20 align-middle" max={p.columns} value={p.mapped} aria-label={`${p.mapped} of ${p.columns} columns mapped`} /> : null}
+                    </td>
+                    <td data-label="Approved" className="tabular-nums">{p.approved}</td>
+                    <td data-label="Waiting" className="tabular-nums">{p.pending}</td>
+                    <td data-label="Rejected" className="tabular-nums">{p.rejected}</td>
+                    <td data-label="Mandatory, not filled" className="font-mono text-caption">{p.mandatory_unfilled.join(", ") || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
 function Drafts({ found, busy, onDelete }: { found: DraftInfo[]; busy: boolean; onDelete: (id: number) => void }) {
   return (
     <section className="card-base">
@@ -1014,9 +1097,11 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [targets, setTargets] = useState<Targets | null>(null);
   const [drafts, setDrafts] = useState<DraftInfo[]>([]);
+  const [status, setStatus] = useState<ServiceStatus | null>(null);
+  const [progress, setProgress] = useState<Progress[]>([]);
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"review" | "changes" | "settings">("review");
+  const [tab, setTab] = useState<"review" | "changes" | "status" | "settings">("review");
   const [system, setSystem] = useState(""); // "" = every source system
 
   const fail = (e: unknown) => {
@@ -1039,6 +1124,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     getChanges(token).then(setChanges).catch(fail);
     getTargets(token).then(setTargets).catch(fail);
     getAllDrafts(token).then(setDrafts).catch(fail);
+    getStatus(token).then(setStatus).catch(fail);
+    getProgress(token).then(setProgress).catch(fail);
   };
   useEffect(() => {
     if (token && visible) load();
@@ -1158,6 +1245,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           options={[
             { value: "review", label: <>To review <span className="tabular-nums opacity-60">{pending}</span></> },
             { value: "changes", label: "Suggestions kept" },
+            { value: "status", label: "Status and progress" },
             { value: "settings", label: "Settings" },
           ]}
         />
@@ -1190,7 +1278,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         columns={[
           { label: "Source system", cell: (m) => m.source_system, sub: (m) => m.source_file },
           { label: "Target column", cell: (m) => m.target, strong: true },
-          { label: "Filled by", cell: (m) => describe(m) },
+          { label: "Filled by", cell: (m) => describe(m), sub: (m) => (m.note ? `Note: ${m.note}` : "") },
           { label: "Confidence", cell: (m) => (m.confidence == null ? "—" : pct(m.confidence)), sub: why },
         ]}
         describe={(m) => `${m.source_system} ${m.target} from ${describe(m)}`}
@@ -1241,6 +1329,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         </>
       )}
       {tab === "changes" && changes && <ChangesView data={changes} />}
+      {tab === "status" && status && <StatusView status={status} progress={progress} />}
       {tab === "settings" && (
         <>
       {targets && (
