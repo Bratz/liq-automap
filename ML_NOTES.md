@@ -1,0 +1,674 @@
+# LIQ column automapper: notes for ML analysts
+
+What the application learns, how it scores, how it was measured, and where the code review found the
+method weak. Written from the code at commit `3161e8a`. Constants are quoted with the file that holds them.
+
+## 1. The task
+
+Schema matching with instances: for a source file (CSV, header row, up to 5 MB) and a target table,
+give each target column the source column(s) that fill it, the rule that turns one into the other,
+and a confidence. A person reviews every suggestion; approved ones are stored and used again.
+
+There is one model per target table (`article_model.fit_tables`). Which tables a file feeds is decided
+from names only (`structure.suggest`), because a per-table classifier always answers with one of its
+own columns and so cannot say "this column belongs to no table here".
+
+## 2. The signals
+
+| Signal | Where | Trained? | What it measures |
+|---|---|---|---|
+| Value network | `article_model.CharModel` | yes, per table | which target column a single value looks like |
+| Name matcher | `automap.header_similarity` | no | how alike a source header and a known name of a target are, by spelling |
+| Code-list evidence | `codemap.coverage` | no | share of a column's values that are labels of a target's code list |
+| Field term | `names.alike` | pretrained embedding | how alike the two columns' logical names are, by meaning |
+| Table term | `names.table_terms` | pretrained embedding | how alike the source object's and the target table's logical names are |
+| Reviewer decisions | `automap.suggest`, `planner.plan` | stored | approved / rejected pairs per source system |
+
+### Value network
+- Input: the value lower-cased, each character as its code point, padded with -1 to the longest
+  training value, standard-scaled per position. No embedding layer, no n-grams.
+- Network: Dense 256 (ReLU), Dropout 0.2, Dense 128 (ReLU), softmax over the table's columns.
+  Adam, sparse categorical cross-entropy, 30 epochs, batch 256, seed 0.
+- Training rows: up to 500 values per target column (`TRAIN_VALUES`), plus up to 500 values for each
+  approved mapping, produced by applying the approved rule to the stored upload (`db.approved_samples`).
+- Use: up to 300 values of a source column (`PREDICT_VALUES`) are classified; the column's vote for a
+  target is the **share of values whose argmax is that target**, not the mean probability.
+- A fifth of the values is held back; `accuracy` is per single value on that fifth.
+
+### Name matcher
+Both names are normalised (camelCase split, lower case, non-alphanumerics to spaces), short forms are
+written out from the glossary, letters are parted from digits, then words are compared pairwise and
+averaged in both directions. Two words match at:
+- 1.0 when equal;
+- 0.5 to 1.0 when one abbreviates the other (same first letter, letters in order; more for a prefix);
+- 0.9 when they have the same Metaphone code (`SOUNDS_ALIKE`);
+- 0.8 x ratio when `SequenceMatcher` ratio is at least 0.75;
+- 0 otherwise. Synonyms score 0.
+
+A name written without separators is also tried as one abbreviation of the other, at 0.8 (`GLUED`).
+A target's known names are its column name, its logical name, and every source header approved for it.
+The glossary (`glossary.csv`) is mined from the data dictionaries by `glossary.py` and can be edited
+by an admin.
+
+### Code-list evidence
+For a target with a code list, the share of the source column's values that match a code description
+(exact, a word of it, its initials, a prefix, or a near-identical spelling; at least 0.7). Numbers never count. Columns with more
+than 50 distinct values are not treated as coded.
+
+### Logical-name terms
+Embeddings from bge-small (Q8 GGUF, a llama.cpp container). Cosine similarity is centred on the mean
+over the candidates of that source name and clipped to 0..1, because short texts have a high cosine
+even when unrelated. A pair with a name missing on either side leaves the term out.
+
+## 3. How the score is put together
+
+For source column *c* and target *t* (`ArticleMapper.match`):
+
+```
+evidence = (1 - labels_max) * votes[t] + labels[t]
+w        = 0.9 * max over targets of name[c, .]            (W_HEADER)
+base     = (1 - w) * evidence + w * name[t]
+score    = (base + 0.2 * field + 0.2 * table) / (1 + weights of the terms present)
+```
+
+The header weight is not fixed: a header that clearly names some target takes up to 90% of the score,
+a cryptic header takes almost none and the values decide.
+
+A suggestion carries a **basis**: `header only` (evidence below 0.1), `values only` (name below 0.3
+and code evidence below 0.5), otherwise `model`. One-sided suggestions are never approved automatically.
+
+## 4. From scores to a plan (`planner.plan`)
+
+In order: rules approved for this source system; numbered sibling columns joined; a column split when
+its pieces fit different targets better than the whole fits one (bars 0.4 / 0.2, margin 0.05); a
+mandatory running-number target generated when no column scores 0.5 for it; then a greedy one-to-one
+assignment, best pair first. In the greedy step:
+- a pair whose name similarity is at least 0.9 is placed before any pair resting on values (`NAME_FIRST`);
+- between targets of the same name similarity and datatype, the mandatory one is taken first;
+- a pair scoring under 0.3 is not placed (`PLACE_FROM`); the column is left for the reviewer.
+
+Dates and numbers are read into the target's style before scoring, and a copy becomes a reformat
+where the source writes dates, numbers, case or padding differently (`planner.profile`).
+
+The assignment is greedy, not optimal (no Hungarian step).
+
+### Parts that are rules, not models
+- **Which tables a file feeds** (`structure.suggest`): from header similarity only. A table is suggested
+  when two columns name two of its columns better than any other table's (0.6, and 0.1 clear of the
+  rest), when a record-type column's values name it (0.75), or when its logical name is the closest to
+  the source object's (table term 0.5 or more) and one column matches.
+- **Code values** (`codemap.suggest_values`): a source label is matched to a target code's description
+  at fixed scores (1.0 exact, 0.95 a word, 0.85 initials, 0.8 a prefix, else spelling ratio; nothing
+  under 0.7, nothing on a tie). Numbers get a suggestion only from an approved crosswalk, or 0.5 when
+  the number is itself a target code.
+- **Checks** (`structure.build`): one row per key; identical rows collapsed; rows that share a key but
+  differ, unfilled mandatory targets and blank mandatory values block saving.
+- **SQL** (`sqlgen.statement`): each rule has a fixed SQL form with a cast to the declared datatype;
+  code values become `CASE LOWER(TRIM(..))`. Values that are neither translated nor valid codes are
+  listed in the script as a warning.
+
+## 5. Confidence levels and automatic approval
+
+| Line | Value | Where | Set from |
+|---|---|---|---|
+| Not placed below | 0.3 | `planner.PLACE_FROM` | 81 columns the app did not place at 70%: wrong ones scored 0.17 or less, right ones 0.44 or more |
+| Low below | 0.6 | `web/src/planState.ts` | 315 simulated columns on the demo schema |
+| High from | 0.8 | `web/src/planState.ts` | one file with abbreviated headers |
+| Approved for another system | 0.7 | `automap.ELSEWHERE_CONFIDENCE` | hand-set |
+| Automatic approval from | 0.8 per table, admin can change | `db.DEFAULT_THRESHOLD` | same as High |
+
+A suggestion is approved on save only when the reviewer left it unchanged, it reaches the table's
+threshold, and it rests on both header and values. `article_model.confidence_table` prints the
+rejection curve (share right by confidence band) on simulated sources.
+
+The score is not a calibrated probability.
+
+## 6. The feedback loop
+
+Approved and automatically approved mappings (`LIVE`) do three things:
+1. for the same source system, the pair is used outright at confidence 1.0;
+2. for another source system, it is offered at 0.7 unless the model is surer of something else;
+3. at the next retrain, the mapped values join the target's training rows, and for a plain copy the
+   source header joins the target's known names.
+
+Rejected pairs are never suggested again for that source system. Logical names and the glossary are
+read at training: an edit counts after a retrain.
+
+## 7. The rule builder (`describe.py`)
+
+A reviewer writes one instruction per line; Qwen2.5-Coder 7B (Q4_K_M, llama.cpp, temperature 0)
+answers with `{target, rule, sources, params}` under a JSON schema whose enums are the table's
+columns, the file's columns and the rule catalogue. The prompt holds the rule list, the table's
+specification text, sample values and an optional domain sentence; no worked examples.
+
+The answer is not trusted as it stands (`tidy`): a constant must appear in the instruction; a
+constant that is a column name becomes a copy; an instruction with conditional words is answered
+"unsupported"; date format, number style and delimiter come from the detectors in `rules.py`, not
+from the model. The page marks a described rule for checking, and questions it when the app's own
+score for that column and target is under 0.3.
+
+## 8. What was measured
+
+| Set | What | Result |
+|---|---|---|
+| Simulated sources, 12 tables, 414 columns | planner, columns placed right | 409 (403 before `NAME_FIRST`) |
+| Demo schema, 315 simulated columns | top suggestion right by confidence | 100% at 0.6 and above, 73% below |
+| NameGuess, 9,218 abbreviated names | name paired with its own logical name | 77.0% to 92.9% with digit split and glued abbreviation |
+| SchemaNet bank1-bank2, names only | name matcher F1 | 0.62 strict, 0.80 counting foreign keys (COMA 0.74, LLMatch 0.85 as published) |
+| SchemaNet bank1-bank2, 17 columns | with logical-name terms | 12 to 15 right |
+| BaNCS document file, 17 columns | with logical-name terms | 16 either way; wrong placements at 70% or more: 2 to 1 |
+| SchemaNet imdb-sakila, 16 columns | with logical-name terms | 3 either way |
+| Magneto (default settings) against the app's raw ranking | first place right on simulated (414) / facility file (14) / BaNCS file (17) | Magneto 408 / 10 / 12, app 411 / 13 / 16 |
+| Rule builder, 50 instructions, live server | usable rules | 38 without examples, 45 with nine examples |
+| Rule builder, 35 rule-only cases | by model | 1.5B 16, Phi-4-mini 22, 7B 31 |
+
+The 411 in the Magneto row is the matcher's first place over three runs, before the planner; the 409 in
+the first row is what the planner places. They are different measures and should not be compared.
+
+`simulate` fits on half of each table's rows and disguises the other half: headers renamed by one of
+four rules (vowels dropped, camelCase, `src_` prefix, four-letter truncation), values upper-cased or
+dates rewritten, one column in eight hidden from training as a true no-match.
+
+## 9. Review findings
+
+Ordered by how much they should change what an analyst believes about the numbers.
+
+1. **The simulated benchmark favours the name matcher.** The four header disguises are the kinds of
+   abbreviation the matcher is built to undo, and no synonym is ever generated. Values come from the
+   same table as the training rows. 409 of 414 is an upper bound; the real files (16 of 17, 12 to 15
+   of 17) are the more honest figures, and they are small.
+2. **Most figures cannot be reproduced from the repository.** `article_model.evaluate` and
+   `confidence_table` are in the repo; the planner benchmark, the NameGuess, SchemaNet, Magneto and
+   rule-builder runs were scripts outside it. `evaluate` also runs without logical names, mandatory
+   flags and the planner, so it does not measure what the live site does.
+3. **The levels were set before the scoring changed.** 0.6 and 0.8 come from the demo schema and one
+   file, before the Metaphone, glued-abbreviation and logical-name changes. The logical-name terms
+   divide a score by up to 1.4, so a pair that used to reach 0.8 may not now.
+4. **Targets without a logical name are favoured over named ones.** Within one source column, a target
+   with a missing name keeps `base`; a named target gets `(base + 0.2 * field) / 1.2`, which is lower
+   whenever `field < base`. The two are ranked against each other on different scales.
+5. **The score depends on whether the embedding server answers.** `names.alike` returns None on any
+   error and the terms are dropped without a word. The same file can score differently on two
+   requests; only `/health` says whether the server is configured, not whether it answered.
+6. **The glossary is in-sample for the BaNCS file.** It is mined from the dictionaries that describe
+   that file and its target table. A new source system starts without that advantage.
+7. **Automatic approvals train the model on its own answers.** Nobody has looked at an
+   `auto_approved` mapping when it enters retraining. The guards (0.8, both kinds of evidence,
+   unchanged suggestion) limit this; nothing measures drift.
+8. **Class balance is not controlled.** A sparse target column contributes fewer than 500 values; each
+   approved mapping adds up to 500 more to its target, with no cap when several uploads are approved
+   for the same target.
+9. **The value encoding is weak by design.** Code points as scaled numbers put `a` next to `b` and make
+   every position its own feature: the same text shifted by one character is a different input. The
+   width is the longest training value, so one long free-text value widens that table's input. It
+   works here because the header leads and the vote only breaks ties between unlike columns; it cannot
+   tell lookalike columns apart (two dates, two amounts).
+10. **A vote is a share of argmaxes.** Near-ties between two targets are counted as full votes for one.
+    The held-out accuracy is per value on a random split of the same columns; it says nothing about
+    column-level accuracy on a new source, is not used for any decision, and is not shown anywhere
+    but the self-check.
+11. **Logical names count twice.** A target's logical name is one of its known names for the spelling
+    matcher and is also embedded for the field term. Both apply only when the source has a dictionary;
+    without one the spelling match is the only use, so this is the least of the findings.
+12. **All weights and lines are hand-set on small sets.** 0.9, 0.2, 0.2, 0.3, 0.6, 0.8 were each
+    picked from a few values tried on 14 to 414 columns, mostly one seed, no intervals; 0.5 (generate a
+    running number) and 0.7 (approved elsewhere) were not measured at all. The code says so for the logical-name
+    weights: "enough to pick weights that do no harm, not to call them right".
+13. **The rule builder offers wrong rules.** Without examples, 38 of 50 usable and 4 wrong rules were
+    offered as if right; the automated test uses a stub in place of the model.
+14. **No record of which model scored what.** A retrain overwrites the saved models; a stored mapping
+    keeps its confidence but not the model, glossary or names it was scored with.
+
+## 10. What would settle the open points
+
+- The benchmark scripts in the repository, run in the test workflow, with disguises that do not come
+  from the matcher's author, and results split by disguise kind.
+- The rejection curve re-run with today's scoring, to reset 0.6 / 0.8 and the default threshold.
+- The glossary mined without the BaNCS dictionary, and the BaNCS file scored again.
+- A flag in the response when the logical-name terms were left out.
+- An id of the training run stored with each mapping.
+
+Decided on 2026-10-04, not built:
+- Finding 4: a target without a logical name counts as zero for the field term, where the source
+  column has one. To be measured on the three sets before it is kept.
+- Finding 7: retraining learns from admin-approved mappings only; automatic approvals still apply as rules.
+- Finding 9: cap the input width; try a character n-gram classifier on the bench, replace only on a yes.
+- Finding 13: the prompt keeps no built-in examples; an admin may add examples.
+
+## 11. Gaps against the objective
+
+The objective is transformation code for a source nobody has seen, learned from the target side only:
+zero-shot schema matching plus transformation synthesis. Ordered by how much each gap limits that.
+
+1. **Nothing verifies the generated code without labels.** The app blocks on unfilled mandatory
+   columns, blank mandatory values and key conflicts. It does not score whether the output casts to the
+   declared type, fits the length, has parents for its foreign keys, or resembles the target column's
+   own data; untranslated code values are only listed as a warning in the SQL script. Such a conformance score exists for an unseen source, and can also choose
+   between rules: the right rule is the one whose output conforms best.
+2. **The value model describes values, not columns.** It ignores uniqueness, null rate, cardinality,
+   length and character-class distribution, numeric range and value overlap, and has no exact
+   detectors beyond dates and numbers (ISO currency and country codes, IBAN, BIC). A column signature compared as a
+   distribution gives "no match" as a distance too large, and tells a key from a non-key.
+3. **Lookalike columns have no signal.** Two dates or two amounts under cryptic headers are separated
+   by nothing. Relations between columns (one date before another, one amount never above another,
+   blank together) hold on both sides and can break the tie (Kang and Naughton, matching with opaque
+   names and values).
+4. **Synonyms need a source dictionary.** Meaning is compared only between logical names. A bare
+   header gets spelling only. Embedding the glossary-expanded header would cover files without a
+   dictionary; the embedding server is already there.
+5. **The transformation language is narrow.** About fifteen single-step rules on one file, row by row:
+   no conditions, arithmetic, lookups, or two rules in sequence. Target tables are fed both ways in
+   practice (one extract, or several source tables joined); the app covers the first only.
+6. **Row overlap** between source and target would give paired examples, the strongest signal in the
+   literature. It does not apply here: the target data comes from elsewhere.
+7. **Reviewer decisions are not kept as labels.** The suggestion shown is not stored beside what was
+   saved, so a new source system cannot be scored after the fact.
+
+Labelled source data does not exist: only the target tables, and one BaNCS file. Accuracy on an unseen
+source system therefore cannot be measured yet. Learned weights and calibration can be fitted on
+disguised target data split by table, if the disguises come from generators independent of the
+matcher (NameGuess abbreviation patterns, a language model that renames, value-format changes), and
+must be reported as simulated.
+
+Not worth doing: a larger language model for matching (measured: no gain beyond the 0.3 floor), and a
+learned combiner on the labels there are today.
+
+## 12. Consolidated list of gaps
+
+Sections 9 and 11 and the later review merged, duplicates removed. Nothing here is built. "Decided"
+marks a fix chosen on 2026-10-04 (section 10).
+
+### A. Evidence and measurement
+1. **No real labelled data.** One real source file with 17 labelled columns; accuracy on an unseen
+   source system cannot be measured.
+2. **The simulated benchmark favours the matcher.** The disguises and the matcher have one author; no
+   synonyms are generated.
+3. **Most figures are not reproducible.** The benchmark scripts are outside the repository.
+4. **The metrics are not the field's.** Counts of columns right; no precision, recall, F1, ranking
+   metrics or intervals.
+5. **No ablation.** Nothing shows what each signal contributes.
+6. **The glossary is in-sample** for the BaNCS file.
+7. **The rule-builder test set** was written by the system's author, with no held-out part and no real
+   instructions.
+8. **Reviewer decisions are not kept as labels.** The suggestion shown is not stored beside what was saved.
+
+### B. Scoring
+9. **The score is not calibrated**, and the 0.6 / 0.8 levels predate the current scoring.
+10. **All weights and lines are hand-set** on small sets; two were never measured.
+11. **Targets without a logical name are favoured.** Decided: a missing name counts as zero, then measure.
+12. **Scores change silently** when the embedding server does not answer.
+13. **The combination is not learned** from reviewer decisions. Not worth doing until gap 1 is closed.
+14. **Logical names count twice** when the source has a dictionary (minor).
+
+### C. The value model
+15. **Weak encoding**: characters as scaled numbers, one feature per position. Decided: cap the width,
+    test character n-grams.
+16. **It describes values, not columns**: no uniqueness, null rate, cardinality, range, or type
+    detectors beyond dates and numbers.
+17. **"No match" is not modelled**; the 0.3 floor is a heuristic.
+18. **Lookalike columns have no signal** (two dates, two amounts); relations between columns are unused.
+19. **Class balance is not controlled.**
+20. **A vote is a share of argmaxes**, not a mean probability.
+21. **Automatic approvals train the model on its own answers.** Decided: retrain from approved only.
+
+### D. Names and meaning
+22. **Synonyms need a source dictionary.** A bare header is compared by spelling only.
+23. **Source datatypes, lengths and the source table's technical name are not read.**
+24. **A new source dictionary needs a commit and a deploy**; only its logical names can be edited on
+    the Admin page.
+
+### E. Transformations and output
+25. **Nothing verifies the generated code without labels**: no check of type, length, foreign keys or
+    resemblance to the target's data.
+26. **The rule language is narrow**: fifteen single-step rules; no conditions, arithmetic, lookups or
+    chaining.
+27. **Several source tables joined into one target are not supported**, and this occurs in practice.
+28. **The rule builder offers wrong rules** (4 of 50 without examples). Decided: examples added by an
+    admin, plus guards.
+29. **The assignment is greedy**, not optimal.
+30. **The SQL does not collapse repeated rows**, though the app's own output does.
+
+### F. Operations
+31. **No record of which model scored a mapping.**
+32. **One shared admin password and no audit trail.**
+33. **Saving and the rule builder are open without sign-in** on the public site (accepted for the demo).
+34. **Uploaded files are stored whole** and their values used for training; nothing masks or expires them.
+
+### Which matter most
+- For trusting the numbers: 1, 2, 3 and 8.
+- For the objective (code for an unseen source): 25, 27, 16 and 22.
+- Smallest to fix: 12, 20, 21, 22, 29 and 31.
+
+### Libraries
+None is missing for what the app does today. scikit-learn and SciPy would be added for the bench
+metrics, the n-gram classifier (15), calibration (9) and optimal assignment (29). sentence-transformers,
+PyTorch and a vector database are not needed: llama.cpp serves both pretrained models, and 12 tables
+need no retrieval.
+
+## 13. Plan
+
+Six phases against the gaps of section 12. Each phase is built and verified locally, reported, and
+committed or deployed only on a yes. Nothing is built. Choices made on 2026-10-04: joined sources are
+in the plan; a type or length failure blocks saving and poor resemblance warns; the rule language gets
+chaining and a conditional value; operations (gaps 32 to 34) are left out.
+
+### Phase 0: measurement first (gaps 2, 3, 4, 5, 6, 8, 31)
+- `bench.py` in the repository, using scikit-learn and SciPy for the metrics:
+  - disguised target data split by table, with disguises from NameGuess abbreviation patterns, renames
+    by the local 7B model (generated once and stored as a file), a meaningless header, and value-format
+    changes;
+  - the BaNCS file and the facility file as the real sets;
+  - precision, recall, F1, mean reciprocal rank, "no match" detection, bootstrap intervals by table;
+  - all 32 on/off combinations of the five signals;
+  - the BaNCS file scored with a glossary mined without its own dictionary.
+- Each saved mapping also stores the suggestion that was shown, whether it was changed, and the id of
+  the training run.
+- The simulated part runs in the test workflow with a floor.
+- Deploy: server only (two new columns).
+
+### Phase 1: small scoring fixes (gaps 11, 12, 19, 20, 21, 22, 29, width cap of 15)
+Each is kept only if the bench does not get worse.
+
+| Change | File |
+|---|---|
+| A missing target logical name counts as zero | `names.py` |
+| The response says whether the logical-name terms were used; the page shows a note | `api/main.py`, `Predict.tsx` |
+| Class weights; input width capped at the 95th percentile; vote as mean probability | `article_model.py` |
+| Retrain from admin-approved mappings only | `db.py` |
+| Glossary-expanded header embedded when the source has no dictionary | `names.py`, `article_model.py` |
+| Optimal assignment in place of greedy | `planner.py` |
+
+Deploy: server, then page, then retrain.
+
+### Phase 2: conformance check (gaps 25, 23)
+- `structure.build` gains, per target column: values that will not cast to the declared type, values
+  longer than the declared length, and a resemblance score against the target's own data (length and
+  numeric distribution, pattern).
+- Type and length failures block saving, with the row count. Resemblance below a line is a warning on
+  the rule's row.
+- Optional `datatype` and `length` columns of a source dictionary are read, to warn before any data is
+  looked at.
+- Where the planner has two candidate reformats, it takes the one that conforms better.
+- Deploy: server, then page.
+
+### Phase 3: the value model (gaps 15, 16, 17, 18, then 9 and 10)
+1. Column signature: uniqueness, blank rate, cardinality, length and character-class distribution,
+   numeric range, and exact detectors for currency and country codes, IBAN and BIC. Stored per target
+   column at training; compared with each source column as a distance.
+2. "No match": the current floor, the first-to-second margin and the signature distance compared on
+   the bench; the best replaces the 0.3 heuristic.
+3. Lookalike columns: relations between columns (one date before another, one amount never above
+   another, blank together) learned from the target and used only to break ties.
+4. Character n-gram classifier against the network, headers masked. The network is replaced only on a yes.
+5. Last, because everything above moves the scores: calibration and new 0.6 / 0.8 levels, fitted on
+   disguised data split by table and reported as simulated.
+
+Deploy: server and retrain; page only if the levels change.
+
+### Phase 4: rule language and rule builder (gaps 26, 28, 30)
+- Chaining: an assignment gets an optional list of further steps applied to the first rule's output
+  (`substring` then `lpad`). Only single-column rules can be steps. `rules.apply`,
+  `sqlgen.expression` and the rule editor change.
+- Conditional value: one new rule, "value A when a column equals one of these values, otherwise value
+  B or another column". It becomes `CASE` in SQL.
+- Rule builder: the schema and prompt gain both; the "conditional words mean unsupported" guard is
+  narrowed to what still cannot be done.
+- Admin examples: up to ten instruction-and-rule pairs on the Settings tab, checked against the rule
+  catalogue when saved. The prompt ships with none.
+- Guards for the four wrong cases, after each is looked at.
+- The SQL collapses identical rows, as the app's own output does.
+- Deploy: server, then page.
+
+### Phase 5: several source tables joined (gaps 27, 24)
+The largest part; its design is not settled. To be answered before building:
+- how the files arrive (several in one upload, or one after another under a named batch);
+- where join keys come from (source dictionaries, the reviewer, or proposed from value overlap and
+  confirmed);
+- what happens to rows without a partner (kept with blanks, or dropped and reported);
+- whether one-to-many joins are allowed, and which row wins.
+
+Certain whatever the answers: a target's rules may name columns from more than one source file; the
+SQL reads from several staging tables with joins; the checks run on the joined rows; source
+dictionaries become editable by an admin.
+
+### Not in the plan
+- Gaps 1 and 7 need data that does not exist; phase 0 starts collecting labels from every saved file.
+- Gap 13 (learned weights) waits for those labels. Gap 14 is left as it is. Gaps 32 to 34 are left out.
+
+### Order
+| Phase | Depends on | Size |
+|---|---|---|
+| 0 Measurement | nothing | medium |
+| 1 Small fixes | 0 | small |
+| 2 Conformance | 0 | medium |
+| 3 Value model | 0, 1 | large |
+| 4 Rules | nothing | medium |
+| 5 Joined sources | 2, 4 | largest |
+
+Phase 4 does not depend on the bench and can go before phase 3.
+
+Two risks: the bench's renames need the 7B model and must run on the VM (the local machine is short
+of disk); and harder disguises will show a lower figure than 409 of 414, which is the bench becoming
+honest, not the app getting worse.
+
+## 14. Progress against the plan
+
+### Phase 0: done (commits `6ffe768`, `1baab1d`, `0ec747c`)
+`bench.py` is in the repository; the test workflow runs its quick mode against a floor. Every save
+keeps the suggestion shown beside what was saved, with the id of the training run (`shown_plans`).
+
+Simulated sources, 12 tables, three seeds, 414 columns with a target, through the planner:
+
+| Disguise | Right | Precision | Recall | F1 (95% interval) | Matcher's first place | No-match AUROC |
+|---|---|---|---|---|---|---|
+| Legacy (four renamings by the matcher's author) | 406 | 0.985 | 0.981 | 0.983 (0.969 to 0.995) | 99.5% | 0.79 |
+| NameGuess short forms | 409 | 0.993 | 0.988 | 0.990 (0.978 to 1.000) | 98.6% | 0.77 |
+| Harder values (codes as labels, number styles) | 406 | 0.985 | 0.981 | 0.983 (0.973 to 0.993) | 99.8% | 0.82 |
+| Headers that say nothing | 291 | 0.866 | 0.703 | 0.776 (0.722 to 0.841) | 78.7% | 0.48 |
+| Numbered headers (`field_1` ...), before the fix below | 36 | 0.078 | 0.087 | 0.082 | 78.7% | 0.48 |
+
+Names written by the language model on the VM (seed 0): 133 of 138 right over all 153 renames; on the
+55 it really put in other words, 45 of 49 right (F1 0.938, interval 0.84 to 0.99), AUROC 0.57. The
+model left 50 names unchanged and only shortened most of the rest, even when told not to.
+
+Real files: facility file 12 of 14 placed right (matcher's first place 13 of 14); BaNCS 16 of 17, with
+two of six columns that have no target placed anyway.
+
+What this settled:
+- Finding 1 (the benchmark favours the matcher): not for abbreviations. Short forms taken from
+  NameGuess score as the legacy ones do. Rewordings cost a few columns.
+- Finding 6 (the glossary is in-sample): harmless. As shipped, mined without the source dictionary
+  and with no glossary at all, the two real files are placed the same; the target's logical names,
+  which are also matched by spelling, already cover what the glossary adds.
+- The legacy figure is 406 of 414, not the 409 quoted in section 8, which predates the 0.3 floor.
+- "No match" is weak with good headers (AUROC about 0.79) and at chance without them.
+
+Which signals do the work (matcher's first place, a tie counted as no answer):
+- simulated, usable headers: name alone 100% (legacy) and 99.3% (NameGuess); the value network adds
+  nothing there. The simulation cannot measure the network when the header is usable;
+- headers that say nothing: the value network alone, 80%;
+- BaNCS: name alone 13 of 17, with the value network 16; facility file: all three signals to reach 13 of 14;
+- code lists help only where values are labels;
+- the field term adds nothing to first place on BaNCS (16 with and without);
+- the table term never takes part: it needs two target tables with logical names and one has them.
+  Its weight of 0.2 is untested by anything here.
+
+### Phase 1: done (commits `0ec747c`, `6b77038`, `80f3076`, `82581df`; not pushed)
+Each change measured on its own against the run before it (seed 0, every disguise, both real files).
+
+| Change | Result | Kept |
+|---|---|---|
+| Numbered columns joined only when the whole fits better than the parts | numbered headers 12 -> 89 of 138 right; nothing else moved | yes |
+| Placement worth most in all (SciPy) in place of best pair first | 100 -> 102 and 89 -> 91 where headers say nothing; more no-target columns left unplaced; nothing worse | yes |
+| Retraining from admin-approved mappings only | nothing to measure | yes (decided) |
+| A target without a logical name counts as zero | not measurable: every column of the one named table has a name | yes (decided) |
+| The plan says when the embedding server did not answer | nothing to measure | yes |
+| Vote as mean probability | better on every simulated set but one (AUROC 0.79 -> 0.90 on legacy); BaNCS 16 -> 15, one more wrong placement on the facility file | no: mixed |
+| Class weights | worse on most sets; BaNCS 16 -> 14 | no |
+| Input width cut at the 95th percentile | three columns lost where only values are left; no gain | no |
+| Header embedded when there is no logical name | rewordings 45 -> 45; three to six columns lost where headers say nothing | no: mixed |
+
+Gaps closed: 2, 3, 4, 5, 6, 8, 12, 21, 29, 31, and the numbered-header fault found on the way.
+Gaps measured with no fix warranted: 19 (class balance), 20 (vote), the width half of 15, 22 (synonyms:
+45 of 49 already right). The vote as mean probability is worth trying again in phase 3, when the 0.3
+floor and the levels are set again: it reads as an improvement held back by lines set for the old vote.
+
+### Phase 2: done (commit after `82581df`; not pushed)
+- **Type and length check** (gap 25): `structure.misfits` and `conform`. A value the declared type will
+  not take stops the save, with the column, the rows and the reason; it is named in the SQL heading and
+  shown on the page. Measured on everything the bench places, with the code values the app suggests
+  applied first: of 954 right placements over the simulated sets and both real files, 4 are stopped,
+  and each holds values with no target code or is a joined set of numbered columns; of 43 wrong
+  placements, 17 are stopped. It blocks saving only, like blank mandatory values; export and SQL still run.
+- **Resemblance warning: measured and not built.** "Written the way the target writes its own values"
+  (letters as A, digits as 9) flagged four right placements on each real file and none of the three
+  wrong ones; its AUROC over the simulated sets ran from 0.47 to 0.92 with no pattern. The wrong
+  placements the app makes are lookalikes, which resemble the target by definition.
+- **Not built:** datatype and length read from a source dictionary (gap 23). No dictionary carries
+  them, and the check on the output covers the same failure.
+- **A limit kept on purpose:** a number that fits the type but is not in the code list still passes,
+  and is only named in the SQL heading.
+- **Faults found in the simulation:** a blank was written as the text "nan" in every earlier simulated
+  figure; the harder-values disguise restyled dates stored as numbers. Both fixed. The baseline moved
+  by one column on two sets.
+
+Baseline after phases 1 and 2 (seed 0, 138 columns with a target per set): legacy 136, NameGuess 136,
+renamed 133 (45 of 49 on real rewordings), harder values 135, headers that say nothing 103, numbered
+headers 92; facility file 12 of 14, BaNCS 16 of 17.
+
+### Phase 3, first part: done (one commit after `4c903f7`; not pushed)
+**The value model was replaced.** Sections 2 and 3 above describe the dense network over character
+codes; the app now uses `article_model.ValueModel`: counts of one to three characters in a row
+(TF-IDF) into logistic regression. The vote is still the share of a column's values given to each
+target. TensorFlow is gone; scikit-learn is a requirement.
+
+Three seeds, 414 columns with a target per set, both models with best pair first at floor 0.3:
+
+| Set | Right: network | Right: n-grams | Wrong placements | F1 (95% interval), n-grams | No-match AUROC |
+|---|---|---|---|---|---|
+| Legacy | 406 | 411 | 6 -> 3 | 0.993 (0.984 to 1.000) | 0.80 -> 0.91 |
+| NameGuess short forms | 409 | 412 | 3 -> 2 | 0.995 (0.988 to 1.000) | 0.77 -> 0.87 |
+| Harder values | 406 | 412 | 6 -> 2 | 0.995 (0.989 to 1.000) | 0.83 -> 0.89 |
+| Renamed by the language model, all | 397 | 404 | 11 -> 5 | 0.982 (0.957 to 0.998) | 0.67 -> 0.80 |
+| Renamed, real rewordings (147) | 132 | 138 | 8 -> 4 | 0.958 (0.912 to 0.993) | 0.49 -> 0.71 |
+| Headers that say nothing | 294 | 354 | 45 -> 26 | 0.892 (0.828 to 0.939) | 0.51 -> 0.64 |
+| Numbered headers | 268 | 327 | 76 -> 58 | 0.819 (0.737 to 0.906) | 0.51 -> 0.64 |
+| Facility file (14) | 12 | 12 | 1 -> 2 | | |
+| BaNCS file (17) | 16 | 16 | 2 -> 1 | | 0.80 -> 0.91 |
+
+How it got there, because the first comparison was misleading:
+- On seed 0 the n-gram model was better on every simulated set. Over three seeds it was 13 columns
+  behind the network where headers are usable. Column by column, it had lost 30 and won 17, and in
+  nearly every loss it ranked the right target first and the planner left the column unplaced.
+- The cause was the planner, not the model: splits are decided before whole columns are placed, and
+  the comma-separated parts of an address with no target were given first_name, last_name and phone.
+  The network scored such pieces poorly and rarely triggered it. A piece may no longer take a target
+  that another column fits better whole. After that: 2 lost, 11 won; both losses are lookalike amounts.
+- **Placement.** The assignment worth most in all (kept in phase 1) places two doubtful columns sooner
+  than one sure one: with the n-gram model it moved a right BaNCS column to its second choice to make
+  room for a column with no target (15 right, 3 wrong, against 16 and 1). It gained four columns where
+  headers say nothing. Best pair first was chosen; SciPy is no longer a direct requirement.
+- **Floor.** 0.3, 0.4 and 0.5 were tried with the n-gram model. At 0.5 BaNCS has no wrong placement
+  and all six of its columns without a target are left unplaced, at the cost of about five columns
+  where headers say nothing and four of the 49 rewordings. 0.3 was kept.
+
+Gaps closed: 15 (encoding), 29 again (by measurement, the other way), and most of 17: "no match" is far
+better told apart, though still weak where headers say nothing (AUROC 0.64).
+Still open in phase 3: column signatures (16), relations between lookalike columns (18), calibration
+and new levels (9, 10), and the vote as mean probability, left out in phase 1 and worth trying again now.
+
+### Phase 3, rest: done (commits `07b0e5f` and the one after; not pushed)
+- **Order relations** (gap 18), kept. Measured first: with usable headers, 8 of 10 wrong placements are
+  columns that have no target, not lookalikes; where headers say nothing, 14 of 26 are lookalikes the
+  target's own order can settle (signing before effective, payment date before value date). At
+  training each table records the pairs of date or number columns that keep an order in 95 of 100
+  rows; two copied columns holding it the other way round change places. Three seeds: 354 -> 359 and
+  327 -> 332 of 414 where headers say nothing, nothing else moved. It cannot settle utilized against
+  available (no order between them), which is the facility file's wrong pair.
+- **A date is not split.** `2027-03-31` was cut at its hyphens and its parts given to three targets.
+- **Vote as mean probability**, tried again on the n-gram model, left out by decision: better on every
+  simulated set (rewordings 47 -> 49 of 49; no-match AUROC 0.69 -> 0.81 where headers say nothing), all
+  six BaNCS columns without a target left unplaced, one BaNCS column lost to a lookalike account number.
+- **Column signatures** (gap 16), measured and not built. Likeness of two columns as columns told a
+  column with a target from one without at AUROC 0.88 to 0.90 on simulated sources and 0.47 on BaNCS,
+  and lowered the score's own 0.91 to 0.84 when combined. The simulated source is cut from the target's
+  table, so the two match as columns by construction. A finding on simulated sources alone would have
+  been built, and would have hurt.
+- **Confidence levels** (gaps 9, 10). Placements at or above a confidence, three seeds:
+
+  | Confidence | Headers say something: placed / wrong | ...resting on header and values | Headers say nothing: placed / wrong | Sample files: placed / wrong |
+  |---|---|---|---|---|
+  | 0.90 | 949 / 6 | 893 / 0 | 260 / 7 | 12 / 0 |
+  | 0.80 | 1,369 / 11 | 1,301 / 2 | 288 / 7 | 21 / 0 |
+  | 0.60 | 1,609 / 11 | 1,528 / 2 | 315 / 8 | 28 / 0 |
+  | 0.30 | 1,651 / 12 | 1,559 / 2 | 375 / 16 | 31 / 3 |
+
+  High from 0.8 and Low below 0.6 stand: the three wrong placements on the sample files are all below
+  0.6. Automatic approval at 0.8 on header and values: 2 wrong in 1,301 simulated (at most 0.5% at 95%),
+  none in 21 on the sample files, which bounds the real error only at 13%. Where headers say nothing,
+  no placement rests on both kinds, so none is approved automatically. The score was not turned into a
+  probability: with headers it is right 99% of the time at any confidence from 0.3 up, so there is
+  little to calibrate, and the 31 real placements cannot check a calibration.
+- BaNCS: `PRPS_CODE` and `DCMNT_PRPS` both have `DOC_PRPS` as their target in the truth file, so 16 of
+  17 is the most that file allows.
+
+State after phase 3 (three seeds, right of 414 / wrong): legacy 411 / 3, NameGuess 412 / 2, harder values
+412 / 2, renamed 404 / 5 (138 of 147 real rewordings), headers that say nothing 359 / 21, numbered 332 / 53;
+facility file 12 of 14, 2 wrong; BaNCS 16 of 17, 1 wrong.
+What is left wrong is mostly one thing: a column that has no target being placed.
+
+### Phase 4: built (two commits after `5c6a167`; not pushed)
+- **A conditional value** (gap 26): the rule `when` writes one value where the first column passes a
+  test and another value, or another column, where it does not. Tests: one of a list, blank, not
+  blank, above or below a number or a date, equals another column.
+- **Chaining** (gap 26): a rule may be followed by up to two more, each applied to the output of the
+  one before. Only rules that read one column can follow.
+- **SQL** (gap 30): both as SQL. Where a column is a running number, rows are made distinct without it
+  and numbered after, as the app does. A test runs the generated statement in DuckDB against what the
+  app writes, for a chain, each kind of condition and a repeated row.
+- **Rule builder** (gap 28): the prompt and the schema know both. Every value a condition writes or
+  tests for must be one the instruction names. An admin can give a table up to five examples; the
+  prompt ships with none.
+- **Not measured yet.** The prompt changed and the model cannot run on this machine. The 58
+  instructions (the 50 used before, 8 for conditions and chains) are in `bench/instructions.json`, with
+  `bench.py --instructions` and a workflow to run them against the model on the VM after the deploy.
+  Until that has run, nothing is known about how the rule builder does with the new prompt.
+- **Not done:** guards for the four wrong rules offered earlier. They are to be read from that run.
+- Still not possible in a rule: arithmetic, a lookup into another table, and a choice between two
+  columns by a test on a third.
+
+### Phase 4: measured on the VM (commit `f543f95`, live)
+The 58 instructions of `bench/instructions.json` through the rule builder and the 7B model:
+
+| Set | Right | Wrong rule offered | Nothing offered |
+|---|---|---|---|
+| The 50 earlier instructions, before this phase | 38 | 4 | 8 |
+| ...with the new prompt, before the guards | 40 | 5 | 5 |
+| ...with the guards | 42 | 1 | 7 |
+| Conditions and chains (8), no examples | 4 | 0 | 4 |
+| Conditions and chains (8), with two examples from an admin | 7 | 0 | 1 |
+
+- Adding the two new rules to the prompt did not damage the old instructions.
+- The guards turn a wrong rule into no rule: an instruction that calculates gets none; a constant for
+  what reads like a running number is refused; a condition whose two values are the same, or that
+  writes a column's name as its value, is refused. One wrong rule is left, a substring of the wrong
+  length, which no check can catch.
+- Chains work without help (3 of 3). Conditions do not: without examples the model mixes up the two
+  values and every condition is refused (0 of 4). With two examples of the same kind for the table, 3
+  of 4 are right; the fourth ("above 1") is refused because the instruction does not say the number as
+  the model wrote it.
+- So conditions through the rule builder depend on the examples an admin gives. Set by hand in the
+  editor they work without them.
+- The instructions and the two examples were written by the app's author and are close in wording.
+  This shows examples can work, not how often they will for a reviewer's own words (gap 7).
+
+### Where the plan stands
+Phases 0 to 4 are done and live. Not done: phase 5 (several source tables joined into one target),
+which needs four design answers first. Gaps that stay open and why:
+- 1, 7: no labelled data from a real source system, and no instructions written by reviewers. Every
+  save now keeps the suggestion shown beside what was saved, so labels accumulate from use.
+- 13: learned weights wait on those labels. 14: left as it is.
+- 16, 19, 20, 22, and the width half of 15: measured, no change warranted.
+- 23, 24: source datatypes are not read; a new source dictionary still needs a commit.
+- 27: joined sources (phase 5). 32 to 34: operations, left out by decision.
+- What still goes wrong most: a column that has no target being placed.
