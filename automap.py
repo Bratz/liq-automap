@@ -205,6 +205,7 @@ ROLES = {
     "length": ["length", "size", "data length"],
     "refers": ["refers", "references", "foreign key"],
 }
+TARGET_ROLES = {**{r: n for r, n in ROLES.items() if r != "refers"}, "code": ["code list", "code name", "codes", "domain"]}  # of a target table's dictionary
 ROLE_FROM = 0.4  # a heading this alike to one of a role's names is proposed for it: a person confirms it before anything is kept
 _NO = {"", "n", "no", "optional", "false", "0", "-", "null", "nan"}
 
@@ -222,19 +223,20 @@ def dictionary_table(raw):
     return out.loc[:, ~out.columns.duplicated()]
 
 
-def dictionary_roles(d):
+def dictionary_roles(d, roles=None):
     """{role: heading of d, or ""}: each role to the heading most like one of its names; a heading serves one role.
-    The technical name is looked for only among headings whose values name each row once."""
+    The technical name is looked for only among headings whose values name each row once. roles: ROLES, or TARGET_ROLES."""
+    known = roles or ROLES
     bare = lambda h: _name(re.sub(r"\(.*?\)", " ", str(h)))  # LENGTH (N 4) -> length
     names_rows = lambda h: d[h].str.strip().ne("").all() and not d[h].str.strip().duplicated().any()
-    scored = sorted(((max(header_similarity(bare(h), s) for s in names), role, h) for role, names in ROLES.items() for h in d.columns
+    scored = sorted(((max(header_similarity(bare(h), s) for s in names), role, h) for role, names in known.items() for h in d.columns
                      if role != "column" or names_rows(h)), key=lambda x: -x[0])
     out, taken = {}, set()
     for score, role, h in scored:
         if role not in out and h not in taken and score >= ROLE_FROM:
             out[role] = h
             taken.add(h)
-    return {role: out.get(role, "") for role in ROLES}
+    return {role: out.get(role, "") for role in known}
 
 
 def dictionary_rows(d, roles):
@@ -247,6 +249,8 @@ def dictionary_rows(d, roles):
     length = get("length").str.extract(r"(\d+)")[0].fillna(inline[1]).fillna("")
     out = pd.DataFrame({"column": get("column"), "name": get("name"), "key": yes(get("key")), "mandatory": yes(get("mandatory")),
                         "datatype": inline[0].fillna(datatype).str.strip(), "length": length, "refers": get("refers")})
+    if "code" in roles:  # a target's dictionary: the code list a column takes its values from, and no links
+        out = out.drop(columns="refers").assign(code=get("code"))
     return out[out["column"] != ""].to_dict("records")
 
 

@@ -813,6 +813,15 @@ def test_an_extract_with_repeats_blank_mandatory_values_and_mixed_case(monkeypat
     assert r["blank_mandatory"] == {f"{T}.ISSUE_DT": 1, f"{T}.VRSN_NUM": 1} and check["source_blank"] == {"DOC_VER_NUM": 1, "ISSUE_DATE": 1}
     save = client.post("/api/v1/mappings", files=files(), data={"tables": job, "table": T, "source_system": "EXTRACT", "not_migrated": json.dumps(plan["unused"])})
     assert save.status_code == 422 and "mandatory values are missing: ISSUE_DT in 1 row, VRSN_NUM in 1 row" in save.json()["detail"]
+    # the rows behind what is reported, the source beside what is written; and the table as it would be written
+    look = lambda what, target="": client.post("/api/v1/rows", files=files(), data={"tables": job, "table": T, "what": what, "target": target})
+    blank = look("blank", f"{T}.ISSUE_DT").json()
+    assert blank["total"] == 1 and blank["columns"] == ["line of the file", "ISSUE_DATE", "written to ISSUE_DT"] and blank["rows"][0][1:] == ["", ""]
+    unfit = look("unfit", f"{T}.DOC_STAT").json()                                # labels where the target holds code numbers
+    assert unfit["total"] == 62 and len(unfit["rows"]) == main.MAX_ROWS and unfit["columns"][-1] == "written to DOC_STAT"
+    written = look("output").json()
+    assert written["total"] == 61 and written["columns"][0] == "ROW_ID" and written["rows"][0][0] == "R0000000000000001"
+    assert look("rule", f"{T}.NO_SUCH").status_code == 422 and look("sideways", f"{T}.ISSUE_DT").status_code == 422
     # RECEIVED, Received and "Received   " are one value to map, and one mapping covers them all
     values = client.post("/api/v1/value-suggestions", files=files(), data={"tables": job, "source_system": "EXTRACT"}).json()
     status = next(v for v in values if v["target"] == f"{T}.DOC_STAT")
@@ -1066,3 +1075,92 @@ def test_a_dictionary_in_another_layout_is_read_confirmed_and_kept(monkeypatch):
         assert client.post("/api/v1/check", files=_csv(src), data={"tables": job}).json()["tables"][0]["declared"] == {}   # no dictionary, nothing declared
     finally:
         client.delete("/api/v1/dictionaries/ext_docs", headers=auth)
+
+
+def test_a_draft_is_kept_on_the_server_and_opened_again(monkeypatch):
+    monkeypatch.setattr(main, "ALLOW_WRITES", False)
+    start = lambda system="DRAFT-A", state='{"tab": "loan"}', more=(): client.post(
+        "/api/v1/drafts", files=[("file", ("loans.csv", SRC.to_csv(index=False).encode(), "text/csv")), *[("more", (f"m{i}.csv", f.to_csv(index=False).encode(), "text/csv")) for i, f in enumerate(more)]],
+        data={"source_system": system, "state": state})
+    assert start().status_code == 403                                           # nothing is kept where saving is off
+    monkeypatch.setattr(main, "ALLOW_WRITES", True)
+    assert start(system=" ").status_code == 422 and start(state="x" * (main.MAX_STATE + 1)).status_code == 413
+    one, two = start().json()["id"], start(more=(SRC.head(3),)).json()["id"]
+    listed = client.get("/api/v1/drafts", params={"source_system": "DRAFT-A"}).json()
+    assert [(d["id"], d["files"]) for d in listed] == [(two, ["loans.csv", "m0.csv"]), (one, ["loans.csv"])] and listed[0]["size"] > 0   # newest first
+    assert client.get("/api/v1/drafts", params={"source_system": "SOMEONE-ELSE"}).json() == []
+    # opened again: the state as it was left, and the files as they were uploaded
+    assert client.put(f"/api/v1/drafts/{one}", json={"state": '{"tab": "overview", "ticked": 3}'}).json() == {"id": one}
+    again = client.get(f"/api/v1/drafts/{one}").json()
+    assert (again["source_system"], again["files"], again["state"]) == ("DRAFT-A", ["loans.csv"], '{"tab": "overview", "ticked": 3}')
+    assert client.get(f"/api/v1/drafts/{one}/files/0").content == SRC.to_csv(index=False).encode()
+    assert client.get(f"/api/v1/drafts/{two}/files/1").content == SRC.head(3).to_csv(index=False).encode()
+    assert client.get(f"/api/v1/drafts/{one}/files/1").status_code == 404
+    # the admin sees every draft; whoever can open one can discard it
+    assert client.get("/api/v1/drafts/all").status_code == 401
+    assert {d["id"] for d in client.get("/api/v1/drafts/all", headers=_admin(monkeypatch)).json()} >= {one, two}
+    assert client.delete(f"/api/v1/drafts/{one}").json() == {"deleted": one}
+    assert client.get(f"/api/v1/drafts/{one}").status_code == 404 and client.put(f"/api/v1/drafts/{one}", json={"state": "{}"}).status_code == 404
+    assert client.delete(f"/api/v1/drafts/{one}").status_code == 404 and client.delete(f"/api/v1/drafts/{two}").status_code == 200
+
+
+def test_what_reviewers_did_with_what_was_suggested(monkeypatch):
+    monkeypatch.setattr(main, "ALLOW_WRITES", True)
+    auth = _admin(monkeypatch)
+    suggested = _plan(system="CHG").json()["assignments"]
+    chosen = _pick(suggested) + [{"target": "loan.status", "rule": "copy", "sources": ["flag_cd"], "params": {}}]
+    next(a for a in chosen if a["target"] == "loan.booking_branch")["rule"] = "upper"
+    codes = [{"target": "loan.status", "source_value": v, "target_value": "4"} for v in ODD]
+    assert _save(chosen, system="CHG", values=codes).status_code == 200
+    assert client.get("/api/v1/changes").status_code == 401
+    got = client.get("/api/v1/changes", headers=auth).json()
+    mine = next(s for s in got["saves"] if s["source_system"] == "CHG")
+    assert (mine["table"], mine["suggested"], mine["kept"]) == ("loan", len(suggested), len(suggested) - 1)
+    assert {(r["target"], r["outcome"]) for r in mine["rows"]} == {("booking_branch", "changed"), ("status", "added")}
+    changed = next(r for r in mine["rows"] if r["outcome"] == "changed")
+    assert (changed["suggested"], changed["saved"]) == ("booking_branch", "booking_branch, in upper case")
+    assert [b["band"] for b in got["by_confidence"]] == ["80% and above", "60% to 80%", "under 60%"] and sum(b["kept"] + b["changed"] + b["removed"] for b in got["by_confidence"]) >= len(suggested)
+    assert next(t for t in got["by_table"] if t["table"] == "loan")["added"] >= 1
+    assert _save(chosen, system="CHG", values=codes).status_code == 200                       # saved again: counted once
+    assert len([s for s in client.get("/api/v1/changes", headers=auth).json()["saves"] if s["source_system"] == "CHG"]) == 1
+    client.post("/api/v1/source-systems/delete", json={"source_systems": ["CHG"]}, headers=auth)
+
+
+def test_a_target_table_is_added_on_the_page(monkeypatch):
+    auth = _admin(monkeypatch)
+    listed = client.get("/api/v1/targets", headers=auth).json()
+    assert client.get("/api/v1/targets").status_code == 401 and listed["demo"] is True
+    assert {t["table"]: t["origin"] for t in listed["tables"]}["loan"] == "demo" and {t["table"]: t["origin"] for t in listed["tables"]}["IDS_GBP_BP_DOCUMNT"] == "repository"
+
+    # its dictionary as it came, read like a source dictionary, with the code list a column takes its values from
+    sheet = "Field,Meaning,Type,Size,Required,PK,Code list\nINV_ID,Invoice id,VARCHAR2,12,Y,Y,\nINV_DT,Invoice date,DATE,,Y,,\nAMT,Amount,NUMBER,12,,,\nSTAT,Invoice status,NUMBER,1,,,d_InvStat\n"
+    read = client.post("/api/v1/targets/read", files={"file": ("d.csv", sheet.encode(), "text/csv")}, data={"roles": json.dumps({"column": "Field", "name": "Meaning", "datatype": "Type", "length": "Size", "mandatory": "Required", "key": "PK"})}, headers=auth).json()
+    assert read["roles"]["code"] == "Code list" and read["rows"][3] == {"column": "STAT", "name": "Invoice status", "key": "", "mandatory": "", "datatype": "NUMBER", "length": "1", "code": "d_InvStat"}
+    data = pd.DataFrame({"INV_ID": [f"INV-{i:06d}" for i in range(40)], "INV_DT": [f"2024-{1 + i % 12:02d}-{1 + i % 27:02d}" for i in range(40)],
+                         "AMT": [str(1000 + 37 * i) for i in range(40)], "STAT": [str(1 + i % 2) for i in range(40)]})
+    lists = "code_name,code_value,description\nd_InvStat,1,Open\nd_InvStat,2,Paid\n"
+
+    def give(table="T_INVOICE", rows=read["rows"], frame=data, codes=lists):
+        files = {"data": ("t.csv", frame.to_csv(index=False).encode(), "text/csv"), **({"codes": ("c.csv", codes.encode(), "text/csv")} if codes else {})}
+        return client.post("/api/v1/targets", files=files, data={"table": table, "rows": json.dumps(rows), "name": "Invoice", "spec": "One row per invoice."}, headers=auth)
+    assert give(table="bad name").status_code == 422 and give(table="loan").status_code == 422                      # a name already taken
+    assert give(frame=data.drop(columns="AMT")).status_code == 422 and give(frame=data.assign(EXTRA="x")).status_code == 422
+    assert give(codes="").status_code == 422 and give(rows=[]).status_code == 422                                   # a code list named and not given
+    added = {t["table"]: t for t in give().json()["tables"]}["T_INVOICE"]
+    assert (added["origin"], added["columns"], added["waiting"]) == ("uploaded", 4, "added")                        # not offered until the model is retrained
+    try:
+        assert "T_INVOICE" not in {t["table"] for t in client.get("/api/v1/tables").json()}
+        trained = {t["table"]: t for t in client.post("/api/v1/train", headers=auth).json()}
+        assert trained["T_INVOICE"]["mandatory"] == ["T_INVOICE.INV_ID", "T_INVOICE.INV_DT"] and trained["T_INVOICE"]["coded"] == {"T_INVOICE.STAT": "d_InvStat"}
+        src = data.set_axis(["invoice_id", "invoice_dt", "amount", "status"], axis=1).head(20)
+        plan = {a["target"].split(".")[1]: a["sources"] for a in _plan(src, "T_INVOICE", "INV-SYS").json()["assignments"]}
+        assert plan["INV_ID"] == ["invoice_id"] and plan["INV_DT"] == ["invoice_dt"]
+        # the demo tables can be switched off; they go at the next training, not before
+        off = client.put("/api/v1/targets/demo", json={"on": False}, headers=auth).json()
+        assert off["demo"] is False and {t["table"]: t["waiting"] for t in off["tables"]}["loan"] == "removed"
+        assert client.put("/api/v1/targets/demo", json={"on": True}, headers=auth).json()["demo"] is True
+    finally:
+        assert client.delete("/api/v1/targets/T_INVOICE", headers=auth).status_code == 200
+        client.put("/api/v1/targets/demo", json={"on": True}, headers=auth)
+        client.post("/api/v1/train", headers=auth)
+    assert client.delete("/api/v1/targets/T_INVOICE", headers=auth).status_code == 404 and len(client.get("/api/v1/tables").json()) == 12

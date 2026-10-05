@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 import zipfile
@@ -51,19 +52,43 @@ _sources = None  # {source object: {"name", "names": {column: logical name}, "ke
 _lock = threading.Lock()
 
 
+UPLOADED = Path(tempfile.gettempdir()) / "liq-uploaded-targets"
+
+
+def _extra_dirs():
+    """Every target folder beside the main one: those under targets/, and the tables an admin uploaded, written
+    out as folders of the same layout (one per table, under a name that changes with their content)."""
+    found = db.targets()
+    mark = hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
+    out = []
+    for table, t in found.items():
+        d = UPLOADED / mark / table
+        if not d.exists():
+            d.mkdir(parents=True)
+            files = {f"{table}.csv": t["data"], automap.DATATYPES_FILE: t["dictionary"], automap.CODES_FILE: t["codes"], f"{table}.txt": t["spec"],
+                     automap.TABLES_FILE: pd.DataFrame({"table": [table], "name": [t["name"]]}).to_csv(index=False) if t["name"] else ""}
+            for name, text in files.items():
+                if text:
+                    (d / name).write_text(text, encoding="utf-8", newline="\n")
+        out.append(d)
+    return [*sorted(p for p in Path(EXTRA_TARGETS).glob("*") if p.is_dir()), *out]
+
+
 def _train():
     """One model per target table. Tables come from LIQ_TARGET_DIR (one CSV per table, declared types
-    in datatypes.csv), or the synthetic demo schema if it has none; the approved columns of the
-    stored uploads are added to the table they were approved for. The folders under targets/ add
-    their tables to either."""
+    in datatypes.csv), or the synthetic demo schema if it has none and an admin has not switched it
+    off; the approved columns of the stored uploads are added to the table they were approved for.
+    The folders under targets/ and the tables an admin uploaded add their tables to either."""
     def folder(d):
         tables = automap.load_tables(d)
         return [tables, automap.load_datatypes(d, tables), *automap.load_codes(d), automap.load_mandatory(d), automap.load_keys(d),
                 automap.load_names(d)] if tables else None
     demo = [automap.synthetic(), automap.SYNTHETIC_DATATYPES, automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES,
             automap.SYNTHETIC_MANDATORY, automap.SYNTHETIC_KEYS, {}]
+    if db.setting("demo_schema", "on") != "on":
+        demo = [{}, {}, {}, {}, [], [], {}]
     tables, datatypes, code_links, codes, mandatory, keys, names = [type(part)(part) for part in folder(TARGET_DIR) or demo]  # copies: merged into below
-    for extra in sorted(p for p in Path(EXTRA_TARGETS).glob("*") if p.is_dir()):
+    for extra in _extra_dirs():
         for into, part in zip((tables, datatypes, code_links, codes, mandatory, keys, names), folder(extra) or ()):
             into.update(part) if isinstance(into, dict) else into.extend(part)
     field_names, table_names = _target_names()
@@ -80,7 +105,7 @@ def _train():
 def _target_names():
     """({"table.column": logical name}, {table: logical name}): what the target folders say, with the admin's edits on top."""
     fields, tables = {}, {}
-    for d in [TARGET_DIR, *sorted(q for q in Path(EXTRA_TARGETS).glob("*") if q.is_dir())]:
+    for d in [TARGET_DIR, *_extra_dirs()]:
         if (Path(d) / automap.DATATYPES_FILE).exists():
             fields.update(automap.load_names(d))
             tables.update(automap.load_table_names(d))
@@ -611,7 +636,7 @@ def describe_rules(file: UploadFile, table: str = Form(...), tables: str = Form(
         raise HTTPException(429, "the model is busy with other requests: try again in a minute")
     _, _, jobs = _job(file, tables or json.dumps([{"table": table}]), source_object, others)
     job = _one(jobs, table)
-    spec = describe.specification(table, [TARGET_DIR, *sorted(Path(EXTRA_TARGETS).glob("*"))])
+    spec = describe.specification(table, [TARGET_DIR, *_extra_dirs()])
     for old in list(_describing)[:-50]:  # finished long ago
         del _describing[old]
     job_id, state = os.urandom(8).hex(), {"lines": [], "total": len(lines), "done": False}
@@ -634,6 +659,36 @@ def check(file: UploadFile, tables: str = Form(...), source_object: str = Form("
     rows disagree, and mandatory columns not filled. Nothing is stored."""
     src, _, jobs = _job(file, tables, source_object, others)
     return _check(jobs)
+
+
+MAX_ROWS = 50  # rows shown to the reviewer at a time
+
+
+@app.post("/api/v1/rows")
+def rows(file: UploadFile, tables: str = Form(...), table: str = Form(...), what: str = Form("output"), target: str = Form(""),
+         source_object: str = Form(""), others=Depends(_others)):
+    """Rows for the reviewer to look at, the first MAX_ROWS of them and how many there are in all.
+    what = "output": the table as it would be written. Otherwise the rows behind something reported of one
+    target column, its source columns beside what is written: "rule" (rows its rule did not fit), "blank"
+    (rows that leave it blank), "unfit" (values its declared type will not take). Nothing is stored."""
+    _, _, jobs = _job(file, tables, source_object, others)
+    job = _one(jobs, table)
+    if what == "output":
+        _check(jobs)
+        frame = job["out"]
+    else:
+        a = next((a for a in job["chosen"] if a["target"] == target), None)
+        if a is None or what not in ("rule", "blank", "unfit"):
+            raise HTTPException(422, "name a filled target column, and rule, blank or unfit")
+        mapper, source, column = job["mapper"], job["rows"], target.split(".", 1)[1]
+        written = structure._columns(mapper, source, [a], job["translate"])[column].fillna("").astype(str)
+        style = mapper.profiles.get(target, {})
+        mask = {"rule": lambda: planner.apply(a, source)[1], "blank": lambda: written.str.strip() == "",
+                "unfit": lambda: structure.misfits(written, mapper.datatypes.get(target, ""), style.get("date_format") if style.get("date", 0) >= 0.9 else planner.ISO)[0]}[what]()
+        frame = source.loc[mask, a["sources"]].assign(**{f"written to {column}": written[mask]})
+        if not job["join"] and not job["spec"]["filter"] and not job["spec"]["group"]:
+            frame.insert(0, "line of the file", frame.index + 2)  # the heading is line 1
+    return {"columns": [str(c) for c in frame.columns], "rows": frame.head(MAX_ROWS).fillna("").astype(str).values.tolist(), "total": int(len(frame))}
 
 
 @app.post("/api/v1/value-suggestions")
@@ -823,6 +878,79 @@ def saved(source_system: str):
             "code_values": _records(values[values.source_system == system][["code_name", "source_value", "target_value", "status"]])}
 
 
+# Drafts: work in progress on the mapping page, kept on the server. Open like saving on this deployment:
+# whoever names a source system sees its drafts, and whoever can open one can delete it. The admin sees all.
+MAX_STATE = 900_000  # bytes of page state in a draft (the plans of every table, with their rankings): a form field carries up to 1 MB
+
+
+def _writes():
+    if not ALLOW_WRITES:
+        raise HTTPException(403, "saving is switched off on this deployment (LIQ_API_ALLOW_WRITES)")
+
+
+@app.get("/api/v1/drafts")
+def drafts(source_system: str):
+    """The drafts of one source system, newest first: which files, how large, last changed."""
+    return db.list_drafts(_system(source_system))
+
+
+@app.get("/api/v1/drafts/all", dependencies=[Depends(require_admin)])
+def all_drafts():
+    return db.list_drafts()
+
+
+@app.post("/api/v1/drafts")
+def start_draft(file: UploadFile, source_system: str = Form(...), state: str = Form(...), others=Depends(_others)):
+    """Keep the files of an upload with where the reviewer has got to; {"id"} to go on with it later."""
+    _writes()
+    if len(state) > MAX_STATE:
+        raise HTTPException(413, "the draft is too large to keep")
+    files, bundle = [file, *(f for f, _ in others)], io.BytesIO()
+    with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as z:
+        for i, f in enumerate(files):
+            _, raw = _read_csv(f)
+            z.writestr(str(i), raw)
+    return {"id": db.add_draft(_system(source_system), [f.filename or f"file{i}.csv" for i, f in enumerate(files)], bundle.getvalue(), state)}
+
+
+@app.put("/api/v1/drafts/{draft_id}")
+def keep_draft(draft_id: int, state: str = Body(..., embed=True)):
+    """Where the reviewer has got to now; the files of the draft stay as they are."""
+    _writes()
+    if len(state) > MAX_STATE:
+        raise HTTPException(413, "the draft is too large to keep")
+    if not db.set_draft_state(draft_id, state):
+        raise HTTPException(404, "no such draft: it may have been deleted")
+    return {"id": draft_id}
+
+
+@app.get("/api/v1/drafts/{draft_id}")
+def open_draft(draft_id: int):
+    found = db.get_draft(draft_id)
+    if found is None:
+        raise HTTPException(404, "no such draft: it may have been deleted")
+    system, files, _, state = found
+    return {"id": draft_id, "source_system": system, "files": files, "state": state}
+
+
+@app.get("/api/v1/drafts/{draft_id}/files/{n}")
+def draft_file(draft_id: int, n: int):
+    """One of a draft's files, as it was uploaded."""
+    found = db.get_draft(draft_id)
+    if found is None or not 0 <= n < len(found[1]):
+        raise HTTPException(404, "no such file in this draft")
+    with zipfile.ZipFile(io.BytesIO(found[2])) as z:
+        return Response(z.read(str(n)), media_type="text/csv")
+
+
+@app.delete("/api/v1/drafts/{draft_id}")
+def discard_draft(draft_id: int):
+    _writes()
+    if not db.delete_draft(draft_id):
+        raise HTTPException(404, "no such draft: it may have been deleted")
+    return {"deleted": draft_id}
+
+
 @app.get("/api/v1/saved/specification")
 def specification(source_system: str):
     """The mapping specification of one source system as an Excel workbook: what has been saved, with where
@@ -1000,6 +1128,10 @@ def read_dictionary(file: UploadFile, roles: str = Form(""), sheet: str = Form("
     which heading is proposed for what (the technical name, the logical name, key, mandatory, datatype, length,
     refers) and the rows as they would be kept. roles: the admin's own choice of headings, as JSON {role: heading};
     sheet: which sheet of a workbook (default: the first). Nothing is stored."""
+    return _read_dictionary(file, roles, sheet, automap.ROLES)
+
+
+def _read_dictionary(file, roles, sheet, known):
     raw = file.file.read(MAX_UPLOAD + 1)
     if len(raw) > MAX_UPLOAD:
         raise HTTPException(413, f"file larger than {MAX_UPLOAD // 2**20} MB")
@@ -1016,8 +1148,8 @@ def read_dictionary(file: UploadFile, roles: str = Form(""), sheet: str = Form("
     d = automap.dictionary_table(table)
     if d.empty:
         raise HTTPException(422, "the file has no rows under its headings")
-    proposed = automap.dictionary_roles(d)
-    chosen = {**proposed, **{r: h for r, h in (_said(roles) if roles.strip() else {}).items() if r in automap.ROLES and (h in d.columns or h == "")}}
+    proposed = automap.dictionary_roles(d, known)
+    chosen = {**proposed, **{r: h for r, h in (_said(roles) if roles.strip() else {}).items() if r in known and (h in d.columns or h == "")}}
     return {"headings": list(d.columns), "roles": chosen, "rows": automap.dictionary_rows(d, chosen), "sheets": sheets, "sheet": (sheet if sheet in sheets else sheets[0]) if sheets else ""}
 
 
@@ -1058,6 +1190,145 @@ def remove_dictionary(obj: str):
     db.set_dictionary(obj)
     _sources = _source_names()
     return _dictionaries()
+
+
+# ---- target tables on the page ----------------------------------------------------------------
+
+def _origin(table):
+    return "uploaded" if table in db.targets() else "demo" if table in automap.synthetic() else "repository"
+
+
+def _targets():
+    """Every target table there is to train on, with where it comes from, and whether the demo schema is on.
+    A table uploaded since the last training is listed as waiting: it is offered once the model is retrained."""
+    log = db.load_log()
+    saved = log.target.str.split(".", n=1).str[0].value_counts().to_dict() if len(log) else {}
+    trained, mine = get_mappers(), db.targets()
+    listed = [{"table": t, "origin": _origin(t), "columns": len(m.targets), "mappings": int(saved.get(t, 0)), "waiting": ""} for t, m in trained.items()]
+    listed += [{"table": t, "origin": "uploaded", "columns": len(pd.read_csv(io.StringIO(f["dictionary"]))), "mappings": 0, "waiting": "added"} for t, f in mine.items() if t not in trained]
+    for row in listed:
+        if row["origin"] == "uploaded" and row["table"] not in mine:
+            row["waiting"] = "removed"
+        if row["origin"] == "demo" and db.setting("demo_schema", "on") != "on":
+            row["waiting"] = "removed"
+    return {"demo": db.setting("demo_schema", "on") == "on", "tables": listed}
+
+
+@app.get("/api/v1/targets", dependencies=[Depends(require_admin)])
+def target_tables():
+    return _targets()
+
+
+@app.post("/api/v1/targets/read", dependencies=[Depends(require_admin)])
+def read_target_dictionary(file: UploadFile, roles: str = Form(""), sheet: str = Form("")):
+    """A target table's dictionary in whatever layout it came, read for the admin to confirm: as for a source
+    dictionary, with the code list a column takes its values from in place of what it refers to."""
+    return _read_dictionary(file, roles, sheet, automap.TARGET_ROLES)
+
+
+@app.post("/api/v1/targets", dependencies=[Depends(require_admin)])
+def upload_target(data: UploadFile, table: str = Form(...), rows: str = Form(...), name: str = Form(""), spec: str = Form(""), codes: UploadFile | None = None):
+    """Add a target table: a sample of its data (CSV, the columns under their names), its dictionary as rows
+    of the kept form (what read_target_dictionary proposed and the admin confirmed), and optionally its code
+    lists (CSV: code_name, code_value, description) and a specification text for the rule builder. It is
+    learned from, and offered, once the model is retrained."""
+    table = table.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_]+", table):
+        raise HTTPException(422, "the table's name must be letters, digits and underscores")
+    if _origin(table) != "uploaded" and table in get_mappers():
+        raise HTTPException(422, f"{table} is already a target table from the {_origin(table)}: choose another name")
+    try:
+        said = pd.DataFrame(TypeAdapter(list[dict[str, str]]).validate_json(rows), dtype=str).fillna("")
+    except ValidationError:
+        raise HTTPException(422, "rows is not valid")
+    if "column" not in said or said.empty or said["column"].str.strip().eq("").any() or said["column"].duplicated().any():
+        raise HTTPException(422, "the dictionary must name each column of the table once")
+    frame, _ = _read_csv(data)
+    missing, extra = [c for c in said["column"] if c not in frame.columns], [c for c in frame.columns if c not in set(said["column"])]
+    if missing or extra:
+        raise HTTPException(422, "the data and the dictionary must have the same columns"
+                                 + (f"; not in the data: {', '.join(missing[:6])}" if missing else "") + (f"; not in the dictionary: {', '.join(extra[:6])}" if extra else ""))
+    get = lambda c: said[c].str.strip() if c in said else pd.Series("", index=said.index)
+    typed = [f"{t}({n})" if t and n else t or "VARCHAR(4000)" for t, n in zip(get("datatype"), get("length"))]  # a column of no declared type is text
+    dictionary = pd.DataFrame({"table": table, "column": said["column"], "datatype": typed, "code_name": get("code"), "mandatory": get("mandatory"),
+                               "key": get("key"), "name": get("name")})
+    listed = ""
+    if codes is not None:
+        raw = codes.file.read(MAX_UPLOAD + 1)
+        try:
+            c = pd.read_csv(io.BytesIO(raw), dtype=str).fillna("")
+        except Exception:
+            raise HTTPException(400, "could not read the code lists as CSV")
+        if len(raw) > MAX_UPLOAD or not {"code_name", "code_value", "description"} <= set(c.columns):
+            raise HTTPException(422, "the code lists need the columns code_name, code_value and description")
+        listed = c[["code_name", "code_value", "description"]].to_csv(index=False)
+    used = set(dictionary.code_name) - {""}
+    have = set(pd.read_csv(io.StringIO(listed), dtype=str).code_name) if listed else set()
+    if used - have:
+        raise HTTPException(422, f"no values given for the code lists the dictionary names: {', '.join(sorted(used - have)[:6])}")
+    db.set_target(table, {"name": name.strip(), "data": frame[list(said["column"])].to_csv(index=False), "dictionary": dictionary.to_csv(index=False),
+                          "codes": listed, "spec": spec.strip()[:describe.SPEC_CHARS]})
+    return _targets()
+
+
+@app.delete("/api/v1/targets/{table}", dependencies=[Depends(require_admin)])
+def remove_target(table: str):
+    """Remove an uploaded target table, refused while anything saved fills it: delete its mappings first.
+    It stops being offered once the model is retrained."""
+    if table not in db.targets():
+        raise HTTPException(404, f"{table} is not an uploaded target table")
+    log = db.load_log()
+    held = int(log.target.str.startswith(table + ".").sum()) if len(log) else 0
+    if held:
+        raise HTTPException(409, f"{held} saved mappings fill {table}: delete them on the review lists first")
+    db.set_target(table)
+    return _targets()
+
+
+@app.put("/api/v1/targets/demo", dependencies=[Depends(require_admin)])
+def set_demo(on: bool = Body(..., embed=True)):
+    """Switch the built-in demo tables on or off, from the next training. Refused when switching them off
+    would leave nothing to train on."""
+    if not on and not (automap.load_tables(TARGET_DIR) if Path(TARGET_DIR).is_dir() else {}) and not _extra_dirs():
+        raise HTTPException(422, "there is no other target table: upload one before switching the demo tables off")
+    db.set_setting("demo_schema", "on" if on else "off")
+    return _targets()
+
+
+# ---- what reviewers did with what was suggested ------------------------------------------------
+
+BANDS = (("80% and above", 0.8), ("60% to 80%", 0.6), ("under 60%", 0.0))
+
+
+@app.get("/api/v1/changes", dependencies=[Depends(require_admin)])
+def changes():
+    """What was suggested against what was saved, from every save since suggestions were kept: per save, each
+    suggestion kept, changed (from what to what) or removed, and each rule added by hand; in total, how often
+    suggestions were kept by the confidence they were shown with and by table. A file saved again counts once,
+    as last saved."""
+    last = {}
+    for s in db.shown():
+        last[(s["source_system"], s["table"], s["file"])] = s
+    saves, by_band, by_table = [], {b: {"kept": 0, "changed": 0, "removed": 0} for b, _ in BANDS}, {}
+    say = lambda a: rules.words(a["rule"], list(a["sources"]), a.get("params") or {})
+    for (system, table, file), s in reversed(list(last.items())):
+        shown, kept = {a["target"]: a for a in s["plan"]["shown"]}, {a["target"]: a for a in s["plan"]["saved"]}
+        rows = []
+        for target, a in shown.items():
+            b = kept.get(target)
+            outcome = "removed" if b is None else "kept" if planner.key(a) == planner.key(b) else "changed"
+            band = next(name for name, floor in BANDS if float(a.get("confidence") or 0) >= floor)
+            by_band[band][outcome] += 1
+            by_table.setdefault(table, {"kept": 0, "changed": 0, "removed": 0, "added": 0})[outcome] += 1
+            if outcome != "kept":
+                rows.append({"target": target.split(".", 1)[1], "outcome": outcome, "suggested": say(a), "saved": say(b) if b else "", "confidence": a.get("confidence")})
+        for target, b in kept.items():
+            if target not in shown:
+                by_table.setdefault(table, {"kept": 0, "changed": 0, "removed": 0, "added": 0})["added"] += 1
+                rows.append({"target": target.split(".", 1)[1], "outcome": "added", "suggested": "", "saved": say(b), "confidence": None})
+        saves.append({"source_system": system, "table": table, "file": file, "model_run": s["model_run"], "suggested": len(shown),
+                      "kept": sum(planner.key(a) == planner.key(kept[t]) for t, a in shown.items() if t in kept), "rows": rows})
+    return {"saves": saves, "by_confidence": [{"band": b, **by_band[b]} for b, _ in BANDS], "by_table": [{"table": t, **c} for t, c in by_table.items()]}
 
 
 class RuleExample(BaseModel):

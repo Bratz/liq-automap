@@ -103,6 +103,39 @@ shown_plans = sa.Table(
     sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
 )
 
+# Work in progress on the mapping page: the files of an upload and where the reviewer had got to, kept so a
+# reload or another computer can go on with it. Listed per source system and open to whoever names the system;
+# kept until someone deletes it. The files of a draft are stored before anything is saved or approved.
+drafts = sa.Table(
+    "drafts", metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("source_system", sa.Text, nullable=False),
+    sa.Column("files", sa.Text, nullable=False),          # JSON list of the file names, in the order sent
+    sa.Column("content", sa.LargeBinary, nullable=False),  # a zip of the files, named 0, 1, ...
+    sa.Column("state", sa.Text, nullable=False),           # JSON: what the page holds (tables chosen, rules, ticks)
+    sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+)
+
+# Target tables an admin uploaded, beside the demo schema and the repository's targets/ folders. Each is what a
+# target folder holds: a sample of the table's data, its dictionary as datatypes.csv, and optionally its code
+# lists and a specification text. Learned from at the next training.
+target_tables = sa.Table(
+    "target_tables", metadata,
+    sa.Column("table_name", sa.Text, primary_key=True),
+    sa.Column("name", sa.Text, nullable=False, server_default=""),    # the table's logical name
+    sa.Column("data", sa.Text, nullable=False),                       # CSV: a sample of the table's rows
+    sa.Column("dictionary", sa.Text, nullable=False),                 # CSV: table,column,datatype,code_name,mandatory,key,name
+    sa.Column("codes", sa.Text, nullable=False, server_default=""),   # CSV: code_name,code_value,description
+    sa.Column("spec", sa.Text, nullable=False, server_default=""),    # what the rule builder is told of the table
+)
+
+# One value per name: switches an admin sets for the whole deployment ("demo_schema": on / off).
+settings = sa.Table(
+    "settings", metadata,
+    sa.Column("key", sa.Text, primary_key=True),
+    sa.Column("value", sa.Text, nullable=False),
+)
+
 # Source dictionaries an admin uploaded, beside (and over) the repository's dictionaries/<object>.csv.
 source_dictionaries = sa.Table(
     "source_dictionaries", metadata,
@@ -414,6 +447,66 @@ def delete_source_systems(systems):
         conn.execute(sa.delete(shown_plans).where(shown_plans.c.source_system.in_(systems)))
         gone["files"] = _drop_orphans(conn, files)
     return gone
+
+
+# ---- target tables an admin uploaded, and deployment switches ----------------------------
+
+def targets():
+    """{table: {"name", "data", "dictionary", "codes", "spec"}} as uploaded."""
+    with get_engine().connect() as conn:
+        return {t: {"name": n, "data": d, "dictionary": k, "codes": c, "spec": s} for t, n, d, k, c, s in conn.execute(sa.select(target_tables)).tuples()}
+
+
+def set_target(table, fields=None):
+    """Keep an uploaded target table; fields=None removes it."""
+    with get_engine().begin() as conn:
+        conn.execute(sa.delete(target_tables).where(target_tables.c.table_name == table))
+        if fields is not None:
+            conn.execute(sa.insert(target_tables).values(table_name=table, **fields))
+
+
+def setting(key, default=""):
+    with get_engine().connect() as conn:
+        value = conn.scalar(sa.select(settings.c.value).where(settings.c.key == key))
+    return default if value is None else value
+
+
+def set_setting(key, value):
+    with get_engine().begin() as conn:
+        conn.execute(sa.delete(settings).where(settings.c.key == key))
+        conn.execute(sa.insert(settings).values(key=key, value=value))
+
+
+# ---- drafts ------------------------------------------------------------------------------
+
+def list_drafts(source_system=None):
+    """[{"id", "source_system", "files", "size", "updated_at"}], newest first; of one source system, or all."""
+    q = sa.select(drafts.c.id, drafts.c.source_system, drafts.c.files, sa.func.length(drafts.c.content), drafts.c.updated_at).order_by(drafts.c.id.desc())
+    with get_engine().connect() as conn:
+        return [{"id": i, "source_system": s, "files": json.loads(f), "size": int(n or 0), "updated_at": str(at)[:19]}
+                for i, s, f, n, at in conn.execute(q if source_system is None else q.where(drafts.c.source_system == source_system)).tuples()]
+
+
+def add_draft(source_system, files, content, state):
+    with get_engine().begin() as conn:
+        return conn.execute(sa.insert(drafts).values(source_system=source_system, files=json.dumps(files), content=content, state=state)).inserted_primary_key[0]
+
+
+def get_draft(draft_id):
+    """(source system, file names, zip of the files, state as JSON text), or None."""
+    with get_engine().connect() as conn:
+        row = conn.execute(sa.select(drafts.c.source_system, drafts.c.files, drafts.c.content, drafts.c.state).where(drafts.c.id == int(draft_id))).first()
+    return None if row is None else (row[0], json.loads(row[1]), bytes(row[2]), row[3])
+
+
+def set_draft_state(draft_id, state):
+    with get_engine().begin() as conn:
+        return conn.execute(sa.update(drafts).where(drafts.c.id == int(draft_id)).values(state=state, updated_at=sa.func.now())).rowcount
+
+
+def delete_draft(draft_id):
+    with get_engine().begin() as conn:
+        return conn.execute(sa.delete(drafts).where(drafts.c.id == int(draft_id))).rowcount
 
 
 # ---- source dictionaries ---------------------------------------------------------------
