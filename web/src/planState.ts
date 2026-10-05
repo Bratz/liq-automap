@@ -20,9 +20,10 @@ export const GENERATED = "generated"; // a running number where no source column
 export const DESCRIBED = "described"; // built by the language model from the reviewer's words: to be checked
 const DOUBT_SCORE = 0.3; // a described rule is questioned when the app's own matching scores its column under this for the target
 export const ONE_SIDED = [HEADER_ONLY, VALUES_ONLY];
-// Column suggestions. Measured on the demo schema (article_model.confidence_table, 315 simulated
-// columns): 100% right at 0.6 and above, 73% below. On a file with abbreviated headers everything
-// at 0.8 and above was right, with one miss at 0.77. So: High from 0.8, Low below 0.6.
+// Column suggestions: High from 0.8, Low below 0.6. Measured with bench.py (three seeds): on simulated
+// sources with headers that say something, 1,369 placements at 0.8 and above, 11 wrong; of the 1,301
+// resting on header and values, 2 wrong. On the two sample files, 28 placements at 0.6 and above, none
+// wrong; the three wrong ones were all below 0.6.
 export const levelOf = (r: { basis: string; confidence: number }) => band(r.basis === APPROVED, r.confidence, 0.8, 0.6);
 // Code values: the score is how the label matched (1 exact, 0.95 a word, 0.85 initials, 0.8 a prefix, 0.7 one letter).
 export const valueLevel = (v: ValueRow) => band(v.basis === "approved earlier", v.confidence, 0.8, 0.5);

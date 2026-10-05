@@ -163,6 +163,7 @@ def score(mapper, src, truth, **tags):
     """One record per source column: the right target's rank, the top score, whether and how it was placed."""
     plan = planner.plan(mapper, src, LOG, "bench")
     placed = {c: a["target"] for a in plan["assignments"] if a["sources"] for c in a["sources"]}
+    shown = {c: a for a in plan["assignments"] for c in a["sources"]}  # the confidence and basis the reviewer is shown
     # will the declared type take what each placement writes? Coded columns as the page offers them: with the
     # code suggested for each value, where there is one
     out = structure._columns(mapper, src, plan["assignments"], {
@@ -181,7 +182,8 @@ def score(mapper, src, truth, **tags):
         rows.append({**tags, "column": c, "matchable": want is not None, "top": max(of[c].values(), default=0.0),
                      "rank": order.index(want) + 1 if want in order else np.inf,
                      "placed": c in placed, "right": want is not None and placed.get(c) == want,
-                     "fits": fits.get(c)})
+                     "fits": fits.get(c), "confidence": shown[c]["confidence"] if c in shown else np.nan,
+                     "basis": shown[c]["basis"] if c in shown else ""})
     return rows
 
 
@@ -215,6 +217,30 @@ def checks(records):
         right, wrong = d[d.right], d[~d.right]
         rows[key] = {"right": len(right), "right, blocked": int((right.fits == False).sum()),  # noqa: E712  (None = not checked)
                      "wrong": len(wrong), "wrong, blocked": int((wrong.fits == False).sum())}  # noqa: E712
+    return rows
+
+
+CUTS = (0.95, 0.9, 0.85, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3)
+
+
+def reliability(d):
+    """How often a placement is right, by the confidence it is shown with: what the levels (High, Low) and
+    automatic approval should be read from. Per line, over the placements at or above the confidence:
+    how many, how many wrong, the share right, and the most the error rate could be (the upper end of a
+    95% interval: with no error seen in n placements that is still about 3/n). "both kinds" counts only
+    placements resting on header and values, which is what automatic approval takes."""
+    from scipy.stats import beta
+    worst = lambda wrong, n: float(beta.ppf(0.95, wrong + 1, n - wrong)) if n > wrong else 1.0  # one-sided Clopper-Pearson
+    placed = d[d.placed]
+    rows = {}
+    for cut in CUTS:
+        row = {}
+        for label, g in (("all", placed), ("both kinds", placed[placed.basis == "model"])):
+            at = g[g.confidence >= cut]
+            wrong = int((~at.right).sum())
+            row.update({f"{label}: placed": len(at), f"{label}: wrong": wrong,
+                        f"{label}: right": at.right.mean() if len(at) else np.nan, f"{label}: error at most": worst(wrong, len(at)) if len(at) else np.nan})
+        rows[f"{cut:.2f} and above"] = row
     return rows
 
 
@@ -386,10 +412,14 @@ def main(argv):
         low = {k: round(sets[k]["f1"], 3) for k, v in FLOOR.items() if sets[k]["f1"] < v}
         assert not low, f"under the floor {FLOOR}: {low}"
         return
+    usable = records.set.isin(["legacy", "nameguess", "renamed", "harder values"])
+    show("How often a placement is right, by confidence: simulated, headers that say something", reliability(records[usable]))
+    show("... simulated, headers that say nothing", reliability(records[records.set == "meaningless"]))
     show("Simulated sources by table, legacy disguise (F1)", pd.Series({t: prf(g)[2] for t, g in records[records.set == "legacy"].groupby("table")}).to_frame("f1"))
     real_records, real_parts = real_sets(tables, fit_args, variants=not fast)
     real_sets_ = report(real_records, ["set", "glossary"])
     show(f"Real files (logical-name terms {'on' if names.EMBED_URL else 'off: LIQ_EMBED_URL is not set'})", real_sets_)
+    show("How often a placement is right, by confidence: the real files", reliability(real_records[real_records.glossary == "as shipped"]))
     show("The check on declared types, on the real files", checks(real_records[real_records.glossary == "as shipped"]))
     if "--out" in argv:
         json.dump({**sets, **real_sets_}, open(argv[argv.index("--out") + 1], "w"), indent=1)
