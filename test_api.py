@@ -761,6 +761,28 @@ def test_rules_from_instructions(monkeypatch):
     assert schema["anyOf"][0]["properties"]["target"]["enum"][0] == "ROW_ID" and "RMRKS" in schema["anyOf"][0]["properties"]["sources"]["items"]["enum"]
     assert ask("x" * 301).status_code == 422 and client.get("/api/v1/describe/nope").status_code == 404
 
+    # an admin gives the rule builder examples for a table: up to five, each checked against the table and the rules
+    auth = _admin(monkeypatch)
+    give = lambda answer, said="Status is always 7.", table=T: client.post("/api/v1/rule-examples", json={"table": table, "instruction": said, "answer": answer}, headers=auth)
+    good = {"target": "DOC_STAT", "rule": "constant", "sources": [], "params": {"value": "7"}}
+    assert client.get("/api/v1/rule-examples").status_code == 401 and client.post("/api/v1/rule-examples", json={"table": T, "instruction": "x", "answer": good}).status_code == 401
+    assert give(good, table="nope").status_code == 404
+    for bad in ({**good, "target": "NO_SUCH"}, {**good, "rule": "explode"}, {**good, "params": {"width": 3}}, {**good, "then": [{"rule": "join"}]}):
+        assert give(bad).status_code == 422, bad
+    assert give(good, said=" ").status_code == 422
+    kept = give(good).json()
+    assert kept["max"] == 5 and [(e["table"], e["instruction"], e["answer"]["rule"]) for e in kept["examples"]] == [(T, "Status is always 7.", "constant")]
+    wait(ask("Issue date from ISSUE_DATE.").json()["id"])
+    assert seen[-1][0][0]["content"].endswith('Examples for this table:\nInstruction: Status is always 7.\nAnswer: ' + json.dumps(kept["examples"][0]["answer"]))
+    for i in range(4):
+        assert give(good, said=f"Status is always 7, said again {i}.").status_code == 200
+    assert give(good, said="A sixth.").status_code == 422
+    ids = [e["id"] for e in client.get("/api/v1/rule-examples", headers=auth).json()["examples"]]
+    assert client.delete(f"/api/v1/rule-examples/{ids[0]}").status_code == 401
+    assert [len(client.delete(f"/api/v1/rule-examples/{i}", headers=auth).json()["examples"]) for i in ids] == [4, 3, 2, 1, 0]
+    wait(ask("Issue date from ISSUE_DATE.").json()["id"])
+    assert "Examples for this table" not in seen[-1][0][0]["content"]
+
 
 def test_an_extract_with_repeats_blank_mandatory_values_and_mixed_case(monkeypatch):
     monkeypatch.setattr(main, "ALLOW_WRITES", True)

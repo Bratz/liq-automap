@@ -1,11 +1,19 @@
-"""Rules that fill one target column: copy, split, join, reformat, tidy, or a constant.
+"""Rules that fill one target column: copy, split, join, reformat, tidy, a constant, or one value or
+another by a condition.
 
 Every rule takes the source columns as string Series (blank = "") and returns the output Series plus
 a boolean Series marking the rows the rule did not fit. A misfit row still gets the rule's best
-effort; it is reported, never dropped. One rule per target column: rules are not chained.
+effort; it is reported, never dropped.
+
+A rule may be followed by up to MAX_STEPS more, each applied to the output of the one before
+("take the part after the dash, then pad it to ten"): its params then hold "then", the further rules
+as JSON text [{"rule", "params"}]. Only rules that read one column can follow.
+ponytail: the chain is text inside params, not a column of its own in the store, which keeps every
+saved mapping as it is; a steps column if chains ever need querying.
 
   python rules.py     self-check
 """
+import json
 import re
 from datetime import datetime
 
@@ -38,7 +46,15 @@ RULES = {
     "number": ("format", 1, ["style"]),
     "constant": ("constant", 0, ["value"]),  # no source column: the same value on every row
     "sequence": ("constant", 0, ["prefix", "width", "start"]),  # no source column: R0000000000000001, ...2, in row order
+    # "value" where the first column passes the test, else "otherwise" or what "otherwise_column" holds. test:
+    #   in (one of "values", separated by |), blank, not_blank, gt / lt ("than": a number, or a date as
+    #   YYYY-MM-DD with the column read as "format"), same_as (the column named there).
+    # A column named in the params is one of the rule's sources.
+    "when": ("condition", None, ["test", "values", "than", "same_as", "format", "value", "otherwise", "otherwise_column"]),
 }
+TESTS = ("in", "blank", "not_blank", "gt", "lt", "same_as")
+STEPS = [r for r, (_, reads, _) in RULES.items() if reads == 1 and r != "copy"]  # the rules that can follow another
+MAX_STEPS = 2
 
 
 def _words(s):
@@ -62,14 +78,79 @@ def _parse_number(value, thousands, decimal):
     return (value.replace(thousands, "") if thousands else value).replace(decimal, ".")
 
 
+def steps(params):
+    """The rules that follow a rule, from its params: [(rule, params)]. ValueError if they cannot."""
+    raw = (params or {}).get("then")
+    if not raw:
+        return []
+    try:
+        found = json.loads(raw) if isinstance(raw, str) else raw
+        out = [(str(s["rule"]), dict(s.get("params") or {})) for s in found]
+    except (TypeError, KeyError, ValueError):
+        raise ValueError('the further rules must read [{"rule": ..., "params": {...}}]') from None
+    if len(out) > MAX_STEPS:
+        raise ValueError(f"at most {MAX_STEPS} further rules can follow a rule")
+    for rule, _ in out:
+        if rule not in STEPS:
+            raise ValueError(f"{rule} cannot follow another rule: only a rule that reads one column can")
+    return out
+
+
 def apply(rule, columns, params=None, index=None):
     """(output Series, misfit Series). columns: the source columns, in order. A blank source value
     gives a blank output and is never a misfit: emptiness is the data's business, not the rule's.
-    index: the rows to produce, needed only by the rules that read no column (constant, sequence)."""
+    index: the rows to produce, needed only by the rules that read no column (constant, sequence).
+    The rules in params["then"] are applied to the output in turn; a row any of them did not fit is a misfit."""
+    out, misfit = _one(rule, columns, params, index)
+    for step, its in steps(params):
+        out, more = _one(step, [out], its)
+        misfit = misfit | more
+    return out, misfit
+
+
+def _when(cols, params):
+    """One value where the first column passes the test, another where it does not."""
+    by = {c.name: c.str.strip() for c in cols}
+    s, test = cols[0].str.strip(), params.get("test", "in")
+    blank, misfit = s == "", pd.Series(False, index=s.index)
+
+    def column(name):
+        if params[name] not in by:
+            raise ValueError(f"{params[name]} is named in the rule and is not one of its source columns")
+        return by[params[name]]
+    if test == "in":
+        hit = s.str.casefold().isin([v.strip().casefold() for v in str(params.get("values", "")).split("|") if v.strip()])
+    elif test in ("blank", "not_blank"):
+        hit = blank if test == "blank" else ~blank
+    elif test in ("gt", "lt"):
+        than = str(params.get("than", "")).strip()
+        try:
+            limit, read = float(than), pd.to_numeric(s, errors="coerce")
+        except ValueError:
+            try:
+                limit = datetime.strptime(than, "%Y-%m-%d")
+            except ValueError:
+                raise ValueError("the value to compare with must be a number, or a date written YYYY-MM-DD") from None
+            read = pd.to_datetime(s, format=DATE_FORMATS.get(params.get("format"), "%Y-%m-%d"), errors="coerce")
+        misfit = ~blank & read.isna()                      # not a number, not a date: neither above nor below
+        hit = (read > limit) if test == "gt" else (read < limit)
+    elif test == "same_as":
+        hit = ~blank & (s.str.casefold() == column("same_as").str.casefold())
+    else:
+        raise ValueError(f"unknown test: {test} (one of {', '.join(TESTS)})")
+    no = column("otherwise_column") if params.get("otherwise_column") else pd.Series(str(params.get("otherwise", "")), index=s.index)
+    return no.where(~hit.fillna(False), str(params.get("value", ""))), misfit
+
+
+def _one(rule, columns, params=None, index=None):
     if rule not in RULES:
         raise ValueError(f"unknown rule: {rule}")
     params = params or {}
     cols = [c.fillna("").astype(str) for c in columns]
+    if rule == "when":
+        if not cols:
+            raise ValueError("when needs the column to test")
+        return _when(cols, params)
     if RULES[rule][1] == 0:
         if cols:
             raise ValueError(f"{rule} reads no source column")
@@ -202,6 +283,32 @@ def demo():
     assert out.tolist() == ["EUR"] * 3 and not misfit.any()
     out, misfit = apply("sequence", [], {"prefix": "R", "width": 3, "start": 998}, index=pd.RangeIndex(3))
     assert out.tolist() == ["R998", "R999", "R1000"] and misfit.tolist() == [False, False, True]
+    # one value or another, by a test on the first column
+    S2 = lambda name, *v: pd.Series(list(v), dtype=str, name=name)
+    state, amount, other = S2("state", "Expired", "received", "", "Lost"), S2("amt", "150000", "99", "x", ""), S2("alt", "expired", "A", "B", "LOST")
+    when = lambda cols, **p: [x.tolist() for x in apply("when", cols, p)]
+    assert when([state], test="in", values="expired|lost", value="3", otherwise="7") == [["3", "7", "7", "3"], [False] * 4]
+    assert when([state], test="blank", value="7", otherwise_column="state")[0] == ["Expired", "received", "7", "Lost"]
+    assert when([state], test="not_blank", value="Y", otherwise="N")[0] == ["Y", "Y", "N", "Y"]
+    assert when([amount], test="gt", than="100000", value="HIGH", otherwise="LOW") == [["HIGH", "LOW", "LOW", "LOW"], [False, False, True, False]]
+    assert when([S2("d", "31/12/2024", "01/01/2020", "")], test="lt", than="2023-06-30", format="DD/MM/YYYY", value="OLD", otherwise="")[0] == ["", "OLD", ""]
+    assert when([state, other], test="same_as", same_as="alt", value="Y", otherwise="N")[0] == ["Y", "N", "N", "Y"]
+    for bad in ({"test": "maybe"}, {"test": "gt", "than": "soon"}, {"test": "same_as", "same_as": "nope"}):
+        try:
+            apply("when", [state], bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    # a rule followed by others, each on the output of the one before; a misfit of any is a misfit
+    out, misfit = apply("split_part", [S("LN - 42", "LN - 1234567", "nodash")], {"delimiter": "-", "index": 2, "then": '[{"rule": "lpad", "params": {"width": 5}}]'})
+    assert out.tolist() == ["00042", "1234567", ""] and misfit.tolist() == [False, True, True]
+    assert apply("copy", [S(" ab ")], {"then": [{"rule": "trim"}, {"rule": "upper"}]})[0].tolist() == ["AB"]
+    for bad in ('[{"rule": "join"}]', '[{"rule": "trim"}, {"rule": "trim"}, {"rule": "trim"}]', "not json", '[{"params": {}}]'):
+        try:
+            apply("copy", [S("a")], {"then": bad})
+            raise AssertionError(bad)
+        except ValueError:
+            pass
     for rule in set(RULES) - {"constant", "sequence"}:  # every rule runs on blanks without error and never calls a blank a misfit
         out, misfit = apply(rule, [S("", "")] if rule != "join" else [S("", ""), S("", "")], {"width": 3, "index": 1, "length": 2})
         assert out.tolist() == ["", ""] and not misfit.any(), rule

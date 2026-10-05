@@ -46,7 +46,42 @@ def staging_name(name):
 
 def expression(a):
     """(SQL text expression, [review notes]) producing what rules.apply produces for assignment a."""
-    rule, params, notes = a["rule"], a.get("params") or {}, []
+    sql, notes = _one(a["rule"], a.get("params") or {}, [ident(c) for c in a["sources"]], list(a["sources"]))
+    for rule, params in rules.steps(a.get("params")):  # each further rule reads what the one before wrote
+        sql, more = _one(rule, params, [f"({sql})"], [])
+        notes += more
+    return sql, notes
+
+
+def _when(params, cols, names):
+    """CASE WHEN the first column passes the test THEN one value ELSE another, as rules._when."""
+    by, x, test, notes = dict(zip(names, cols)), f"TRIM({cols[0]})", params.get("test", "in"), []
+    if test == "in":
+        values = [v.strip().lower() for v in str(params.get("values", "")).split("|") if v.strip()]
+        cond = f"LOWER({x}) IN ({', '.join(lit(v) for v in values)})" if values else "1 = 0"
+    elif test in ("blank", "not_blank"):
+        cond = f"COALESCE({x}, '') {'=' if test == 'blank' else '<>'} ''"
+    elif test in ("gt", "lt"):
+        than, op = str(params.get("than", "")).strip(), ">" if test == "gt" else "<"
+        try:
+            cond = f"CAST(NULLIF({x}, '') AS DECIMAL(38, 10)) {op} {float(than)!r}"
+            notes.append("The comparison casts the column to a number: a value that is not one fails the statement, where the app only reports it.")
+        except ValueError:
+            read, more = _one("date", {"format": params.get("format", "YYYY-MM-DD")}, [cols[0]], [])
+            cond, notes = f"NULLIF({read}, '') {op} {lit(than)}", notes + more
+    elif test == "same_as":
+        cond = f"COALESCE({x}, '') <> '' AND LOWER({x}) = LOWER(TRIM({by[params['same_as']]}))"
+    else:
+        raise ValueError(f"unknown test: {test}")
+    no = f"TRIM({by[params['otherwise_column']]})" if params.get("otherwise_column") else lit(params.get("otherwise", ""))
+    return f"CASE WHEN {cond} THEN {lit(params.get('value', ''))} ELSE {no} END", notes
+
+
+def _one(rule, params, cols, names):
+    """One rule over column expressions already in SQL (a column's name, or the rule before it)."""
+    notes = []
+    if rule == "when":
+        return _when(params, cols, names)
     if rule == "constant":
         return lit(params.get("value", "")), notes
     if rule == "sequence":
@@ -54,7 +89,6 @@ def expression(a):
         notes.append("Running number: a staging table has no row order, so the numbers will not match the mapped file row for row; "
                      "order by a real column if the order matters. With a repeating group every SELECT numbers from the start again.")
         return f"{lit(params.get('prefix', ''))} || LPAD(CAST({start - 1} + ROW_NUMBER() OVER (ORDER BY 1) AS VARCHAR({width + 10})), {width}, '0')", notes
-    cols = [ident(c) for c in a["sources"]]
     x = f"TRIM({cols[0]})"
     if rule == "copy":
         return cols[0], notes
@@ -121,28 +155,37 @@ def statement(table, assignments, datatypes, staging, translate=None, heading=()
     translate: {target: {source value: target code}} for coded columns. heading: lines for the top comment.
     spec: the table's structure (structure.py): a row filter becomes a WHERE, each member of a repeating
     group a SELECT of its own. keys: the table's key columns; when all are filled, rows with a blank
-    key are left out and identical rows collapsed (DISTINCT, or UNION between group members)."""
+    key are left out and identical rows collapsed (DISTINCT, or UNION between group members).
+    Where a column is a running number, the rows are made distinct without it first and numbered after,
+    as the app does: rows alike in everything else are written once."""
     translate, staging, spec = translate or {}, staging_name(staging), spec or {}
     members = (spec.get("group") or {}).get("members") or [None]
     keyed = bool(keys) and set(keys) <= {a["target"].split(".", 1)[1] for a in assignments}
     columns, notes, queries = [], [], []
+    numbered = {a["target"] for a in assignments if a["rule"] == "sequence"}
+    once = bool(numbered) and len(numbered) < len(assignments)  # distinct without the running number, then numbered
     for member in members:
         rename = dict(zip(members[0], member)) if member else {}
-        selects, key_sql = [], []
+        selects, key_sql, outer = [], [], []
         for a in assignments:
             column = a["target"].split(".", 1)[1]
-            sql, found = expression({**a, "sources": [rename.get(c, c) for c in a["sources"]]})
+            params = {k: rename.get(v, v) if k in ("same_as", "otherwise_column") else v for k, v in (a.get("params") or {}).items()}
+            sql, found = expression({**a, "sources": [rename.get(c, c) for c in a["sources"]], "params": params})
             lookup = translate.get(a["target"])
             if lookup:
                 whens = " ".join(f"WHEN {lit(fold(k))} THEN {lit(v)}" for k, v in lookup.items())
                 sql = f"CASE LOWER(TRIM({sql})) {whens} ELSE {sql} END"  # RECEIVED and Received are one value
                 found.append(f"{len(lookup)} source values are translated to target codes; any other value is passed through unchanged.")
-            if keyed and column in keys:
+            if keyed and column in keys and a["target"] not in numbered:  # a running number is never blank
                 key_sql.append(sql)
             dtype = datatypes.get(a["target"], "")
             if dtype and not _CHAR_TYPE.match(dtype):
                 sql = f"CAST(NULLIF(TRIM({sql}), '') AS {dtype})"  # the staging column is text; blank becomes NULL
-            selects.append(f"    {sql} AS {_name(column)}")
+            if once and a["target"] in numbered:
+                outer.append(f"    {sql} AS {_name(column)}")
+            else:
+                selects.append(f"    {sql} AS {_name(column)}")
+                outer.append(f"    {_name(column)}")
             if member is members[0]:
                 columns.append(_name(column))
                 notes += [f"{column}: {n}" for n in found]
@@ -152,14 +195,18 @@ def statement(table, assignments, datatypes, staging, translate=None, heading=()
         if member:  # a set of the repeating group with nothing in it is not a row
             where.append("(" + " OR ".join(f"COALESCE(TRIM({ident(c)}), '') <> ''" for c in member) + ")")
         where += [f"NULLIF(TRIM({k}), '') IS NOT NULL" for k in key_sql]
-        query = ["SELECT DISTINCT" if keyed and len(members) == 1 else "SELECT", ",\n".join(selects), f"FROM {staging}"]
+        query = ["SELECT DISTINCT" if once or (keyed and len(members) == 1) else "SELECT", ",\n".join(selects), f"FROM {staging}"]
         if where:
             query.append("WHERE " + "\n  AND ".join(where))
+        if once:
+            query = ["SELECT", ",\n".join(outer), "FROM (", *query, ") AS distinct_rows"]
         queries.append("\n".join(query))
     if spec.get("filter"):
         notes.append(f"Only rows where {spec['filter']['column']} is one of the listed values feed this table.")
     if len(members) > 1:
         notes.append(f"The file repeats this table's columns {len(members)} times in a row; each set is read by its own SELECT.")
+    if once:
+        notes.append("Rows alike in every column but the running number are read once, then numbered.")
     if keyed:
         notes.append(f"One row per key ({', '.join(keys)}): rows with a blank key are left out and identical rows collapsed. "
                      "Rows that share a key but differ are NOT resolved here and would all be inserted.")

@@ -279,7 +279,7 @@ def _checked_assignments(mapper, table, src, assignments):
         elif rules.RULES[a.rule][1] == 1 and len(a.sources) != 1:
             problem = f"uses {a.rule}, which reads exactly one source column"
         elif rules.RULES[a.rule][1] is None and not a.sources:
-            problem = "joins no columns"
+            problem = "reads no column"
         elif a.rule == "constant" and str(a.params.get("value", "")).strip() == "":
             problem = "is a constant with no value"
         if problem is None:
@@ -467,10 +467,11 @@ _one_at_a_time = threading.Lock()
 def _describe(state, mapper, table, rows, spec, lines):
     with _one_at_a_time:
         try:
+            examples = [(e["instruction"], e["answer"]) for e in db.examples(table)]
             if not lines:  # opened a table: have the model read the prompt now, before anyone types
-                describe.chat(describe.messages(mapper, table, rows, spec, "(none yet)"), max_tokens=1)
+                describe.chat(describe.messages(mapper, table, rows, spec, "(none yet)", examples), max_tokens=1)
             for line in lines:
-                state["lines"].append(describe.rule_for(mapper, table, rows, spec, line))
+                state["lines"].append(describe.rule_for(mapper, table, rows, spec, line, examples))
         except Exception as e:  # never leave the page waiting on a job that died
             state["lines"].append({"line": "", "status": "failed", "message": f"stopped: {e}"})
         finally:
@@ -588,8 +589,6 @@ def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...
         heading += [f"{t.split('.', 1)[1]} (mandatory) is blank in {n} of the file's rows" for t, n in r["blank_mandatory"].items()]
         heading += [f"{t.split('.', 1)[1]}: {m['count']} values the declared type will not take ({m['why']}; e.g. {', '.join(repr(v) for v in m['examples'])}). The cast will fail on them."
                     for t, m in r["type_misfits"].items()]
-        if r["duplicates"] and any(a["rule"] == "sequence" for a in chosen):
-            heading.append(f"{r['duplicates']} rows of the file repeat another row: the app writes them once, this statement numbers every row it reads.")
         if report["unused"]:
             heading.append(f"Source columns not used by any table: {', '.join(report['unused'])}")
         try:
@@ -768,6 +767,40 @@ def _glossary():
 
 
 _glossary()  # on start: the admin's edits are in force before the first request
+
+
+class RuleExample(BaseModel):
+    table: str
+    instruction: str
+    answer: dict  # {"target", "rule", "sources", "params", "then"}: the rule the instruction should give
+
+
+@app.get("/api/v1/rule-examples", dependencies=[Depends(require_admin)])
+def rule_examples():
+    """The examples an admin gave the rule builder, and how many a table may have."""
+    return {"examples": db.examples(), "max": describe.MAX_EXAMPLES}
+
+
+@app.post("/api/v1/rule-examples", dependencies=[Depends(require_admin)])
+def add_rule_example(req: RuleExample):
+    """Give the rule builder an example for a table: an instruction and the rule it should give. Used
+    from the next instruction on, for that table only."""
+    mapper = get_mapper(req.table)
+    if len(db.examples(req.table)) >= describe.MAX_EXAMPLES:
+        raise HTTPException(422, f"a table has at most {describe.MAX_EXAMPLES} examples: each one lengthens what the model reads for every instruction")
+    if len(req.instruction) > MAX_LINE_CHARS:
+        raise HTTPException(422, f"an instruction has at most {MAX_LINE_CHARS} characters")
+    try:
+        db.add_example(req.table, req.instruction.strip(), describe.check_example(mapper, req.instruction, req.answer))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return rule_examples()
+
+
+@app.delete("/api/v1/rule-examples/{example_id}", dependencies=[Depends(require_admin)])
+def delete_rule_example(example_id: int):
+    db.delete_examples([example_id])
+    return rule_examples()
 
 
 @app.get("/api/v1/glossary", dependencies=[Depends(require_admin)])

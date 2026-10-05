@@ -1,0 +1,37 @@
+# ============================================================================
+# The rule builder against the model on the VM, run by hand
+# (Actions -> Bench: rule builder instructions -> Run workflow).
+# bench/instructions.json holds instructions in words with the rule each should give; this runs every
+# one through describe.py and the language model on the VM and prints the outcome per line and per set,
+# between INSTRUCTIONS-BEGIN and INSTRUCTIONS-END. Nothing on the site changes. The rule builder waits
+# while this runs (one answer at a time); about a quarter of an hour.
+# ============================================================================
+name: "Bench: rule builder instructions"
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  instructions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: SSH into VM and run the instructions
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          command_timeout: 85m
+          script: |
+            set -e
+            cd ~/liq-automap/deploy/oci
+            sudo docker compose cp ../../bench liq-api:/app/bench
+            sudo docker compose cp ../../samples liq-api:/app/samples
+            echo INSTRUCTIONS-BEGIN
+            sudo docker compose exec -T liq-api python - --instructions < ../../bench.py 2>/dev/null
+            echo INSTRUCTIONS-END

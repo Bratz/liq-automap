@@ -252,3 +252,37 @@ def test_two_dates_the_wrong_way_round_change_places():
         return out.sort_values(["source_column", "score"], ascending=[True, False])
     mapper.match = wrong
     assert placed(src) == right
+
+
+def test_sql_for_a_chain_a_condition_and_repeated_rows():
+    # what the app writes and what the generated statement inserts are the same rows
+    import duckdb
+    import json
+    import sqlgen
+    stg = pd.DataFrame({"ref": ["LN - 42", "LN - 7", "LN - 42", "LN - 9"], "state": ["Expired", "received", "Expired", ""],
+                        "amt": ["150000", "99", "150000", ""], "alt": ["x", "RECEIVED", "x", "y"], "seen": ["31/12/2024", "01/01/2020", "31/12/2024", ""]})
+    rules_for = {
+        "ref": ("split_part", ["ref"], {"delimiter": "-", "index": 2, "then": json.dumps([{"rule": "lpad", "params": {"width": 5, "fill": "0"}}])}),
+        "status": ("when", ["state"], {"test": "in", "values": "expired|lost", "value": "3", "otherwise": "7"}),
+        "size": ("when", ["amt"], {"test": "gt", "than": "100000", "value": "HIGH", "otherwise": "LOW"}),
+        "same": ("when", ["state", "alt"], {"test": "same_as", "same_as": "alt", "value": "Y", "otherwise_column": "alt"}),
+        "kept": ("when", ["state"], {"test": "blank", "value": "none", "otherwise_column": "state"}),
+        "old": ("when", ["seen"], {"test": "lt", "than": "2023-06-30", "format": "DD/MM/YYYY", "value": "OLD", "otherwise": "NEW"}),
+    }
+    body = [{"target": f"t.{t}", "rule": r, "sources": s, "params": p} for t, (r, s, p) in rules_for.items()]
+    number = {"target": "t.id", "rule": "sequence", "sources": [], "params": {"prefix": "R", "width": 3, "start": 1}}
+    app = pd.DataFrame({a["target"].split(".")[1]: planner.apply(a, stg)[0] for a in body}).drop_duplicates()
+    assert app.ref.tolist() == ["00042", "00007", "00009"] and app.status.tolist() == ["3", "7", "7"] and app["size"].tolist() == ["HIGH", "LOW", "LOW"]
+    assert app.same.tolist() == ["x", "Y", "y"] and app.kept.tolist() == ["Expired", "received", "none"] and app.old.tolist() == ["NEW", "OLD", "NEW"]
+
+    script = sqlgen.statement("t", [number, *body], {}, "stg")
+    assert "SELECT DISTINCT" in script and "read once, then numbered" in script
+    con = duckdb.connect()
+    con.register("frame", stg)
+    con.execute("CREATE TABLE stg AS SELECT * FROM frame")
+    con.execute("CREATE TABLE t (" + ", ".join(f"{c} VARCHAR" for c in ["id", *rules_for]) + ")")
+    con.execute(script)
+    ran = con.execute("SELECT * FROM t").df()
+    assert sorted(ran.id) == ["R001", "R002", "R003"]                               # the repeated row is numbered once
+    key = lambda d: sorted(map(tuple, d[list(rules_for)].astype(str).values.tolist()))
+    assert key(ran) == key(app)

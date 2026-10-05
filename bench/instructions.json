@@ -1,0 +1,621 @@
+[
+ {
+  "set": "earlier",
+  "instruction": "Issue date from ISSUE_DATE.",
+  "target": "ISSUE_DT",
+  "rule": "date",
+  "sources": [
+   "ISSUE_DATE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Demand date from DMND_DT.",
+  "target": "DEMAND_DT",
+  "rule": "date",
+  "sources": [
+   "DMND_DT"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "The date the document was signed.",
+  "target": "SIGNED_DT",
+  "rule": "date",
+  "sources": [
+   "SIGNED_DATE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Expiry date of the document.",
+  "target": "EXPIRY_DT",
+  "rule": "date",
+  "sources": [
+   "EXPRY_DT"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "When the document is next reviewed.",
+  "target": "NXT_REVIEW_DT",
+  "rule": "date",
+  "sources": [
+   "NEXT_RVW_DT"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Date the bank received the document.",
+  "target": "RCVD_DT",
+  "rule": "date",
+  "sources": [
+   "RCVD_DT"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Remarks are copied from RMRKS.",
+  "target": "REMARKS",
+  "rule": "copy",
+  "sources": [
+   "RMRKS"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "The operational unit is the OU code.",
+  "target": "OU_ID",
+  "rule": "copy",
+  "sources": [
+   "OU_CODE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "The legacy BP reference comes from the bank reference.",
+  "target": "OLD_BP_NUM",
+  "rule": "copy",
+  "sources": [
+   "BANK_REFERENCE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Version number of the document.",
+  "target": "VRSN_NUM",
+  "rule": "copy",
+  "sources": [
+   "DOC_VER_NUM"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Old account number is the account reference.",
+  "target": "OLD_ACNT_NO",
+  "rule": "copy",
+  "sources": [
+   "ACCOUNT_REF"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Document purpose from the purpose code.",
+  "target": "DOC_PRPS",
+  "rule": "copy",
+  "sources": [
+   "PRPS_CODE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Old instrument id is the level reference.",
+  "target": "OLD_INSTRMNT_ID",
+  "rule": "copy",
+  "sources": [
+   "LEVEL_REFERENCE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Document transaction number as it is.",
+  "target": "DOC_TXN_NUM",
+  "rule": "copy",
+  "sources": [
+   "DOC_TXN_NUM"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Remarks in capital letters.",
+  "target": "REMARKS",
+  "rule": "upper",
+  "sources": [
+   "RMRKS"
+  ],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Row id is R followed by a 16 digit running number starting at 1.",
+  "target": "ROW_ID",
+  "rule": "sequence",
+  "sources": [],
+  "params": {
+   "prefix": "R",
+   "width": 16,
+   "start": 1
+  }
+ },
+ {
+  "set": "earlier",
+  "instruction": "Document level type is always 41.",
+  "target": "DCMNT_LVL_TYPE",
+  "rule": "constant",
+  "sources": [],
+  "params": {
+   "value": "41"
+  }
+ },
+ {
+  "set": "earlier",
+  "instruction": "Version number is always 1.",
+  "target": "VRSN_NUM",
+  "rule": "constant",
+  "sources": [],
+  "params": {
+   "value": "1"
+  }
+ },
+ {
+  "set": "earlier",
+  "instruction": "Document status is always 7.",
+  "target": "DOC_STAT",
+  "rule": "constant",
+  "sources": [],
+  "params": {
+   "value": "7"
+  }
+ },
+ {
+  "set": "earlier",
+  "instruction": "Every row gets operational unit GB0010001.",
+  "target": "OU_ID",
+  "rule": "constant",
+  "sources": [],
+  "params": {
+   "value": "GB0010001"
+  }
+ },
+ {
+  "set": "earlier",
+  "instruction": "Old reference account number is the part of the account reference before the dash.",
+  "target": "OLD_REF_ACNT_NO",
+  "rule": "split_part",
+  "sources": [
+   "ACCOUNT_REF"
+  ],
+  "params": {
+   "index": 1,
+   "delimiter": "-"
+  }
+ },
+ {
+  "set": "earlier",
+  "instruction": "Old account number is the part of ACCOUNT_REF after the hyphen.",
+  "target": "OLD_ACNT_NO",
+  "rule": "split_part",
+  "sources": [
+   "ACCOUNT_REF"
+  ],
+  "params": {
+   "index": 2,
+   "delimiter": "-"
+  }
+ },
+ {
+  "set": "earlier",
+  "instruction": "Old reference customer number is the party id padded with zeros to 15 digits.",
+  "target": "OLD_BP_NUM_REF",
+  "rule": "lpad",
+  "sources": [
+   "PARTY_ID"
+  ],
+  "params": {
+   "width": 15,
+   "fill": "0"
+  }
+ },
+ {
+  "set": "earlier",
+  "instruction": "If the issue date is empty use the BP opening date.",
+  "target": null,
+  "rule": "unsupported",
+  "sources": [],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Document status is 3 when the status is Expired, otherwise 7.",
+  "target": null,
+  "rule": "unsupported",
+  "sources": [],
+  "params": {}
+ },
+ {
+  "set": "earlier",
+  "instruction": "Document transaction number is looked up in the document-required table by document code.",
+  "target": null,
+  "rule": "unsupported",
+  "sources": [],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Signed date goes to SIGNED_DT.",
+  "target": "SIGNED_DT",
+  "rule": "date",
+  "sources": [
+   "SIGNED_DATE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Take the expiry date from EXPRY_DT.",
+  "target": "EXPIRY_DT",
+  "rule": "date",
+  "sources": [
+   "EXPRY_DT"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "The next review date of the document comes from the source next review date.",
+  "target": "NXT_REVIEW_DT",
+  "rule": "date",
+  "sources": [
+   "NEXT_RVW_DT"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Map DMND_DT to the demand date.",
+  "target": "DEMAND_DT",
+  "rule": "date",
+  "sources": [
+   "DMND_DT"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Received date.",
+  "target": "RCVD_DT",
+  "rule": "date",
+  "sources": [
+   "RCVD_DT"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Copy the remarks.",
+  "target": "REMARKS",
+  "rule": "copy",
+  "sources": [
+   "RMRKS"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Old BP number is the bank reference.",
+  "target": "OLD_BP_NUM",
+  "rule": "copy",
+  "sources": [
+   "BANK_REFERENCE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "OU id from the OU code.",
+  "target": "OU_ID",
+  "rule": "copy",
+  "sources": [
+   "OU_CODE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Document version number goes into the version number.",
+  "target": "VRSN_NUM",
+  "rule": "copy",
+  "sources": [
+   "DOC_VER_NUM"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "The purpose code fills the document purpose.",
+  "target": "DOC_PRPS",
+  "rule": "copy",
+  "sources": [
+   "PRPS_CODE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Old instrument id from LEVEL_REFERENCE.",
+  "target": "OLD_INSTRMNT_ID",
+  "rule": "copy",
+  "sources": [
+   "LEVEL_REFERENCE"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Remarks in lower case.",
+  "target": "REMARKS",
+  "rule": "lower",
+  "sources": [
+   "RMRKS"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Remarks without surrounding spaces.",
+  "target": "REMARKS",
+  "rule": "trim",
+  "sources": [
+   "RMRKS"
+  ],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "The operational unit is always GB0010002.",
+  "target": "OU_ID",
+  "rule": "constant",
+  "sources": [],
+  "params": {
+   "value": "GB0010002"
+  }
+ },
+ {
+  "set": "fresh",
+  "instruction": "Set the document status to 7 for every row.",
+  "target": "DOC_STAT",
+  "rule": "constant",
+  "sources": [],
+  "params": {
+   "value": "7"
+  }
+ },
+ {
+  "set": "fresh",
+  "instruction": "Document level type is 41 on all rows.",
+  "target": "DCMNT_LVL_TYPE",
+  "rule": "constant",
+  "sources": [],
+  "params": {
+   "value": "41"
+  }
+ },
+ {
+  "set": "fresh",
+  "instruction": "ROW_ID: prefix R, 16 digits, numbered from 1.",
+  "target": "ROW_ID",
+  "rule": "sequence",
+  "sources": [],
+  "params": {
+   "prefix": "R",
+   "width": 16,
+   "start": 1
+  }
+ },
+ {
+  "set": "fresh",
+  "instruction": "Number DOC_TXN_NUM from 500000001 with 9 digits and no prefix.",
+  "target": "DOC_TXN_NUM",
+  "rule": "sequence",
+  "sources": [],
+  "params": {
+   "prefix": "",
+   "width": 9,
+   "start": 500000001
+  }
+ },
+ {
+  "set": "fresh",
+  "instruction": "The second part of the account reference, after the dash, is the old account number.",
+  "target": "OLD_ACNT_NO",
+  "rule": "split_part",
+  "sources": [
+   "ACCOUNT_REF"
+  ],
+  "params": {
+   "delimiter": "-",
+   "index": 2
+  }
+ },
+ {
+  "set": "fresh",
+  "instruction": "First four characters of the account reference go to the old reference account number.",
+  "target": "OLD_REF_ACNT_NO",
+  "rule": "substring",
+  "sources": [
+   "ACCOUNT_REF"
+  ],
+  "params": {
+   "start": 1,
+   "length": 4
+  }
+ },
+ {
+  "set": "fresh",
+  "instruction": "Pad the party id with zeros on the left to 15 characters for the old reference customer number.",
+  "target": "OLD_BP_NUM_REF",
+  "rule": "lpad",
+  "sources": [
+   "PARTY_ID"
+  ],
+  "params": {
+   "width": 15,
+   "fill": "0"
+  }
+ },
+ {
+  "set": "fresh",
+  "instruction": "Expiry date is the issue date plus one year.",
+  "target": null,
+  "rule": "unsupported",
+  "sources": [],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Use the signed date, or the issue date when it is missing.",
+  "target": null,
+  "rule": "unsupported",
+  "sources": [],
+  "params": {}
+ },
+ {
+  "set": "fresh",
+  "instruction": "Image extension is pdf when the document is scanned, otherwise empty.",
+  "target": null,
+  "rule": "unsupported",
+  "sources": [],
+  "params": {}
+ },
+ {
+  "set": "conditions and chains",
+  "instruction": "Status is 3 when the document status is Expired, otherwise 7.",
+  "target": "DOC_STAT",
+  "rule": "when",
+  "sources": [
+   "DCMNT_STAT"
+  ],
+  "params": {
+   "test": "in",
+   "values": "Expired",
+   "value": "3",
+   "otherwise": "7"
+  }
+ },
+ {
+  "set": "conditions and chains",
+  "instruction": "Document level type is 41 when LVL_TYPE is BP, otherwise 42.",
+  "target": "DCMNT_LVL_TYPE",
+  "rule": "when",
+  "sources": [
+   "LVL_TYPE"
+  ],
+  "params": {
+   "test": "in",
+   "values": "BP",
+   "value": "41",
+   "otherwise": "42"
+  }
+ },
+ {
+  "set": "conditions and chains",
+  "instruction": "Remarks: write NONE when RMRKS is blank, otherwise the remarks.",
+  "target": "REMARKS",
+  "rule": "when",
+  "sources": [
+   "RMRKS"
+  ],
+  "params": {
+   "test": "blank",
+   "value": "NONE",
+   "otherwise_column": "RMRKS"
+  }
+ },
+ {
+  "set": "conditions and chains",
+  "instruction": "Image extension is pdf when the document version number is above 1, otherwise tif.",
+  "target": "IMG_EXT",
+  "rule": "when",
+  "sources": [
+   "DOC_VER_NUM"
+  ],
+  "params": {
+   "test": "gt",
+   "than": "1",
+   "value": "pdf",
+   "otherwise": "tif"
+  }
+ },
+ {
+  "set": "conditions and chains",
+  "instruction": "Old account number: the part of the account reference after the dash, padded with zeros to 10.",
+  "target": "OLD_ACNT_NO",
+  "rule": "split_part",
+  "sources": [
+   "ACCOUNT_REF"
+  ],
+  "params": {
+   "delimiter": "-",
+   "index": 2,
+   "then": "[{\"rule\": \"lpad\", \"params\": {\"width\": 10, \"fill\": \"0\"}}]"
+  }
+ },
+ {
+  "set": "conditions and chains",
+  "instruction": "Remarks without surrounding spaces and in upper case.",
+  "target": "REMARKS",
+  "rule": "trim",
+  "sources": [
+   "RMRKS"
+  ],
+  "params": {
+   "then": "[{\"rule\": \"upper\", \"params\": {}}]"
+  }
+ },
+ {
+  "set": "conditions and chains",
+  "instruction": "Old reference account number: the first four characters of the account reference, in lower case.",
+  "target": "OLD_REF_ACNT_NO",
+  "rule": "substring",
+  "sources": [
+   "ACCOUNT_REF"
+  ],
+  "params": {
+   "start": 1,
+   "length": 4,
+   "then": "[{\"rule\": \"lower\", \"params\": {}}]"
+  }
+ },
+ {
+  "set": "conditions and chains",
+  "instruction": "Document purpose is the purpose code multiplied by ten.",
+  "target": null,
+  "rule": "unsupported",
+  "sources": [],
+  "params": {}
+ }
+]

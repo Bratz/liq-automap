@@ -102,6 +102,15 @@ shown_plans = sa.Table(
     sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
 )
 
+# Examples an admin gives the rule builder for a table: an instruction and the rule it should give.
+rule_examples = sa.Table(
+    "rule_examples", metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("table_name", sa.Text, nullable=False),
+    sa.Column("instruction", sa.Text, nullable=False),
+    sa.Column("answer", sa.Text, nullable=False),  # JSON {"target", "rule", "sources", "params", "then"}
+)
+
 # An admin's changes to the glossary, on top of the repository's glossary.csv: a short form with its
 # full words, or with nothing, which takes a file entry out of use.
 glossary = sa.Table(
@@ -396,6 +405,26 @@ def delete_source_systems(systems):
         conn.execute(sa.delete(shown_plans).where(shown_plans.c.source_system.in_(systems)))
         gone["files"] = _drop_orphans(conn, files)
     return gone
+
+
+# ---- examples for the rule builder --------------------------------------------------------
+
+def examples(table=None):
+    """[{"id", "table", "instruction", "answer"}] an admin gave, oldest first; for one table or all."""
+    q = sa.select(rule_examples).order_by(rule_examples.c.id)
+    with get_engine().connect() as conn:
+        return [{"id": i, "table": t, "instruction": said, "answer": json.loads(a)} for i, t, said, a in
+                conn.execute(q if table is None else q.where(rule_examples.c.table_name == table)).tuples()]
+
+
+def add_example(table, instruction, answer):
+    with get_engine().begin() as conn:
+        conn.execute(sa.insert(rule_examples).values(table_name=table, instruction=instruction, answer=json.dumps(answer)))
+
+
+def delete_examples(ids):
+    with get_engine().begin() as conn:
+        return conn.execute(sa.delete(rule_examples).where(rule_examples.c.id.in_([int(i) for i in ids]))).rowcount
 
 
 # ---- glossary ----------------------------------------------------------------------------

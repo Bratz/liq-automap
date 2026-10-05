@@ -6,8 +6,9 @@ column of the table, a rule, source columns of the file and that rule's paramete
 can read from the data it reads itself: the date format, number style and delimiter of the source,
 and how the target writes dates. An answer is a suggestion for the reviewer, never approved by itself.
 
-The prompt is short on purpose and carries no worked examples: the rules in a few lines, then the
-table and the file. With examples, Qwen2.5-Coder 7B (Q4_K_M) got 23 of 26 instructions for
+The prompt is short on purpose and carries no worked examples of its own: the rules in a few lines,
+then the table and the file. An admin can add up to MAX_EXAMPLES examples for a table (an instruction
+and the rule it should give); they are put after the rules. With examples, Qwen2.5-Coder 7B (Q4_K_M) got 23 of 26 instructions for
 IDS_GBP_BP_DOCUMNT right; smaller models were not good enough (1.5B: 16 of 35 rules against 31).
 `tidy` is what stands between a wrong answer and the reviewer.
 
@@ -30,12 +31,15 @@ SAMPLES = 4         # values shown per source column
 DETECTED = {"date": ("format", "to"), "number": ("style",), "split_part": ("delimiter",)}  # read from the data, not asked of the model
 INT, STR = {"type": "integer"}, {"type": "string"}
 PARAMS = {"lpad": {"width": INT, "fill": STR}, "split_part": {"index": INT}, "substring": {"start": INT, "length": INT},
-          "join": {"separator": STR}, "constant": {"value": STR}, "sequence": {"prefix": STR, "width": INT, "start": INT}}
+          "join": {"separator": STR}, "constant": {"value": STR}, "sequence": {"prefix": STR, "width": INT, "start": INT},
+          "when": {"test": {"enum": list(rules.TESTS)}, "values": STR, "than": STR, "value": STR, "otherwise": STR}}
 UNSUPPORTED = "unsupported"
 CONDITION = re.compile(r"\b(if|when|unless|otherwise|else)\b", re.I)  # an instruction with one of these is not a constant
+FOLLOWING = [r for r in rules.STEPS if r not in DETECTED]  # the rules the model may put after a rule: those it can fill in itself
+MAX_EXAMPLES = 5    # per table: each one lengthens the prompt the model reads for every instruction
 
 DOMAIN = os.environ.get("LIQ_LLM_DOMAIN", "").strip()  # "The source and target are banking systems: ..."; with it the model got 44 of 50 instructions right against 42
-SYSTEM = """Turn the instruction into one rule for a data migration. Answer in JSON: {"target", "rule", "sources", "params"}.
+SYSTEM = """Turn the instruction into one rule for a data migration. Answer in JSON: {"target", "rule", "sources", "params", "then"}.
 target: the target column the instruction is about.
 Rules, with their params:
 copy, trim, upper, lower
@@ -47,7 +51,9 @@ join: separator; several sources
 date, number: no params
 constant: value; no sources
 sequence: prefix, width, start; no sources
-unsupported: a condition, a calculation, a choice between columns or a lookup; no sources, no params"""
+when: one value or another by a test on the first source. test: in, blank, not_blank, gt, lt, same_as; values: for in, separated by |; than: for gt and lt; value: written when the test holds; otherwise: written when it does not. A second source is the column compared with (same_as), or the column written otherwise
+then: up to two more rules applied in turn to what the rule writes, each {"rule", "params"}: trim, upper, lower, lpad, substring, first_word, last_word, middle_words; [] if none
+unsupported: a calculation or a lookup; no sources, no params"""
 
 
 def specification(table, folders):
@@ -69,30 +75,54 @@ def _ask(targets, columns, line):
             + "\n".join(f"- {c}: {json.dumps(v)}" for c, v in columns.items()) + f"\nInstruction: {line}")
 
 
-def messages(mapper, table, rows, spec, line):
+def check_example(mapper, instruction, answer):
+    """An admin's example as it is kept: {"target", "rule", "sources", "params", "then"}. ValueError with a
+    sentence when it names a column the table does not have or a rule there is not."""
+    targets = [t.split(".", 1)[1] for t in mapper.targets]
+    if not str(instruction).strip():
+        raise ValueError("an example needs its instruction")
+    if not isinstance(answer, dict) or answer.get("target") not in targets:
+        raise ValueError(f"the example's target must be a column of the table: one of {', '.join(targets[:8])} ...")
+    rule = answer.get("rule")
+    if rule != UNSUPPORTED and rule not in rules.RULES:
+        raise ValueError(f"the example's rule must be one of {', '.join([*rules.RULES, UNSUPPORTED])}")
+    sources, params, then = answer.get("sources") or [], answer.get("params") or {}, answer.get("then") or []
+    if not isinstance(sources, list) or not isinstance(params, dict) or set(params) - set(rules.RULES.get(rule, ("", 0, []))[2]):
+        raise ValueError(f"the example's params must be among those of {rule}: {', '.join(rules.RULES.get(rule, ('', 0, []))[2]) or 'none'}")
+    rules.steps({"then": then})
+    return {"target": answer["target"], "rule": rule, "sources": [str(c) for c in sources], "params": params, "then": then}
+
+
+def messages(mapper, table, rows, spec, line, examples=()):
     """The conversation for one instruction. Everything but the instruction is the same for a table
-    and a file, so the model server reads it once and reuses it for the next line."""
+    and a file, so the model server reads it once and reuses it for the next line.
+    examples: [(instruction, answer)] an admin gave for this table."""
     targets = "\n".join(f"- {t.split('.', 1)[1]} {mapper.datatypes.get(t, '')}".rstrip() for t in mapper.targets)
     if spec:
         targets += "\nSpecification of the target table:\n" + spec
     columns = {c: _values(rows, c)[:SAMPLES] for c in rows.columns}
-    return [{"role": "system", "content": f"{DOMAIN}\n{SYSTEM}".strip()}, {"role": "user", "content": _ask(targets, columns, line)}]
+    shown = "".join(f"\nInstruction: {i}\nAnswer: {json.dumps(a)}" for i, a in list(examples)[:MAX_EXAMPLES])
+    system = f"{DOMAIN}\n{SYSTEM}".strip() + ("\nExamples for this table:" + shown if shown else "")
+    return [{"role": "system", "content": system}, {"role": "user", "content": _ask(targets, columns, line)}]
 
 
 def schema(targets, columns):
     """One object per rule: the target, the rule's name, as many source columns as it reads, exactly its parameters."""
+    params = lambda rule: {"type": "object", "properties": PARAMS.get(rule, {}), "required": list(PARAMS.get(rule, {})), "additionalProperties": False}
+    step = {"anyOf": [{"type": "object", "additionalProperties": False, "required": ["rule", "params"],
+                       "properties": {"rule": {"const": r}, "params": params(r)}} for r in FOLLOWING]}
+    then = {"type": "array", "items": step, "maxItems": rules.MAX_STEPS}
     options = []
     for rule in [*rules.RULES, UNSUPPORTED]:
         n = rules.RULES.get(rule, ("", 0))[1]
-        sources = {"type": "array", "items": {"enum": columns}, "minItems": 2 if n is None else n, **({} if n is None else {"maxItems": n})}
-        p = PARAMS.get(rule, {})
-        options.append({"type": "object", "additionalProperties": False, "required": ["target", "rule", "sources", "params"],
-                        "properties": {"target": {"enum": targets}, "rule": {"const": rule}, "sources": sources,
-                                       "params": {"type": "object", "properties": p, "required": list(p), "additionalProperties": False}}})
+        count = {"minItems": 1, "maxItems": 2} if rule == "when" else {"minItems": 2} if n is None else {"minItems": n, "maxItems": n}
+        options.append({"type": "object", "additionalProperties": False, "required": ["target", "rule", "sources", "params", "then"],
+                        "properties": {"target": {"enum": targets}, "rule": {"const": rule}, "sources": {"type": "array", "items": {"enum": columns}, **count},
+                                       "params": params(rule), "then": then if n != 0 else {"type": "array", "maxItems": 0}}})
     return {"anyOf": options}
 
 
-def chat(messages, schema=None, max_tokens=160):
+def chat(messages, schema=None, max_tokens=240):
     """The model server's answer as text. schema: what the answer is held to."""
     body = {"messages": messages, "temperature": 0, "max_tokens": max_tokens, "cache_prompt": True}
     if schema:
@@ -121,6 +151,8 @@ def tidy(answer, line, rows, table, profile=None, coded=False):
         else:
             params = {"value": value}
     values = _values(rows, sources[0]) if sources else []
+    if rule == "when":
+        params, sources = _condition(params, sources, line, values)
     if rule == "date":
         found = rules.detect_date_format(values)
         if not found:
@@ -138,15 +170,56 @@ def tidy(answer, line, rows, table, profile=None, coded=False):
         change = planner._reformat(rows[sources[0]], profile, coded, planner._style(rows[sources[0]], date_format))
         if change:
             rule, params = change[0], change[1]
+    then = [{"rule": s["rule"], "params": s.get("params") or {}} for s in answer.get("then") or []]
+    if then and rule not in ("constant", "sequence"):
+        params = {**params, "then": json.dumps(then)}
+        rules.steps(params)  # ValueError when the model has put a rule there that cannot follow
     return {"target": f"{table}.{answer['target']}", "rule": rule, "sources": sources, "params": params}
 
 
-def rule_for(mapper, table, rows, spec, line):
+def _condition(params, sources, line, values):
+    """A "when" answer held to the instruction: every value it writes or tests for is one the instruction
+    names. The model fills every parameter because the schema asks for all; only those of its test are kept."""
+    said, test = line.lower(), params.get("test")
+    named = lambda v: str(v).strip() != "" and str(v).strip().lower() in said
+    out = {"test": test, "value": str(params.get("value", "")).strip()}
+    if not named(out["value"]):
+        raise ValueError("the value to write could not be read from the instruction")
+    if test == "in":
+        listed = [v.strip() for v in str(params.get("values", "")).split("|") if v.strip()]
+        if not listed or not all(named(v) for v in listed):
+            raise ValueError("the values to test for could not be read from the instruction")
+        out["values"] = "|".join(listed)
+    elif test in ("gt", "lt"):
+        out["than"] = str(params.get("than", "")).strip()
+        if not named(out["than"]):
+            raise ValueError("the value to compare with could not be read from the instruction")
+        found = rules.detect_date_format(values)
+        if found and found[0] != planner.ISO:
+            out["format"] = found[0]
+    other = sources[1] if len(sources) > 1 else None
+    otherwise = str(params.get("otherwise", "")).strip()
+    if test == "same_as":
+        if not other:
+            raise ValueError("the column to compare with could not be read from the instruction")
+        out["same_as"] = other
+    if otherwise and named(otherwise):
+        out["otherwise"] = otherwise
+    elif other and test != "same_as":
+        out["otherwise_column"] = other
+    elif otherwise:
+        raise ValueError("the value to write otherwise could not be read from the instruction")
+    else:
+        out["otherwise"] = ""
+    return out, [sources[0], *([other] if other and (test == "same_as" or "otherwise_column" in out) else [])]
+
+
+def rule_for(mapper, table, rows, spec, line, examples=()):
     """One instruction -> {"line", "status": "ok" | "unsupported" | "failed", "assignment"?, "message"?}."""
     targets = [t.split(".", 1)[1] for t in mapper.targets]
     try:
         # strict=False: the model has put a raw control character inside a string
-        answer = json.loads(chat(messages(mapper, table, rows, spec, line), schema(targets, list(rows.columns))), strict=False)
+        answer = json.loads(chat(messages(mapper, table, rows, spec, line, examples), schema(targets, list(rows.columns))), strict=False)
         target = f"{table}.{answer['target']}"
         assignment = tidy(answer, line, rows, table, getattr(mapper, "profiles", {}).get(target), target in getattr(mapper, "code_of", {}))
     except ValueError as e:
@@ -171,6 +244,25 @@ def demo():
     assert go("constant", [], {"value": "ACCOUNT_REF"}) == {"target": "TAB.T1", "rule": "copy", "sources": ["ACCOUNT_REF"], "params": {}}   # a column's name is a copy
     assert go("constant", [], {"value": "7"}, "Status is always 7.")["params"] == {"value": "7"}
     assert go(UNSUPPORTED, [], {}) is None
+    # one value or another: every value written or tested for must be one the instruction names
+    rows["STATE"] = ["Expired", "Received"]
+    cond = lambda params, sources=("STATE",), line="Status is 3 when the state is expired or lost, otherwise 7.": go("when", list(sources), params, line)
+    full = {"test": "in", "values": "expired|lost", "than": "", "value": "3", "otherwise": "7"}
+    assert cond(full) == {"target": "TAB.T1", "rule": "when", "sources": ["STATE"], "params": {"test": "in", "value": "3", "values": "expired|lost", "otherwise": "7"}}
+    assert cond({**full, "test": "blank", "otherwise": ""}, ("STATE", "AMT"))["params"] == {"test": "blank", "value": "3", "otherwise_column": "AMT"}
+    assert cond({**full, "test": "gt", "than": "100000", "otherwise": ""}, ("ISSUE_DATE",), "3 when issued after 100000")["params"] == {"test": "gt", "value": "3", "than": "100000", "format": "DD-Mon-YYYY", "otherwise": ""}
+    assert cond({**full, "test": "same_as"}, ("STATE", "AMT"))["params"] == {"test": "same_as", "value": "3", "same_as": "AMT", "otherwise": "7"}
+    for bad in ({**full, "value": "9"}, {**full, "values": "expired|closed"}, {**full, "otherwise": "8"}, {**full, "test": "gt", "than": "50"}):
+        try:
+            cond(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    # rules that follow a rule become the "then" of its params
+    chained = tidy({"target": "T1", "rule": "split_part", "sources": ["ACCOUNT_REF"], "params": {"index": 2}, "then": [{"rule": "lpad", "params": {"width": 8, "fill": "0"}}]}, "x", rows, "TAB")
+    assert chained["params"] == {"delimiter": "-", "index": 2, "then": '[{"rule": "lpad", "params": {"width": 8, "fill": "0"}}]'}
+    said = messages(type("M", (), {"targets": ["TAB.T1"], "datatypes": {}})(), "TAB", rows, "", "x", [("Status is always 7.", {"target": "T1", "rule": "constant"})])[0]["content"]
+    assert said.endswith('Examples for this table:\nInstruction: Status is always 7.\nAnswer: {"target": "T1", "rule": "constant"}')
     for bad in (("constant", [], {"value": "}}}"}, "Status is always 7."), ("date", ["ACCOUNT_REF"], {}, "x")):
         try:
             go(*bad)
@@ -178,6 +270,9 @@ def demo():
         except ValueError:
             pass
     options = schema(["T1"], ["A", "B"])["anyOf"]
+    assert next(o for o in options if o["properties"]["rule"]["const"] == "when")["properties"]["sources"]["maxItems"] == 2
+    assert next(o for o in options if o["properties"]["rule"]["const"] == "constant")["properties"]["then"] == {"type": "array", "maxItems": 0}
+    assert next(o for o in options if o["properties"]["rule"]["const"] == "join")["properties"]["then"]["maxItems"] == rules.MAX_STEPS
     assert len(options) == len(rules.RULES) + 1 and all(set(o["properties"]["params"]["properties"]) <= set(rules.RULES.get(o["properties"]["rule"]["const"], ("", 0, []))[2]) for o in options)
     print("ok")
 

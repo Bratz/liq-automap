@@ -7,6 +7,8 @@ target data only. Everything here is scored through planner.plan, as the site do
   ... --out FILE             also write the figures as JSON (compare two with: python bench.py --compare BEFORE AFTER)
   python bench.py --renames  ask the language model (LIQ_LLM_URL) for another name of every target column;
                              prints the lines of bench/renames.csv (run on the VM, by a workflow)
+  python bench.py --instructions   the rule builder on bench/instructions.json: each instruction in words against
+                             the rule it should give, judged by what the rule writes (run on the VM, by a workflow)
 
 Simulated sets: automap.simulate fits on half of each table's rows and hides one column in eight; the
 other half is the source. Its headers are then disguised one way per run:
@@ -387,6 +389,45 @@ def renames(rounds=3):
             print(f"{t},{c},{best.get(c, c)},{alike(c, best.get(c, c)):.2f}", flush=True)
 
 
+INSTRUCTIONS = Path("bench/instructions.json")  # [{"set", "instruction", "target", "rule", "sources", "params"}]
+
+
+def instructions(ask=None):
+    """The rule builder (describe.py) against the model: per instruction, is the rule it gives the right one?
+    Right: the same target, and the rule writes what the expected rule writes on the sample file (so "upper"
+    for "trim, then upper" is right). For an instruction no rule can do, right is offering nothing.
+    Reported per set: right, a wrong rule offered (the reviewer has to catch it), nothing offered.
+    The instructions were written by the app's author, on one table: a guard against regressions, not a
+    measure of how reviewers will write."""
+    import describe
+    import rules
+    table = "IDS_GBP_BP_DOCUMNT"
+    tables, fit_args = targets()
+    mapper = article_model.fit_tables({table: tables[table]}, *fit_args)[table]
+    src = pd.read_csv("samples/bancs_document_details.csv", dtype=str, keep_default_na=False)
+    spec = describe.specification(table, sorted(Path("targets").glob("*")))
+    run = lambda a: rules.apply(a["rule"], [src[c] for c in a["sources"]], a["params"], src.index)[0].tolist()
+    count = collections.defaultdict(collections.Counter)
+    for case in json.load(open(INSTRUCTIONS, encoding="utf-8")):
+        got = (ask or describe.rule_for)(mapper, table, src, spec, case["instruction"])
+        a = got.get("assignment")
+        if case["rule"] == "unsupported":
+            ok = got["status"] != "ok"
+        else:
+            gold = {"rule": case["rule"], "sources": case["sources"], "params": dict(case["params"])}
+            if case["rule"] == "date":  # the format is read from the data and written as the target writes dates
+                gold["params"] = {"format": rules.detect_date_format([v for v in src[case["sources"][0]] if v])[0],
+                                  **planner._to(mapper.profiles[f"{table}.{case['target']}"].get("date_format") or planner.ISO)}
+            ok = got["status"] == "ok" and a["target"] == f"{table}.{case['target']}" and run(a) == run(gold)
+        outcome = "right" if ok else "wrong rule offered" if got["status"] == "ok" else "nothing offered"
+        count[case["set"]][outcome] += 1
+        shown = json.dumps(a or {k: got.get(k) for k in ("status", "message")})
+        print(f"{outcome:18} | {case['instruction'][:70]:70} | {shown[:170]}", flush=True)
+    for name, c in count.items():
+        print(f"== {name}: right {c['right']} of {sum(c.values())}, wrong rule offered {c['wrong rule offered']}, nothing offered {c['nothing offered']}")
+    return count
+
+
 def compare(before, after):
     """What a change did, set by set: right, placed, F1, recall at 1, AUROC, before -> after."""
     a, b = json.load(open(before)), json.load(open(after))
@@ -398,6 +439,8 @@ def compare(before, after):
 def main(argv):
     if "--renames" in argv:
         return renames()
+    if "--instructions" in argv:
+        return instructions()
     if "--compare" in argv:
         return compare(*argv[argv.index("--compare") + 1:][:2])
     quick, fast = "--quick" in argv, "--fast" in argv
