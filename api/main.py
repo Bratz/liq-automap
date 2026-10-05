@@ -434,9 +434,12 @@ def _check(jobs):
     take ("type_misfits": {target: {count, why, examples}}) and the keys whose rows disagree. "source_blank":
     columns the source's own dictionary calls mandatory, with the rows that leave them blank. Each
     job gets its output ("out") on the way."""
-    used = set().union(*[structure.used(j["spec"], j["chosen"]) for j in jobs])
+    # With several files a column is named by the table that reads it: cust_no where its file gives the rows,
+    # crm_customer.cust_no where it is looked up. One name for it here, so it is not counted unused under the other.
+    one = lambda j, c: c if not j["join"] or c.split(".", 1)[0] in j["join"]["files"] else f"{j['join']['main']}.{c}"
+    used = {one(j, c) for j in jobs for c in structure.used(j["spec"], j["chosen"])}
     src = jobs[0]["src"]
-    columns = list(dict.fromkeys(c for j in jobs for c in j["src"].columns))  # with several files, each table's own joined rows
+    columns = list(dict.fromkeys(one(j, c) for j in jobs for c in j["src"].columns))
     tables = []
     for j in jobs:
         j["out"], report = structure.build(j["mapper"], j["rows"], j["chosen"], j["translate"], j["source_key"])

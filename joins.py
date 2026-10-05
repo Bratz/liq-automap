@@ -7,7 +7,8 @@ Two columns that refer to the same object are one link over both. Nothing is joi
 file no declared link reaches from the main file is refused.
 
 The joined rows are what every later step reads in place of the one file: the main file's columns
-under their own names, the others' as `object.column`. A main row without a partner is kept, with
+under their own names, the others' as `object.column`. The column a file was looked up by is left
+out: it holds what the column it was matched with holds. A main row without a partner is kept, with
 blanks; one with several partners gives a row for each, as a database join does. Both are counted.
 
   python joins.py     self-check
@@ -72,7 +73,7 @@ def frame(frames, dictionaries, main):
     if lost:
         raise ValueError(f"no dictionary links {', '.join(lost)} to {main}: a dictionary must say which column refers to which "
                          "(refers: object.column) before the files can be joined")
-    out, report = frames[main].reset_index(drop=True), {}
+    out, report, matched = frames[main].reset_index(drop=True), {}, []
     clean = lambda s: s.fillna("").astype(str).str.strip()
     for obj in sorted(route, key=lambda o: len(route[o])):  # nearer objects first: a further one hangs on them
         a, mine, _, theirs = route[obj][-1]
@@ -87,7 +88,8 @@ def frame(frames, dictionaries, main):
         report[obj] = {"path": " and ".join(f"{_named(a, main, m)} = {obj}.{t}" for m, t in zip(mine, theirs)),
                        "no_partner": int((merged["__found"] == "left_only").sum()), "extra_rows": len(merged) - before}
         out = merged.drop(columns=[c for c in merged.columns if c.startswith("__")])
-    return out.reset_index(drop=True), report
+        matched += keys
+    return out.drop(columns=matched).reset_index(drop=True), report  # dropped last: a further file may hang on one of them
 
 
 def demo():
@@ -105,7 +107,7 @@ def demo():
 
     # a chain: loan -> customer -> branch. A loan without a customer in the file, or with none named, keeps its row
     out, report = frame({"loan": loan, "customer": customer, "branch": branch}, D, "loan")
-    assert list(out.columns) == ["loan_id", "customer_id", "amount", "customer.customer_id", "customer.legal_name", "customer.branch", "branch.code", "branch.town"]
+    assert list(out.columns) == ["loan_id", "customer_id", "amount", "customer.legal_name", "customer.branch", "branch.town"]
     assert out["customer.legal_name"].fillna("").tolist() == ["Ann", "Bo", "", ""] and out["branch.town"].fillna("").tolist() == ["Leeds", "Leeds", "", ""]
     assert report["customer"] == {"path": "customer_id = customer.customer_id", "no_partner": 2, "extra_rows": 0}
     assert report["branch"] == {"path": "customer.branch = branch.code", "no_partner": 2, "extra_rows": 0}
