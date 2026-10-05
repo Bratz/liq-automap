@@ -154,6 +154,11 @@ export const preview = (file: File, job: TableJob) => call<({ target: string } &
 /** Across all tables: source columns nothing uses, rows read and written, keys whose rows disagree. */
 export const check = (file: File, jobs: TableJob[]) => call<Check>("/check", upload(file, { tables: tables(jobs) }));
 
+// Rows for the reviewer to look at: the table as written ("output"), or the rows behind something reported of a target
+export type RowsShown = { columns: string[]; rows: string[][]; total: number };
+export const getRows = (file: File, job: TableJob, what: "output" | "rule" | "blank" | "unfit", target = "") =>
+  call<RowsShown>("/rows", upload(file, { tables: tables([job]), table: job.table, what, target }));
+
 // Rules from instructions in words: a request starts a job (the model takes seconds per line), then its progress is asked for.
 export type Described = { lines: { line: string; status: "ok" | "unsupported" | "failed"; assignment?: Assignment; message?: string }[]; total: number; done: boolean };
 /** No instructions: only has the model read this table and file, so the first real answer comes sooner. */
@@ -175,6 +180,17 @@ export const exportFile = async (file: File, jobs: TableJob[]) => (await request
 /** The mapping as generic ANSI SQL, one INSERT ... SELECT per table, reading from the named staging table. */
 export const sqlFile = async (file: File, jobs: TableJob[], sourceSystem: string, stagingTable: string) =>
   (await request("/sql", upload(file, { tables: tables(jobs), source_system: sourceSystem, staging_table: stagingTable }))).blob();
+
+// Drafts: work in progress kept on the server, listed per source system and open to whoever names it
+export type DraftInfo = { id: number; source_system: string; files: string[]; size: number; updated_at: string };
+export const getDrafts = (sourceSystem: string) => call<DraftInfo[]>(`/drafts?source_system=${encodeURIComponent(sourceSystem)}`);
+export const getAllDrafts = (token: string) => call<DraftInfo[]>("/drafts/all", { headers: auth(token) });
+/** Keeps the files (the first and those set by setMoreFiles) with the page's state; the id to go on with. */
+export const startDraft = (file: File, sourceSystem: string, state: string) => call<{ id: number }>("/drafts", upload(file, { source_system: sourceSystem, state }));
+export const keepDraft = (id: number, state: string) => call<{ id: number }>(`/drafts/${id}`, json("PUT", { state }));
+export const openDraft = (id: number) => call<{ id: number; source_system: string; files: string[]; state: string }>(`/drafts/${id}`);
+export const draftFile = async (id: number, n: number, name: string) => new File([await (await request(`/drafts/${id}/files/${n}`)).blob()], name, { type: "text/csv" });
+export const deleteDraft = (id: number) => call<{ deleted: number }>(`/drafts/${id}`, { method: "DELETE" });
 
 // Read-only lookup of what a source system has saved
 export type SourceSystem = { source_system: string; mappings: number; code_values: number; table_choices: number; files: number };
@@ -218,6 +234,40 @@ export const getRuleExamples = (token: string) => call<RuleExamples>("/rule-exam
 export const addRuleExample = (token: string, table: string, instruction: string, answer: RuleAnswer) =>
   call<RuleExamples>("/rule-examples", json("POST", { table, instruction, answer }, token));
 export const deleteRuleExample = (token: string, id: number) => call<RuleExamples>(`/rule-examples/${id}`, { method: "DELETE", headers: auth(token) });
+
+// What reviewers did with what was suggested: per save, and in total
+export type Changes = {
+  saves: { source_system: string; table: string; file: string; model_run: string; suggested: number; kept: number;
+           rows: { target: string; outcome: "changed" | "removed" | "added"; suggested: string; saved: string; confidence: number | null }[] }[];
+  by_confidence: { band: string; kept: number; changed: number; removed: number }[];
+  by_table: { table: string; kept: number; changed: number; removed: number; added: number }[];
+};
+export const getChanges = (token: string) => call<Changes>("/changes", { headers: auth(token) });
+
+// Target tables: those the model is trained on, where each comes from, and the ones an admin adds
+export type TargetRow = { column: string; name: string; key: string; mandatory: string; datatype: string; length: string; code: string };
+export type TargetRead = { headings: string[]; roles: Record<string, string>; rows: TargetRow[]; sheets: string[]; sheet: string };
+export type Targets = { demo: boolean; tables: { table: string; origin: "demo" | "repository" | "uploaded"; columns: number; mappings: number; waiting: "" | "added" | "removed" }[] };
+export const getTargets = (token: string) => call<Targets>("/targets", { headers: auth(token) });
+export const readTargetDictionary = (token: string, file: File, roles?: Record<string, string>, sheet?: string) => {
+  const body = new FormData();
+  body.append("file", file);
+  if (roles) body.append("roles", JSON.stringify(roles));
+  if (sheet) body.append("sheet", sheet);
+  return call<TargetRead>("/targets/read", { method: "POST", body, headers: auth(token) });
+};
+export const uploadTarget = (token: string, t: { table: string; name: string; rows: TargetRow[]; data: File; codes: File | null; spec: string }) => {
+  const body = new FormData();
+  body.append("table", t.table);
+  body.append("name", t.name);
+  body.append("rows", JSON.stringify(t.rows));
+  body.append("spec", t.spec);
+  body.append("data", t.data);
+  if (t.codes) body.append("codes", t.codes);
+  return call<Targets>("/targets", { method: "POST", body, headers: auth(token) });
+};
+export const deleteTarget = (token: string, table: string) => call<Targets>(`/targets/${encodeURIComponent(table)}`, { method: "DELETE", headers: auth(token) });
+export const setDemoTables = (token: string, on: boolean) => call<Targets>("/targets/demo", json("PUT", { on }, token));
 
 // Source dictionaries: what each source object's columns are, and which column refers to which of another object
 // One column of a dictionary, in the form every dictionary is kept in. key and mandatory: "Y" or "".

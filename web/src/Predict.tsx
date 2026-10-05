@@ -1,7 +1,10 @@
 import { Download, FileSpreadsheet, Save, Search, Table2, Upload, Wand2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { check, exportFile, getPlan, saveMappings, setMoreFiles, setSourceObject, sqlFile, suggestTables } from "./api";
+import {
+  check, deleteDraft, draftFile, exportFile, getDrafts, getPlan, keepDraft, openDraft, saveMappings, setMoreFiles, setSourceObject, sqlFile, startDraft, suggestTables,
+} from "./api";
+import type { DraftInfo } from "./api";
 import type { Check, Group, Numbered, RuleCatalogue, Structure, Suggestion, TableJob, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
 import {
@@ -52,6 +55,8 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const [busy, setBusy] = useState(false);
   const [kept, setKept] = useState(""); // the choices as last saved or downloaded
   const [pending, setPending] = useState<Pending | null>(null);
+  const [draft, setDraft] = useState<number | null>(null); // the draft on the server this work is kept in
+  const [drafts, setDrafts] = useState<DraftInfo[]>([]);    // those of the source system typed
   const fileInput = useRef<HTMLInputElement>(null);
 
   const info = (table: string) => tables.find((t) => t.table === table)!;
@@ -126,8 +131,52 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     };
   }, [jobsKey, file]);
 
+  // ---- drafts: the work is kept on the server as it goes, and can be gone on with after a reload or elsewhere ----
+  const snapshot = states ? JSON.stringify({ found, picked, states, skipped, tab, staging }) : "";
+  useEffect(() => {
+    if (!writes || !file || !snapshot) return;
+    const timer = setTimeout(() => {
+      (draft === null ? startDraft(file, system.trim(), snapshot).then((d) => setDraft(d.id)) : keepDraft(draft, snapshot).then(() => undefined))
+        .catch(() => setDraft(null)); // deleted by someone, or too large: the next change starts another
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [snapshot, draft === null]);
+  useEffect(() => {
+    setDrafts([]);
+    if (!system.trim() || states) return;
+    const timer = setTimeout(() => void getDrafts(system.trim()).then(setDrafts).catch(() => setDrafts([])), 400);
+    return () => clearTimeout(timer);
+  }, [system, !!states]);
+  const resume = (d: DraftInfo) =>
+    run(async () => {
+      const got = await openDraft(d.id);
+      const files = await Promise.all(got.files.map((name, n) => draftFile(d.id, n, name)));
+      const kept = JSON.parse(got.state) as { found: Suggestion; picked: Record<string, Structure>; states: TableState[]; skipped: string[]; tab: string; staging: string };
+      setMoreFiles(files.slice(1));
+      setSourceObject(kept.found.source_object);
+      setFile(files[0]);
+      setMore(files.slice(1));
+      setSystem(got.source_system);
+      setFound(kept.found);
+      setPicked(kept.picked);
+      setStates(kept.states);
+      setSkipped(kept.skipped);
+      setTab(kept.tab);
+      setStaging(kept.staging);
+      setDraft(d.id);
+      return `Going on with the draft of ${got.files.join(" + ")}, as it was left.`;
+    });
+  const discard = (id: number) =>
+    run(async () => {
+      await deleteDraft(id);
+      setDrafts((all) => all.filter((d) => d.id !== id));
+      if (draft === id) setDraft(null);
+      return "The draft is deleted.";
+    });
+
   // ---- the file ----
   const reset = () => {
+    setDraft(null);
     setFound(null);
     setPicked({});
     setStates(null);
@@ -273,7 +322,8 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
       if (total.structure_added) parts.push(`${plural(total.structure_added, "table choice")} waiting`);
       if (total.not_migrated_added) parts.push(`${plural(total.not_migrated_added, "column")} left out, waiting`);
       const earlier = filled - total.added;
-      return `Saved: ${parts.join(", ")}.${earlier ? ` ${earlier} were already saved.` : ""}`;
+      const unticked = all.reduce((n, s) => n + s.rows.filter((r) => !r.checked).length, 0);
+      return `Saved: ${parts.join(", ")}.${earlier ? ` ${earlier} were already saved.` : ""}${unticked ? ` ${plural(unticked, "rule")} saved without a tick.` : ""}`;
     });
   const hand = (blob: Blob, name: string) => {
     const a = document.createElement("a");
@@ -386,6 +436,25 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             else setSystem(next);
           }}
         />
+        {!states && drafts.length > 0 && (
+          <ul className="m-0 list-none space-y-1 p-0 caption" aria-label="Drafts of this source system">
+            {drafts.map((d) => (
+              <li key={d.id} className="flex items-center gap-1.5">
+                <span className="min-w-0 flex-1 truncate" title={`${d.files.join(" + ")}, last changed ${d.updated_at}`}>
+                  Draft: {d.files.join(" + ")} · {d.updated_at.slice(0, 16)}
+                </span>
+                <button type="button" className="font-medium text-accent-700 hover:underline dark:text-accent-300" disabled={busy} onClick={() => resume(d)}>
+                  Open
+                </button>
+                <button type="button" className="text-neutral-500 hover:text-error-700" aria-label={`Delete the draft of ${d.files.join(" + ")}`} disabled={busy}
+                        onClick={() => { if (window.confirm(`Delete the draft of ${d.files.join(" + ")}? It cannot be brought back.`)) void discard(d.id); }}>
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {states && draft !== null && <p className="caption m-0">Kept as a draft as you work.</p>}
         {found?.files && (
           <ul className="m-0 list-none space-y-0.5 p-0 caption" aria-label="The files of this upload">
             {found.files.map((f, i) => (

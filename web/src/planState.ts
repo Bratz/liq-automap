@@ -30,7 +30,8 @@ export const valueLevel = (v: ValueRow) => band(v.basis === "approved earlier", 
 
 // One filled target column on screen. `suggested` is what the planner proposed for it (absent when
 // the reviewer filled a target the planner had left empty); `error` is why the rule cannot run as edited.
-export type Row = Planned & { suggested?: Planned; error?: string };
+// `checked`: the reviewer has ticked the rule as looked at; changing the rule unticks it.
+export type Row = Planned & { suggested?: Planned; error?: string; checked?: boolean };
 export type CodeRow = ValueRow & { chosen: string }; // chosen = the target code picked for this value; "" = leave as it is
 export type CodeColumn = Omit<ColumnValues, "values"> & { values: CodeRow[] };
 export type TableState = {
@@ -110,11 +111,14 @@ export function editor(file: File, s: TableState, update: Update, arity: (rule: 
   };
   const used = new Set(s.rows.flatMap((r) => r.sources));
   const spare = () => (s.plan.sources.find((c) => !used.has(c.name)) ?? s.plan.sources[0]).name; // a column this table does not use yet
-  const edit = (r: Row, change: Partial<Assignment>) => put({ ...r, ...change, basis: r.basis === DESCRIBED ? "" : r.basis, error: undefined });
+  const edit = (r: Row, change: Partial<Assignment>) => put({ ...r, ...change, basis: r.basis === DESCRIBED ? "" : r.basis, error: undefined, checked: false });
+  // ticking changes no rule: nothing to ask the server, and the code values stand
+  const tick = (targets: string[], on: boolean) => set((cur) => ({ ...cur, rows: cur.rows.map((r) => (targets.includes(r.target) ? { ...r, checked: on } : r)) }));
   const clear = (target: string) => set((cur) => ({ ...cur, codes: null, rows: cur.rows.filter((r) => r.target !== target) }));
   const fill = (target: string, source: string) => put({ target, rule: "copy", sources: [source], params: {}, ...BLANK });
   return {
     edit,
+    tick,
     clear,
     fill,
     spare,

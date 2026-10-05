@@ -1,8 +1,8 @@
 import { Download, GitBranch, Plus, Table2, Undo2, Wand2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import Describe from "./Describe";
-import { valueSuggestions } from "./api";
-import type { Params, RuleCatalogue, TableReport, TargetTable } from "./api";
+import { getRows, valueSuggestions } from "./api";
+import type { Params, RowsShown, RuleCatalogue, TableReport, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
 import {
   DESCRIBED, edited, editor, ELSEWHERE, GENERATED, HEADER_ONLY, jobOf, LEVEL_LABEL, levelOf, needsCheck, pct, toneOf, valueLevel, VALUES_ONLY,
@@ -34,8 +34,12 @@ const link = "text-caption font-medium text-accent-700 hover:underline dark:text
 
 /** One target table: which rows feed it, how each of its columns is filled, and its code values. */
 export default function TableReview({ state, info, rules, file, system, update, report, loose, several, open, busy, run, onDownload }: Props) {
-  const [view, setView] = useState<"picture" | "table">("picture");
+  const [view, setView] = useState<"picture" | "table" | "data">("picture");
+  const [written, setWritten] = useState<RowsShown | null>(null);                        // the table as it would be written
+  const [behind, setBehind] = useState<(RowsShown & { title: string }) | null>(null);  // the rows behind something reported
   const [onlyCheck, setOnlyCheck] = useState(false);
+  const [query, setQuery] = useState(""); // part of a target or source column's name
+  const [unticked, setUnticked] = useState(false); // only the rules not yet ticked as checked
   const [expanded, setExpanded] = useState<Set<string>>(new Set()); // targets showing their full ranking
 
   const { table, plan, rows, codes, structure } = state;
@@ -52,6 +56,16 @@ export default function TableReview({ state, info, rules, file, system, update, 
   useEffect(() => {
     if (open) showInTable(open.target);
   }, [open]);
+  // the Data view is read when it is opened, and again when a rule has changed
+  const rulesKey = JSON.stringify(state.rows.map((r) => [r.target, r.rule, r.sources, r.params]));
+  useEffect(() => {
+    setWritten(null);
+    setBehind(null);
+    if (view !== "data" || state.rows.length === 0 || state.rows.some((r) => r.error)) return;
+    let stale = false;
+    getRows(file, jobOf(state), "output").then((got) => !stale && setWritten(got)).catch(() => !stale && setWritten({ columns: [], rows: [], total: 0 }));
+    return () => { stale = true; };
+  }, [view, rulesKey]);
 
   const byTarget = new Map(rows.map((r) => [r.target, r]));
   const targets = info.targets;
@@ -63,7 +77,11 @@ export default function TableReview({ state, info, rules, file, system, update, 
   const differs = new Set((report?.conflict_examples ?? []).flatMap((e) => Object.keys(e.differs)).map((c) => `${table}.${c}`));
   const unfit = new Map(Object.entries(report?.type_misfits ?? {})); // target -> values its declared type will not take
   const attention = (t: string) => blankIn.has(t) || unfit.has(t) || differs.has(t) || (byTarget.has(t) ? needsCheck(byTarget.get(t)!) : mandatory.has(t));
-  const shownTargets = targets.filter((t) => !onlyCheck || attention(t));
+  const said = query.trim().toLowerCase();
+  const named = (t: string) => !said || column(t).toLowerCase().includes(said) || (byTarget.get(t)?.sources ?? []).some((c) => c.toLowerCase().includes(said));
+  const shownTargets = targets.filter((t) => (!onlyCheck || attention(t)) && named(t) && (!unticked || (byTarget.has(t) && !byTarget.get(t)!.checked)));
+  const ticked = rows.filter((r) => r.checked).length;
+  const sure = rows.filter((r) => !r.checked && !r.error && r.confidence >= 0.8 && !attention(r.target)).map((r) => r.target);
   const toCheck = targets.filter((t) => byTarget.has(t) && attention(t)).length;
   const routing = structure.filter?.column; // decides which rows feed the table
   const usedHere = new Set(rows.flatMap((r) => r.sources));
@@ -205,6 +223,33 @@ export default function TableReview({ state, info, rules, file, system, update, 
     );
   };
 
+  // The rows behind something reported of a target: its source columns beside what is written.
+  const showRows = (r: Row, what: "rule" | "blank" | "unfit", why: string) => (
+    <button type="button" className={link}
+            onClick={() => void run(async () => {
+              const got = await getRows(file, jobOf(state), what, r.target);
+              setBehind({ ...got, title: `${column(r.target)}: rows where ${why}` });
+              return `${got.total} ${got.total === 1 ? "row" : "rows"} of ${column(r.target)} shown above the rules.`;
+            })}>
+      show rows
+    </button>
+  );
+  const rowsTable = (shown: RowsShown) => (
+    <div className="max-h-[26rem] overflow-auto">
+      <table className="data">
+        <thead>
+          <tr>{shown.columns.map((c) => <th key={c} scope="col" className="whitespace-nowrap">{c}</th>)}</tr>
+        </thead>
+        <tbody>
+          {shown.rows.map((row, i) => (
+            <tr key={i}>{row.map((v, j) => <td key={j} className="whitespace-nowrap font-mono text-[0.8125rem]">{v}</td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+      {shown.total > shown.rows.length && <p className="caption px-1 py-2">The first {shown.rows.length} of {shown.total} rows.</p>}
+    </div>
+  );
+
   const fromCell = (r: Row) => (
     <div className="flex min-w-[22.5rem] flex-wrap items-center gap-1.5">
       <select className="control-sm w-[9.25rem]" aria-label={`Rule for ${column(r.target)}`} value={r.rule}
@@ -262,18 +307,18 @@ export default function TableReview({ state, info, rules, file, system, update, 
         </div>
         {r.misfits.count > 0 && (
           <div className="mt-1 text-caption text-warning-700 dark:text-warning-300" title={`e.g. ${r.misfits.examples.join(", ")}. These rows get the rule's best effort.`}>
-            {r.misfits.count} of the {r.misfits.rows} rows read {r.misfits.count === 1 ? "does" : "do"} not fit
+            {r.misfits.count} of the {r.misfits.rows} rows read {r.misfits.count === 1 ? "does" : "do"} not fit {showRows(r, "rule", "the rule does not fit")}
           </div>
         )}
         {blankIn.has(r.target) && (
           <div className="mt-1 text-caption text-error-700 dark:text-error-300">
-            Blank in {blankIn.get(r.target)} {blankIn.get(r.target) === 1 ? "row" : "rows"}: this column is required
+            Blank in {blankIn.get(r.target)} {blankIn.get(r.target) === 1 ? "row" : "rows"}: this column is required {showRows(r, "blank", "it is left blank")}
           </div>
         )}
         {unfit.has(r.target) && (
           <div className="mt-1 text-caption text-error-700 dark:text-error-300" title={`e.g. ${unfit.get(r.target)!.examples.join(", ")}`}>
             {unfit.get(r.target)!.count} {unfit.get(r.target)!.count === 1 ? "value" : "values"} will not load: {unfit.get(r.target)!.why}
-            {codeListOf(r.target) ? ". Give them a target code." : ""}
+            {codeListOf(r.target) ? ". Give them a target code." : ""} {showRows(r, "unfit", "the value will not load")}
           </div>
         )}
         {differs.has(r.target) && <div className="mt-1 text-caption text-error-700 dark:text-error-300">Differs between rows that share the key</div>}
@@ -383,6 +428,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
             options={[
               { value: "picture", label: <><GitBranch className="h-3.5 w-3.5" aria-hidden /> Picture</> },
               { value: "table", label: <><Table2 className="h-3.5 w-3.5" aria-hidden /> Rules</> },
+              { value: "data", label: <><Download className="h-3.5 w-3.5 rotate-180" aria-hidden /> Data</> },
             ]}
           />
         </div>
@@ -442,7 +488,42 @@ export default function TableReview({ state, info, rules, file, system, update, 
               onOpen={showInTable}
             />
           )}
+          {view === "data" && (written ? rowsTable(written) : <p className="caption">Working out the table as it would be written…</p>)}
+          {behind && view === "table" && (
+            <div className="mb-4 rounded-lg border border-edge">
+              <div className="flex items-center gap-2 border-b border-edge-subtle px-3 py-2">
+                <strong className="text-body-sm">{behind.title}</strong>
+                <span className="flex-1" />
+                <button type="button" className={link} onClick={() => setBehind(null)}>Close</button>
+              </div>
+              {rowsTable(behind)}
+            </div>
+          )}
           <div className="overflow-x-auto lg:overflow-visible" hidden={view !== "table"}>
+            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+              <input type="search" className="control-sm w-56" placeholder="Find a target or source column" aria-label={`Find a column of ${table}`}
+                     value={query} onChange={(e) => setQuery(e.target.value)} />
+              <label className="flex items-center gap-1.5 caption">
+                <input type="checkbox" checked={unticked} onChange={(e) => setUnticked(e.target.checked)} />
+                Not ticked only
+              </label>
+              <span className="caption">
+                <strong className="body-strong">{ticked}</strong> of {rows.length} ticked as checked
+              </span>
+              <span className="flex-1" />
+              <button type="button" className={link} disabled={sure.length === 0} title="Rules at 80% or above that nothing is reported against"
+                      onClick={() => ed.tick(sure, true)}>
+                Tick the {sure.length} at 80% and above
+              </button>
+              <button type="button" className={link} onClick={() => ed.tick(shownTargets.filter((t) => byTarget.has(t)), true)}>
+                Tick those shown
+              </button>
+              {ticked > 0 && (
+                <button type="button" className={link} onClick={() => ed.tick(rows.map((r) => r.target), false)}>
+                  Untick all
+                </button>
+              )}
+            </div>
             <table className="data pinned">
               <thead>
                 <tr>
@@ -458,6 +539,10 @@ export default function TableReview({ state, info, rules, file, system, update, 
                   const r = byTarget.get(t);
                   const name = (
                     <span className="inline-flex flex-wrap items-center gap-1.5">
+                      {r && (
+                        <input type="checkbox" aria-label={`${column(t)} is checked`} title="Tick when you have checked this rule" checked={!!r.checked}
+                               onChange={(e) => ed.tick([t], e.target.checked)} />
+                      )}
                       <span className="ident font-medium">{column(t)}</span>
                       {keys.has(t) && <Badge tone="accent">key</Badge>}
                       {mandatory.has(t) && !keys.has(t) && <Badge tone={r ? "neutral" : "error"}>required</Badge>}

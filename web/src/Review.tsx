@@ -1,10 +1,11 @@
 import { Download, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  addRuleExample, deleteDictionary, deleteRuleExample, getDictionaries, getRuleExamples, keepDictionary, readDictionary, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
+  addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getRuleExamples, getTargets, keepDictionary,
+  readDictionary, readTargetDictionary, setDemoTables, uploadTarget, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
-import type { Dictionary, DictionaryRead, DictionaryRow, GlossaryEntry, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
+import type { Changes, Dictionary, DictionaryRead, DictionaryRow, DraftInfo, GlossaryEntry, TargetRead, Targets, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { LABEL as RULE_LABEL, describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
 
@@ -264,6 +265,240 @@ const ORIGIN: Record<string, { label: string; tone: Tone }> = {
 };
 
 /** Short forms and what they stand for: written out before column names are compared. */
+// What reviewers did with what was suggested: how often a suggestion was kept, and each one that was not.
+function ChangesView({ data }: { data: Changes }) {
+  const share = (kept: number, all: number) => (all ? `${Math.round((100 * kept) / all)}%` : "—");
+  return (
+    <>
+      <section className="card-base">
+        <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+          <h2 className="section-title">Suggestions kept</h2>
+          <Help label="About suggestions kept">
+            Each save keeps what the app suggested beside what the reviewer saved. A suggestion is kept when it was saved as it was,
+            changed when its target was filled another way, removed when its target was left empty. A file saved again counts once, as
+            last saved. Where few suggestions at a confidence are kept, that confidence promises too much.
+          </Help>
+        </div>
+        {data.saves.length === 0 ? (
+          <p className="caption px-4 py-6">Nothing has been saved since suggestions were kept.</p>
+        ) : (
+          <div className="grid gap-4 p-4 lg:grid-cols-2">
+            <table className="data">
+              <thead><tr><th scope="col">Confidence shown</th><th scope="col">Kept</th><th scope="col">Changed</th><th scope="col">Removed</th><th scope="col">Share kept</th></tr></thead>
+              <tbody>
+                {data.by_confidence.map((b) => (
+                  <tr key={b.band}><td>{b.band}</td><td className="tabular-nums">{b.kept}</td><td className="tabular-nums">{b.changed}</td><td className="tabular-nums">{b.removed}</td>
+                    <td className="tabular-nums">{share(b.kept, b.kept + b.changed + b.removed)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            <table className="data">
+              <thead><tr><th scope="col">Target table</th><th scope="col">Kept</th><th scope="col">Changed</th><th scope="col">Removed</th><th scope="col">Added by hand</th></tr></thead>
+              <tbody>
+                {data.by_table.map((t) => (
+                  <tr key={t.table}><td className="font-mono text-[0.8125rem]">{t.table}</td><td className="tabular-nums">{t.kept}</td><td className="tabular-nums">{t.changed}</td>
+                    <td className="tabular-nums">{t.removed}</td><td className="tabular-nums">{t.added}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      {data.saves.map((s) => (
+        <section key={`${s.source_system}/${s.table}/${s.file}`} className="card-base">
+          <div className="flex flex-wrap items-baseline gap-3 border-b border-edge-subtle px-4 py-3">
+            <h2 className="section-title ident !text-body">{s.table}</h2>
+            <span className="caption">{s.source_system} · {s.file}</span>
+            <span className="flex-1" />
+            <span className="caption"><strong className="body-strong">{s.kept}</strong> of {s.suggested} suggestions kept</span>
+          </div>
+          {s.rows.length === 0 ? (
+            <p className="caption px-4 py-3">Saved as suggested.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="data">
+                <thead><tr><th scope="col">Target column</th><th scope="col">What happened</th><th scope="col">Suggested</th><th scope="col">Saved</th></tr></thead>
+                <tbody>
+                  {s.rows.map((r) => (
+                    <tr key={r.target}>
+                      <td className="font-mono text-[0.8125rem]">{r.target}</td>
+                      <td><Badge tone={r.outcome === "added" ? "info" : r.outcome === "changed" ? "warning" : "error"}>{r.outcome === "added" ? "Added by hand" : r.outcome === "changed" ? "Changed" : "Removed"}</Badge></td>
+                      <td>{r.suggested ? <>{r.suggested} {r.confidence !== null && <span className="caption tabular-nums">{Math.round(r.confidence * 100)}%</span>}</> : "—"}</td>
+                      <td>{r.saved || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ))}
+    </>
+  );
+}
+
+// Target tables: what the model is trained on. An admin adds a table with a sample of its data and its dictionary.
+const TARGET_ROLE_LABEL: [string, string][] = [
+  ["column", "Column name"], ["name", "Logical name"], ["key", "Key"], ["mandatory", "Mandatory"], ["datatype", "Datatype"], ["length", "Length"], ["code", "Code list"],
+];
+function TargetTables({ found, busy, onRead, onAdd, onDelete, onDemo, onRetrain }: {
+  found: Targets; busy: boolean; onRead: (file: File, roles?: Record<string, string>, sheet?: string) => Promise<TargetRead | null>;
+  onAdd: (t: { table: string; name: string; rows: TargetRead["rows"]; data: File; codes: File | null; spec: string }) => Promise<boolean>;
+  onDelete: (table: string) => void; onDemo: (on: boolean) => void; onRetrain: () => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [table, setTable] = useState("");
+  const [name, setName] = useState("");
+  const [spec, setSpec] = useState("");
+  const [data, setData] = useState<File | null>(null);
+  const [codes, setCodes] = useState<File | null>(null);
+  const [dictionary, setDictionary] = useState<File | null>(null);
+  const [read, setRead] = useState<TargetRead | null>(null);
+  const readIt = async (file: File, roles?: Record<string, string>, sheet?: string) => {
+    setDictionary(file);
+    setRead(await onRead(file, roles, sheet));
+  };
+  const waiting = found.tables.some((t) => t.waiting);
+  const ORIGIN = { demo: "Demo", repository: "From the repository", uploaded: "Uploaded" } as const;
+  return (
+    <section className="card-base">
+      <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+        <h2 className="section-title">Target tables</h2>
+        <Help label="About target tables">
+          The tables a source file can be mapped to. The model learns what each column looks like from a sample of the table's own data,
+          so a table is added with that sample and its dictionary: the columns with their datatypes, and which are mandatory, the key, or
+          take their values from a code list. A table is offered once the model has been retrained. The demo tables come with the
+          application and can be switched off.
+        </Help>
+        <span className="flex-1" />
+        <label className="flex items-center gap-1.5 caption">
+          <input type="checkbox" checked={found.demo} disabled={busy} onChange={(e) => onDemo(e.target.checked)} />
+          Demo tables
+        </label>
+        <Button size="xs" disabled={busy} onClick={() => setAdding(!adding)}>
+          {adding ? "Cancel" : "Add a table"}
+        </Button>
+      </div>
+      {waiting && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-2">
+          <span className="caption">Changes here count once the model is retrained.</span>
+          <Button size="xs" variant="accent" disabled={busy} onClick={onRetrain}>
+            Retrain now
+          </Button>
+        </div>
+      )}
+      {adding && (
+        <div className="space-y-3 border-b border-edge-subtle bg-surface-muted/40 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 caption">
+            <input type="text" className="control-sm w-44 font-mono text-[0.8125rem]" placeholder="table name" aria-label="Name of the target table" value={table} onChange={(e) => setTable(e.target.value)} />
+            <input type="text" className="control-sm w-44" placeholder="called" aria-label="Logical name of the target table" value={name} onChange={(e) => setName(e.target.value)} />
+            <label className="flex items-center gap-1.5">Data sample (CSV) <input type="file" accept=".csv" className="text-caption" aria-label="A sample of the table's data" onChange={(e) => setData(e.target.files?.[0] ?? null)} /></label>
+            <label className="flex items-center gap-1.5">Dictionary (CSV or Excel) <input type="file" accept=".csv,.xlsx" className="text-caption" aria-label="The table's dictionary" onChange={(e) => { const f = e.target.files?.[0]; if (f) void readIt(f); }} /></label>
+            <label className="flex items-center gap-1.5">Code lists (CSV, optional) <input type="file" accept=".csv" className="text-caption" aria-label="The table's code lists" onChange={(e) => setCodes(e.target.files?.[0] ?? null)} /></label>
+          </div>
+          {read && dictionary && (
+            <>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 caption">
+                {TARGET_ROLE_LABEL.map(([role, label]) => (
+                  <label key={role} className="flex items-center gap-1">
+                    {label}
+                    <select className="control-sm w-auto max-w-[14rem]" aria-label={`The heading that gives the ${label.toLowerCase()}`} value={read.roles[role] ?? ""} disabled={busy}
+                            onChange={(e) => void readIt(dictionary, { ...read.roles, [role]: e.target.value }, read.sheet)}>
+                      <option value="">(not in the file)</option>
+                      {read.headings.map((h) => <option key={h}>{h}</option>)}
+                    </select>
+                  </label>
+                ))}
+              </div>
+              <div className="max-h-[18rem] overflow-auto">
+                <table className="data">
+                  <thead><tr><th scope="col">Column</th><th scope="col">Logical name</th><th scope="col">Declared</th><th scope="col">Key</th><th scope="col">Mandatory</th><th scope="col">Code list</th></tr></thead>
+                  <tbody>
+                    {read.rows.map((r) => (
+                      <tr key={r.column}>
+                        <td className="font-mono text-[0.8125rem]">{r.column}</td><td>{r.name}</td><td className="caption">{r.datatype}{r.length ? `(${r.length})` : ""}</td>
+                        <td>{r.key ? "Yes" : ""}</td><td>{r.mandatory ? "Yes" : ""}</td><td className="font-mono text-[0.8125rem]">{r.code}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+          <textarea className="control h-20 w-full" placeholder="What the rule builder should know of this table (optional)" aria-label="Specification of the target table" value={spec} onChange={(e) => setSpec(e.target.value)} />
+          <Button size="xs" variant="accent" disabled={busy || !table.trim() || !data || !read || read.rows.length === 0}
+                  onClick={async () => {
+                    if (await onAdd({ table: table.trim(), name: name.trim(), rows: read!.rows, data: data!, codes, spec })) {
+                      setAdding(false); setTable(""); setName(""); setSpec(""); setData(null); setCodes(null); setDictionary(null); setRead(null);
+                    }
+                  }}>
+            Add the table
+          </Button>
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table className="data">
+          <thead><tr><th scope="col">Target table</th><th scope="col">Columns</th><th scope="col">Saved mappings</th><th scope="col">Origin</th><th scope="col" /></tr></thead>
+          <tbody>
+            {found.tables.map((t) => (
+              <tr key={t.table}>
+                <td className="font-mono text-[0.8125rem]">{t.table}</td>
+                <td className="tabular-nums">{t.columns}</td>
+                <td className="tabular-nums">{t.mappings}</td>
+                <td>
+                  <Badge tone={t.origin === "uploaded" ? "info" : "neutral"}>{ORIGIN[t.origin]}</Badge>{" "}
+                  {t.waiting && <Badge tone="warning">{t.waiting === "added" ? "Offered after retraining" : "Gone after retraining"}</Badge>}
+                </td>
+                <td className="text-right">
+                  {t.origin === "uploaded" && t.waiting !== "removed" && (
+                    <Button size="xs" variant="ghost" disabled={busy} title={t.mappings ? "Delete its saved mappings first" : undefined} onClick={() => onDelete(t.table)}>
+                      Remove
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+// Drafts: work in progress reviewers left on the server, with the files they uploaded. They stay until deleted.
+function Drafts({ found, busy, onDelete }: { found: DraftInfo[]; busy: boolean; onDelete: (id: number) => void }) {
+  return (
+    <section className="card-base">
+      <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+        <h2 className="section-title">Drafts</h2>
+        <Help label="About drafts">
+          Work on the mapping page is kept as a draft as it goes, with the files that were uploaded, so it can be gone on with after a
+          reload or from another computer. Anyone who names the source system can open or delete its drafts. Nothing removes a draft
+          but a person: delete those nobody needs.
+        </Help>
+        <span className="caption">{found.length ? `${found.length} kept, ${Math.round(found.reduce((n, d) => n + d.size, 0) / 1024)} KB of files` : ""}</span>
+      </div>
+      {found.length === 0 ? (
+        <p className="caption px-4 py-6">No drafts are kept.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="data">
+            <thead><tr><th scope="col">Source system</th><th scope="col">Files</th><th scope="col">Last changed</th><th scope="col" /></tr></thead>
+            <tbody>
+              {found.map((d) => (
+                <tr key={d.id}>
+                  <td>{d.source_system}</td><td>{d.files.join(" + ")}</td><td className="tabular-nums">{d.updated_at}</td>
+                  <td className="text-right"><Button size="xs" variant="ghost" disabled={busy} onClick={() => onDelete(d.id)}>Delete</Button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 // Source dictionaries: what each source object's columns are and which column refers to which of another object.
 const ROLE_LABEL: [string, string][] = [
   ["column", "Technical name"], ["name", "Logical name"], ["key", "Key"], ["mandatory", "Mandatory"], ["datatype", "Datatype"], ["length", "Length"], ["refers", "Refers to"],
@@ -776,9 +1011,12 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [names, setNames] = useState<LogicalNames | null>(null);
   const [examples, setExamples] = useState<RuleExamples | null>(null);
   const [dictionaries, setDictionaries] = useState<Dictionary[]>([]);
+  const [changes, setChanges] = useState<Changes | null>(null);
+  const [targets, setTargets] = useState<Targets | null>(null);
+  const [drafts, setDrafts] = useState<DraftInfo[]>([]);
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"review" | "settings">("review");
+  const [tab, setTab] = useState<"review" | "changes" | "settings">("review");
   const [system, setSystem] = useState(""); // "" = every source system
 
   const fail = (e: unknown) => {
@@ -798,6 +1036,9 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     getNames(token).then(setNames).catch(fail);
     getRuleExamples(token).then(setExamples).catch(fail);
     getDictionaries(token).then(setDictionaries).catch(fail);
+    getChanges(token).then(setChanges).catch(fail);
+    getTargets(token).then(setTargets).catch(fail);
+    getAllDrafts(token).then(setDrafts).catch(fail);
   };
   useEffect(() => {
     if (token && visible) load();
@@ -916,6 +1157,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           label="Part of the admin page" value={tab} onChange={setTab}
           options={[
             { value: "review", label: <>To review <span className="tabular-nums opacity-60">{pending}</span></> },
+            { value: "changes", label: "Suggestions kept" },
             { value: "settings", label: "Settings" },
           ]}
         />
@@ -998,8 +1240,53 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
       />
         </>
       )}
+      {tab === "changes" && changes && <ChangesView data={changes} />}
       {tab === "settings" && (
         <>
+      {targets && (
+        <TargetTables
+          found={targets}
+          busy={busy}
+          onRead={async (file, roles, sheet) => {
+            let got: TargetRead | null = null;
+            await act(async () => {
+              got = await readTargetDictionary(token, file, roles, sheet);
+              return `${file.name}: ${n(got.rows.length, "column")} read. Check which heading is which.`;
+            });
+            return got;
+          }}
+          onAdd={(t) =>
+            act(async () => {
+              setTargets(await uploadTarget(token, t));
+              return `${t.table} is added. Retrain for it to be offered.`;
+            })
+          }
+          onDelete={(table) =>
+            void act(async () => {
+              setTargets(await deleteTarget(token, table));
+              return `${table} is removed. Retrain for it to go.`;
+            })
+          }
+          onDemo={(on) =>
+            void act(async () => {
+              setTargets(await setDemoTables(token, on));
+              return `The demo tables are ${on ? "on" : "off"} from the next training.`;
+            })
+          }
+          onRetrain={train}
+        />
+      )}
+      <Drafts
+        found={drafts}
+        busy={busy}
+        onDelete={(id) =>
+          void act(async () => {
+            await deleteDraft(id);
+            setDrafts(await getAllDrafts(token));
+            return "The draft is deleted.";
+          })
+        }
+      />
       <Systems
         systems={systems}
         busy={busy}
