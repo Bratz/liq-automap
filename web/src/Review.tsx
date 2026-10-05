@@ -1,10 +1,10 @@
 import { Download, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  addRuleExample, deleteRuleExample, getRuleExamples, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
+  addRuleExample, deleteDictionary, deleteRuleExample, getDictionaries, getRuleExamples, uploadDictionary, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
-import type { GlossaryEntry, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
+import type { Dictionary, GlossaryEntry, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { LABEL as RULE_LABEL, describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
 
@@ -264,6 +264,80 @@ const ORIGIN: Record<string, { label: string; tone: Tone }> = {
 };
 
 /** Short forms and what they stand for: written out before column names are compared. */
+// Source dictionaries: what each source object's columns are and which column refers to which of another object.
+function Dictionaries({ found, busy, onUpload, onDelete }: {
+  found: Dictionary[]; busy: boolean; onUpload: (file: File, object: string, name: string) => Promise<boolean>; onDelete: (object: string) => void;
+}) {
+  const [object, setObject] = useState("");
+  const [name, setName] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <section className="card-base">
+      <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+        <h2 className="section-title">Source dictionaries</h2>
+        <Help label="About source dictionaries">
+          A dictionary says what a source object's columns are: a CSV with a column called column and, as far as it says, name (the
+          logical name), key, mandatory, and refers. refers reads object.column, such as customer.customer_id, and says which column of
+          another object this one points at. Files are only joined along what dictionaries declare, so every file of a joined upload needs
+          one. An upload replaces the dictionary of the same object and applies to the next file.
+        </Help>
+        <span className="flex-1" />
+        <form className="flex flex-wrap items-center gap-1.5" onSubmit={async (e) => {
+          e.preventDefault();
+          const file = input.current?.files?.[0];
+          if (file && (await onUpload(file, object, name))) {
+            setObject("");
+            setName("");
+            if (input.current) input.current.value = "";
+          }
+        }}>
+          <input type="text" className="control-sm w-36 font-mono text-[0.8125rem]" placeholder="source object" aria-label="Source object of the dictionary" value={object} onChange={(e) => setObject(e.target.value)} />
+          <input type="text" className="control-sm w-36" placeholder="called" aria-label="Logical name of the source object" value={name} onChange={(e) => setName(e.target.value)} />
+          <input ref={input} type="file" accept=".csv" className="text-caption" aria-label="Dictionary file" />
+          <Button size="xs" type="submit" disabled={busy || !object.trim()}>
+            Upload
+          </Button>
+        </form>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="data">
+          <thead>
+            <tr>
+              <th scope="col">Source object</th>
+              <th scope="col">Columns</th>
+              <th scope="col">Key</th>
+              <th scope="col">Refers to</th>
+              <th scope="col">Origin</th>
+              <th scope="col" />
+            </tr>
+          </thead>
+          <tbody>
+            {found.map((d) => (
+              <tr key={d.object}>
+                <td>
+                  <span className="font-mono text-[0.8125rem]">{d.object}</span>
+                  {d.name && <span className="caption"> · {d.name}</span>}
+                </td>
+                <td className="tabular-nums">{d.columns}</td>
+                <td className="font-mono text-[0.8125rem]">{d.key.join(", ") || "—"}</td>
+                <td className="font-mono text-[0.8125rem]">{Object.entries(d.refers).map(([c, to]) => `${c} → ${to}`).join("; ") || "—"}</td>
+                <td><Badge tone={d.origin === "admin" ? "info" : "neutral"}>{d.origin === "admin" ? "Uploaded" : "From the repository"}</Badge></td>
+                <td className="text-right">
+                  {d.origin === "admin" && (
+                    <Button size="xs" variant="ghost" disabled={busy} onClick={() => onDelete(d.object)}>
+                      Remove
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 // Examples for the rule builder: what an instruction in words should turn into, for one target table.
 function Examples({ tables, found, busy, onAdd, onDelete }: {
   tables: TargetTable[]; found: RuleExamples; busy: boolean;
@@ -620,6 +694,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [glossary, setGlossary] = useState<GlossaryEntry[]>([]);
   const [names, setNames] = useState<LogicalNames | null>(null);
   const [examples, setExamples] = useState<RuleExamples | null>(null);
+  const [dictionaries, setDictionaries] = useState<Dictionary[]>([]);
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"review" | "settings">("review");
@@ -641,6 +716,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     getGlossary(token).then(setGlossary).catch(fail);
     getNames(token).then(setNames).catch(fail);
     getRuleExamples(token).then(setExamples).catch(fail);
+    getDictionaries(token).then(setDictionaries).catch(fail);
   };
   useEffect(() => {
     if (token && visible) load();
@@ -891,6 +967,22 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           onRetrain={train}
         />
       )}
+      <Dictionaries
+        found={dictionaries}
+        busy={busy}
+        onUpload={(file, object, name) =>
+          act(async () => {
+            setDictionaries(await uploadDictionary(token, file, object.trim(), name.trim()));
+            return `The dictionary of ${object.trim()} is in use from the next file.`;
+          })
+        }
+        onDelete={(object) =>
+          void act(async () => {
+            setDictionaries(await deleteDictionary(token, object));
+            return `The uploaded dictionary of ${object} is removed.`;
+          })
+        }
+      />
       {examples && (
         <Examples
           tables={tables}

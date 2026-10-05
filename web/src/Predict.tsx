@@ -1,7 +1,7 @@
 import { Download, FileSpreadsheet, Save, Search, Table2, Upload, Wand2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { check, exportFile, getPlan, saveMappings, setSourceObject, sqlFile, suggestTables } from "./api";
+import { check, exportFile, getPlan, saveMappings, setMoreFiles, setSourceObject, sqlFile, suggestTables } from "./api";
 import type { Check, Group, Numbered, RuleCatalogue, Structure, Suggestion, TableJob, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
 import {
@@ -38,6 +38,7 @@ const Empty = ({ icon, title, children }: { icon: ReactNode; title: string; chil
 
 export default function Predict({ tables, rules, writes, rail }: Props) {
   const [file, setFile] = useState<File | null>(null);
+  const [more, setMore] = useState<File[]>([]); // the files after the first: looked up from a table's main file
   const [system, setSystem] = useState("");
   const [found, setFound] = useState<Suggestion | null>(null); // what the file seems to feed
   const [picked, setPicked] = useState<Record<string, Structure>>({}); // the tables ticked, each with its rows
@@ -74,8 +75,15 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const jobs: TableJob[] = all.map(jobOf);
   const broken = all.reduce((n, s) => n + s.rows.filter((r) => r.error).length, 0);
   const filled = all.reduce((n, s) => n + s.rows.length, 0);
-  const used = new Set(all.flatMap((s) => [...usedColumns(s)]));
-  const loose = new Set((found?.columns ?? []).filter((c) => !used.has(c) && !skipped.includes(c))); // neither used nor left out
+  // With several files a table reads its main file joined to the others, and names a column by where it stands:
+  // cust_no where its file gives the rows, crm_customer.cust_no where it is looked up. One name for it here.
+  // (Only when tables take their rows from different files: with one main file its columns keep their own names.)
+  const mains = new Set(all.map((s) => s.plan.join?.main));
+  const one = (s: TableState, c: string) =>
+    !found?.files || mains.size < 2 || found.files.some((f) => c.startsWith(f.object + ".")) ? c : `${s.plan.join?.main ?? ""}.${c}`;
+  const used = new Set(all.flatMap((s) => [...usedColumns(s)].map((c) => one(s, c))));
+  const columns = found?.files ? [...new Set(all.flatMap((s) => s.plan.sources.map((x) => one(s, x.name))))] : found?.columns ?? [];
+  const loose = new Set(columns.filter((c) => !used.has(c) && !skipped.includes(c))); // neither used nor left out
   const requiredOf = (s: TableState) => info(s.table).mandatory.filter((t) => !s.rows.some((r) => r.target === t));
   const required = all.flatMap(requiredOf);
   const conflicts = (report?.tables ?? []).filter((t) => t.conflicts > 0).map((t) => t.table);
@@ -134,7 +142,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     // the file picker already holds the new file; put the one being edited back
     if (pending?.file && fileInput.current && file) {
       const dt = new DataTransfer();
-      dt.items.add(file);
+      for (const f of [file, ...more]) dt.items.add(f);
       fileInput.current.files = dt.files;
     }
     setPending(null);
@@ -145,7 +153,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
       setSourceObject(got.source_object); // what the server took the file for, unless the uploader said otherwise
       setFound(got);
       setSkipped(got.not_migrated);
-      setPicked(Object.fromEntries(got.tables.filter((t) => t.suggested).map((t) => [t.table, { filter: t.filter, group: t.group }])));
+      setPicked(Object.fromEntries(got.tables.filter((t) => t.suggested).map((t) => [t.table, { filter: t.filter, group: t.group, main: t.main }])));
       setStates(null);
       const n = got.tables.filter((t) => t.suggested).length;
       return n ? `${plural(n, "target table")} suggested. Confirm them, then suggest mappings.` : "No table could be told from the column names. Add the tables this file fills.";
@@ -169,7 +177,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const toggle = (table: string) => {
     const { [table]: gone, ...rest } = picked;
     const suggestion = found!.tables.find((t) => t.table === table)!;
-    choose(gone ? rest : { ...picked, [table]: { filter: suggestion.filter, group: suggestion.group } });
+    choose(gone ? rest : { ...picked, [table]: { filter: suggestion.filter, group: suggestion.group, main: suggestion.main } });
   };
   const ticked = (table: string, n: Numbered) => (picked[table].group?.members ?? []).some((m) => m.includes(Object.values(n.columns)[0]));
   const toggleNumbered = (table: string, n: Numbered) => {
@@ -192,7 +200,10 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
       setKept("");
       const n = next.reduce((sum, s) => sum + s.rows.length, 0);
       const placed = new Set(next.flatMap((s) => [...usedColumns(s)]));
-      const left = found!.columns.filter((c) => !placed.has(c)).length;
+      const name = (s: TableState, c: string) => (!found!.files || found!.files.some((f) => c.startsWith(f.object + ".")) ? c : `${s.plan.join?.main ?? ""}.${c}`);
+      const read = found!.files ? new Set(next.flatMap((s) => s.plan.sources.map((x) => name(s, x.name)))) : new Set(found!.columns);
+      const taken = new Set(next.flatMap((s) => [...usedColumns(s)].map((c) => name(s, c))));
+      const left = [...read].filter((c) => !(found!.files ? taken : placed).has(c)).length;
       return `${plural(n, "target column")} filled in ${plural(next.length, "table")}.${left ? ` ${plural(left, "source column")} to place by hand.` : ""}`;
     });
 
@@ -355,13 +366,15 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
         </div>
         <label className={cn("control flex h-auto min-h-[2.75rem] cursor-pointer items-center gap-2.5 py-2", !file && "border-dashed")}>
           <FileSpreadsheet className="h-4 w-4 shrink-0 text-neutral-400" aria-hidden />
-          <span className={cn("min-w-0 flex-1 truncate", !file && "text-neutral-500 dark:text-neutral-400")}>{file ? file.name : "Choose a CSV file"}</span>
-          {found && <span className="caption shrink-0 tabular-nums">{found.rows} × {found.columns.length}</span>}
+          <span className={cn("min-w-0 flex-1 truncate", !file && "text-neutral-500 dark:text-neutral-400")}>
+            {file ? file.name + (more.length ? ` + ${more.length} more` : "") : "Choose one CSV file, or several to join"}
+          </span>
+          {found && !found.files && <span className="caption shrink-0 tabular-nums">{found.rows} × {found.columns.length}</span>}
           <input
-            ref={fileInput} type="file" accept=".csv" className="sr-only" aria-label="Source file"
+            ref={fileInput} type="file" accept=".csv" multiple className="sr-only" aria-label="Source file"
             onChange={(e) => {
-              const next = e.target.files?.[0] ?? null;
-              request({ what: "Choosing another file", file: true, apply: () => { setFile(next); reset(); } });
+              const chosen = [...(e.target.files ?? [])];
+              request({ what: "Choosing another file", file: true, apply: () => { setFile(chosen[0] ?? null); setMore(chosen.slice(1)); setMoreFiles(chosen.slice(1)); setSourceObject(""); reset(); } });
             }}
           />
         </label>
@@ -373,7 +386,20 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             else setSystem(next);
           }}
         />
-        {found && found.source_objects.length > 0 && (
+        {found?.files && (
+          <ul className="m-0 list-none space-y-0.5 p-0 caption" aria-label="The files of this upload">
+            {found.files.map((f, i) => (
+              <li key={f.object} className="flex gap-1.5">
+                <span className="min-w-0 flex-1 truncate" title={[file, ...more][i]?.name}>{[file, ...more][i]?.name}</span>
+                <span className="shrink-0">{f.name || f.object} · {f.rows} rows</span>
+              </li>
+            ))}
+            {(found.links ?? []).map((l) => (
+              <li key={l.from + l.to} className="font-mono text-[0.75rem]">{l.columns.map((c, i) => `${l.from}.${c} = ${l.to}.${l.to_columns[i]}`).join(" and ")}</li>
+            ))}
+          </ul>
+        )}
+        {found && !found.files && found.source_objects.length > 0 && (
           <select
             className="control w-full" aria-label="Source object" title="The source object this file is: its dictionary gives logical names, the key and the mandatory columns"
             value={found.source_object} disabled={busy}
@@ -443,6 +469,23 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
                         <span className="caption">{t.suggested ? WHY[t.basis] ?? t.basis : "added"}</span>
                       )}
                     </div>
+                    {t.table in picked && found.files && (
+                      <label className="mt-2 flex items-center gap-1.5 caption">
+                        Rows from
+                        <select className="control-sm min-w-0 flex-1" aria-label={`The file that gives ${t.table} its rows`} value={picked[t.table].main ?? ""} disabled={busy}
+                                onChange={(e) => setStructure(t.table, { main: e.target.value })}>
+                          {found.files.map((f) => (
+                            <option key={f.object} value={f.object}>{f.name || f.object}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {s?.plan.join && Object.entries(s.plan.join.files).map(([object, f]) => (
+                      <div key={object} className="mt-1 caption" title={f.path}>
+                        <span className="font-medium">{object}</span>: {f.no_partner ? `${plural(f.no_partner, "row")} without a partner` : "every row has a partner"}
+                        {f.extra_rows > 0 && <span className="text-warning-700 dark:text-warning-300"> · {plural(f.extra_rows, "row")} added where a row has several partners</span>}
+                      </div>
+                    ))}
                     {t.table in picked && structureControls(t.table)}
                   </li>
                 );
@@ -469,6 +512,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
 
   // ---- the action bar ----
   const blockers: { text: string; detail: string }[] = [];
+  if (found?.files) blockers.push({ text: "several files cannot be saved yet", detail: "Mapped file works. Saving and the SQL for a mapping over several files are not built yet." });
   if (loose.size > 0) blockers.push({ text: `${plural(loose.size, "column")} unused`, detail: `Neither used nor marked not migrated: ${[...loose].join(", ")}` });
   if (required.length > 0) blockers.push({ text: `${required.length} required not filled`, detail: required.join(", ") });
   if (conflicts.length > 0) blockers.push({ text: `rows disagree in ${conflicts.join(", ")}`, detail: "Rows with the same key differ. Change the mapping or correct the file." });
@@ -543,7 +587,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             ))}
             <select className="control-sm ml-1 w-auto" aria-label="Mark a source column as not migrated" value="" onChange={(e) => e.target.value && leaveOut(e.target.value)}>
               <option value="">Leave a column out…</option>
-              {found!.columns.filter((c) => !skipped.includes(c) && !routes.has(c)).map((c) => (
+              {columns.filter((c) => !skipped.includes(c) && !routes.has(c)).map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>
@@ -613,7 +657,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
               </div>
               <div className="card-base p-4">
                 <MappingDiagram
-                  sources={found!.columns.map((c) => ({ name: c, used: used.has(c), role: routes.has(c) ? "routes rows" : undefined }))}
+                  sources={columns.map((c) => ({ name: c, used: used.has(c), role: routes.has(c) ? "routes rows" : undefined }))}
                   targets={overviewTargets}
                   links={overviewLinks}
                   onLink={link}

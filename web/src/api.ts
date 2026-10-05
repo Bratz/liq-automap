@@ -32,6 +32,7 @@ export type Plan = {
   rows: number; // how many rows of the file feed the table
   offered: string[]; // the columns the suggestions were made from
   names_unavailable?: boolean; // logical names were to be compared and the service did not answer
+  join?: Join | null;
 };
 export type RuleCatalogue = {
   rules: { rule: string; family: string; sources: number | null; params: string[] }[];
@@ -42,7 +43,11 @@ export type RuleCatalogue = {
 // Which rows of the file feed a table: only those a filter selects, and one per member of a repeating group.
 export type RowFilter = { column: string; values: string[] };
 export type Group = { members: string[][] }; // the columns of each repeat, in the same order; rules read the first
-export type Structure = { filter: RowFilter | null; group: Group | null };
+// main: with several files, the source object whose file gives the table its rows
+export type Structure = { filter: RowFilter | null; group: Group | null; main?: string };
+// How a table's rows are put together from several files: per looked-up file, the columns it is joined on,
+// the main rows that found no partner in it and the rows added because a row found several.
+export type Join = { main: string; files: Record<string, { path: string; no_partner: number; extra_rows: number }> };
 /** One target table's part of a request. */
 export type TableJob = Structure & { table: string; assignments: Assignment[]; value_mappings?: ValuePair[] };
 export type Numbered = { template: string; columns: Record<string, string> }; // "collateral # type" -> {1: name, 2: name}
@@ -56,6 +61,8 @@ export type Suggestion = {
   numbered: Numbered[]; // columns that differ only in a number: candidates for a repeating group
   source_object: string; // the source object the file was taken for ("" = none): its dictionary gives logical names, key and mandatory columns
   source_objects: { object: string; name: string }[]; // every source object there is a dictionary for
+  files?: { object: string; name: string; rows: number; columns: string[] }[]; // several files: what each one is, in the order sent
+  links?: { from: string; columns: string[]; to: string; to_columns: string[] }[]; // what the dictionaries declare between them
 };
 export type TableReport = {
   table: string;
@@ -68,6 +75,7 @@ export type TableReport = {
   mandatory_unfilled: string[];
   blank_mandatory: Record<string, number>; // mandatory target column -> rows that leave it blank
   type_misfits: Record<string, { count: number; why: string; examples: string[] }>; // target column -> values its declared type will not take
+  join?: Join | null;
 };
 // source_blank: columns the source's own dictionary calls mandatory -> rows of the file that leave them blank
 export type Check = { unused: string[]; tables: TableReport[]; source_blank: Record<string, number> };
@@ -109,9 +117,16 @@ export const setSourceObject = (object: string) => {
   sourceObject = object;
 };
 
+// The files of the upload after the first: what is looked up from a table's main file. Sent with every call that sends the file.
+let moreFiles: File[] = [];
+export const setMoreFiles = (files: File[]) => {
+  moreFiles = files;
+};
+
 function upload(file: File, extra: Record<string, string> = {}) {
   const body = new FormData();
   body.append("file", file);
+  for (const f of moreFiles) body.append("more", f);
   if (sourceObject) body.append("source_object", sourceObject);
   for (const [k, v] of Object.entries(extra)) body.append(k, v);
   return { method: "POST", body } satisfies RequestInit;
@@ -200,6 +215,19 @@ export const getRuleExamples = (token: string) => call<RuleExamples>("/rule-exam
 export const addRuleExample = (token: string, table: string, instruction: string, answer: RuleAnswer) =>
   call<RuleExamples>("/rule-examples", json("POST", { table, instruction, answer }, token));
 export const deleteRuleExample = (token: string, id: number) => call<RuleExamples>(`/rule-examples/${id}`, { method: "DELETE", headers: auth(token) });
+
+// Source dictionaries: what each source object's columns are, and which column refers to which of another object
+export type Dictionary = { object: string; name: string; origin: "file" | "admin"; columns: number; key: string[]; mandatory: string[]; refers: Record<string, string> };
+export const getDictionaries = (token: string) => call<Dictionary[]>("/dictionaries", { headers: auth(token) });
+export const uploadDictionary = (token: string, file: File, object: string, name: string) => {
+  const body = new FormData();
+  body.append("file", file);
+  body.append("object", object);
+  body.append("name", name);
+  return call<Dictionary[]>("/dictionaries", { method: "POST", body, headers: auth(token) });
+};
+export const deleteDictionary = (token: string, object: string) =>
+  call<Dictionary[]>(`/dictionaries/${encodeURIComponent(object)}`, { method: "DELETE", headers: auth(token) });
 
 // The glossary: short forms written out before column names are compared (dcmnt = document)
 export type GlossaryEntry = { short: string; full: string; origin: string; edited: boolean }; // full "" = switched off
