@@ -933,3 +933,59 @@ list. 19 closed, 4 measured and left alone, 3 partly closed, 8 open.
 Real labels: gaps 1, 7, 9, 10, 13 and 17 wait on them. The site stores every suggestion beside what
 the reviewer saved, so a few real source files mapped through it give the first real measurements
 with no new code. Before real data goes in, gaps 32 to 34 have to be dealt with.
+
+### Gap 14 tried, and the two lines measured (2026-10-05)
+**Gap 14, a target's logical name counted once: built, measured, left off** (`article_model.ONCE = False`).
+Where the field term compares a target's logical name with the column's own, the name was taken out
+of the spelling match. Only files with a source dictionary can change; both were run both ways, with
+the embedding server answering:
+
+| File | Counted twice (as now) | Counted once |
+|---|---|---|
+| BaNCS document details | 16 of 17 right, 1 wrong; right ones at 0.867 | the same placements; right ones at 0.863 |
+| ... with the party and image files joined | 20 of 21 right, 0 wrong; right ones at 0.850 | the same placements; right ones at 0.833 |
+
+No placement moves. Of 23 columns with a dictionary name one changes, `OU_CODE`: its right target
+falls from 0.729 to 0.667. The one wrong placement keeps its 0.458. So the change lowers right
+answers and leaves the wrong one alone. The two uses are not one piece of evidence after all: one
+holds the source's technical header against the target's logical name by spelling, the other holds
+the two logical names against each other by meaning. 38 columns of two files: to be tried again
+when real files with dictionaries are there.
+
+**`GENERATE_BELOW` = 0.5** (a mandatory running-number target is generated when no column scores
+this much for it). `python bench.py --lines`. One target in every table qualifies
+(`IDS_GBP_BP_DOCUMNT.ROW_ID`), so this is nine simulated files and one real one:
+- with its own column in the file, that column scores 0.875 to 1.0 and is copied, 9 of 9;
+- with it taken out, the best any other column reaches is 0.0 to 0.375, and the number is
+  generated, 9 of 9; on the BaNCS file, which has no such column, 0.338, and it is generated.
+
+Any line from 0.38 to 0.87 gives these same answers; 0.5 is inside it with room on both sides. It
+stands. One target is not much: a second table with a generated key would be the next evidence.
+
+**`ELSEWHERE_CONFIDENCE` = 0.7** (a header approved for another source system is suggested unless
+the model is this sure of another target). Every header given a hint, three seeds, 414 columns per
+set; right hints say what the header really is, wrong hints the next column's target:
+
+| Headers | Hints | 0.5 | 0.7 (now) | 0.9 | hint always stands |
+|---|---|---|---|---|---|
+| say something | right | 414 / 0 | 414 / 0 | 414 / 0 | 414 / 0 |
+| say something | wrong | 411 / 2 | 402 / 8 | 133 / 212 | 0 / 414 |
+| say nothing | right | 392 / 0 | 400 / 0 | 410 / 0 | 414 / 0 |
+| say nothing | wrong | 301 / 58 | 239 / 104 | 183 / 151 | 0 / 414 |
+
+(right / wrong; without any hint these sets give 411 / 3 and 359 / 21.)
+- A right hint is worth most where headers say nothing (359 right becomes 400), and little where
+  they say something (411 becomes 414).
+- A higher line trusts the hint more: it gains a few columns when hints are right and loses many
+  when they are wrong. From 0.7 to 0.9 with usable headers, nothing is gained and 204 are lost.
+  So the line must not go up.
+- Going down to 0.5 gains nothing with usable headers and saves 6 columns when hints are wrong;
+  where headers say nothing it loses 8 when hints are right and saves 46 when they are wrong, so
+  0.5 is better there once more than about one hint in seven is wrong.
+- How often a hint from another system is wrong is not known: no two real systems have been mapped.
+  The wrong hints here are the worst case (every header, always wrong). 0.7 stands; a mixed result
+  is left as it is. A header that says nothing (`field_3`) is the case to watch, since the same
+  name in another system need not mean the same thing.
+
+Gaps 9 and 10 after this: no line is unmeasured any more. All are still set by hand, and none is
+checked on real decisions.

@@ -7,6 +7,7 @@ target data only. Everything here is scored through planner.plan, as the site do
   ... --out FILE             also write the figures as JSON (compare two with: python bench.py --compare BEFORE AFTER)
   python bench.py --renames  ask the language model (LIQ_LLM_URL) for another name of every target column;
                              prints the lines of bench/renames.csv (run on the VM, by a workflow)
+  python bench.py --lines    two lines set by hand: when a running number is generated, and a hint from another system
   python bench.py --joined   several source files joined for one target table (see joined()); also part of the full run
   python bench.py --instructions   the rule builder on bench/instructions.json: each instruction in words against
                              the rule it should give, judged by what the rule writes (run on the VM, by a workflow);
@@ -346,6 +347,49 @@ def real_sets(tables, fit_args, variants=True):
     return pd.DataFrame(records), pd.DataFrame(parts)
 
 
+# ---- two lines that were set without a measurement ------------------------------------------
+
+def lines(tables, fit_args, seeds, kinds=("legacy", "meaningless")):
+    """planner.GENERATE_BELOW: a mandatory running-number target is generated when no column scores that much
+    for it. Measured where the file has the column (it should be copied) and where it has been taken out (it
+    should be generated). automap.ELSEWHERE_CONFIDENCE: a header approved for another source system is
+    suggested unless the model is that sure of another target. Measured with hints that are right (the
+    other system used the header for the same target) and wrong (for the next column's target)."""
+    datatypes, _, links, codes, mandatory, keys, *_ = fit_args
+    rename, numbered, hinted = renamers(fit_args[6]), [], []
+    levels = (0.5, 0.7, 0.9, 1.01)
+    kept, whole = automap.ELSEWHERE_CONFIDENCE, article_model.fit_tables(tables, *fit_args)
+
+    def filled(mapper, frame, target, column=None):
+        plan = planner.plan(mapper, frame, LOG, "bench")
+        scores = {r["source"]: r["score"] for r in plan["ranking"][target]}
+        return scores[column] if column else max(scores.values()), next((a["rule"] for a in plan["assignments"] if a["target"] == target), "nothing")
+    for seed in seeds:
+        train, _ = automap.simulate(tables, seed)
+        mappers = {t: article_model.ArticleMapper().fit({t: df}, *fit_args) for t, df in train.items()}
+        for kind in kinds:
+            _, sources = disguised(tables, seed, rename[kind], "legacy", links, codes, datatypes)
+            for t, src, truth in sources:
+                # the model as the service fits it, on the whole table: half a table's numbers do not run on, and are not seen as running
+                for target in [k for k in whole[t].mandatory if whole[t].profiles.get(k, {}).get("sequence")]:
+                    for column in [c for c, want in truth.items() if want == target]:
+                        numbered.append({"set": kind, "seed": seed, "target": target, **dict(zip(("its own column scores", "filled by"), filled(whole[t], src, target, column))),
+                                         **dict(zip(("best other, column taken out", "then filled by"), filled(whole[t], src.drop(columns=column), target)))})
+                held = [c for c, want in truth.items() if want]
+                for hints, said in (("right", {c: truth[c] for c in held}), ("wrong", {c: truth[held[(i + 1) % len(held)]] for i, c in enumerate(held)})):
+                    log = pd.DataFrame([{"source_system": "other", "source_column": c, "target": target, "status": "approved", "rule": "copy", "sources": [c], "params": {}}
+                                        for c, target in said.items()])
+                    for level in levels:
+                        automap.ELSEWHERE_CONFIDENCE = level
+                        placed = {a["sources"][0]: a["target"] for a in planner.plan(mappers[t], src, log, "bench")["assignments"] if len(a["sources"]) == 1}
+                        hinted += [{"set": kind, "hints": hints, "level": level, "right": placed.get(c) == truth[c], "wrong": c in placed and placed[c] != truth[c]} for c in held]
+                    automap.ELSEWHERE_CONFIDENCE = kept
+            print(f"  seed {seed}: {kind} done", flush=True)
+    show("GENERATE_BELOW (0.5): the score of a running-number target's own column, and the best any other column reaches for it once that column is gone", pd.DataFrame(numbered))
+    table = pd.DataFrame(hinted).groupby(["set", "hints", "level"])[["right", "wrong"]].sum()
+    show("ELSEWHERE_CONFIDENCE (0.7): columns placed right / wrong when every header is approved for another system, by the level the model must reach to overrule the hint (1.01 = the hint always stands)", table)
+
+
 # ---- output --------------------------------------------------------------------------------
 
 MISSING = 0.2  # of a looked-up file's rows, left out for the sets where partners are missing
@@ -552,6 +596,8 @@ def main(argv):
         return instructions(examples=EXAMPLES[:int(given or len(EXAMPLES))])
     if "--compare" in argv:
         return compare(*argv[argv.index("--compare") + 1:][:2])
+    if "--lines" in argv:
+        return lines(*targets(), SEEDS)
     if "--joined" in argv:
         return show_joined(*targets(), SEEDS[:1] if "--fast" in argv else SEEDS)
     quick, fast = "--quick" in argv, "--fast" in argv

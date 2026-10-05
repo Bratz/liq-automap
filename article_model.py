@@ -42,6 +42,7 @@ PREDICT_VALUES = 300  # article: predict on the first/random 100~500 records of 
 # abbreviated headers 11 / 11 / 12 / 13 of 14. Not 1.0: the values would then count for nothing
 # under an exactly matching header. automap.suggest flags a header-led choice the values contradict.
 W_HEADER = 0.9
+ONCE = False  # a target's logical name counted once where the field term compares it (gap 14); see ML_NOTES.md for why it is off
 # The saved state of a table's model. A model saved under another name (an older layout) is not
 # found, so the tables are simply trained again: rename this when the saved layout changes.
 META = "model-3.joblib"
@@ -118,12 +119,19 @@ class ArticleMapper:
         self.known = known
         return self
 
-    def _header_scores(self, col):
-        """Per target: the best similarity of this source header to any name known for it."""
+    def _header_scores(self, col, compared=()):
+        """Per target: the best similarity of this source header to any name known for it.
+        compared: the targets whose logical name is already held against this column's own logical name (the
+        field term). For those the logical name is left out here, so it is not counted twice."""
         # A column looked up from another file is named object.column (joins.py): its own name is what says
         # what it is. With the object's name in front it matched less well, and bench.py --joined lost columns.
         mine, best = {_name(col), _name(str(col).split(".", 1)[-1])}, {}
+        # ponytail: told apart by the name itself, so an approved header spelt as the logical name goes too
+        logical, own = {t: _name(n) for t, n in getattr(self, "logical", {}).items()}, lambda t: _name(t.split(".", 1)[1])
         for known_name, target in self.known:
+            if ONCE and target in compared and known_name == logical.get(target) and known_name != own(target):
+                best.setdefault(target, 0.0)
+                continue
             best[target] = max(best.get(target, 0.0), *(header_similarity(name, known_name) for name in mine))
         return np.array([best.get(t, 0.0) for t in self.name_model.classes])
 
@@ -147,7 +155,8 @@ class ArticleMapper:
             v = _clean(src[col])
             v = list(v.sample(min(len(v), PREDICT_VALUES), random_state=0))
             votes = self.name_model.votes(v)
-            yield col, votes, self._header_scores(col), self._code_evidence(v), None if field is None else field[i], table
+            compared = () if field is None else {t for t, f in zip(classes, field[i]) if not np.isnan(f)}
+            yield col, votes, self._header_scores(col, compared), self._code_evidence(v), None if field is None else field[i], table
 
     def match(self, src, k=3):
         """One row per (source column, rank), sorted best first."""
