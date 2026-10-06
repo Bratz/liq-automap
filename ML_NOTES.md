@@ -1289,3 +1289,31 @@ though no search was made. It runs now only after a search.
 The whole comparison again after the cuts, through the planner, three seeds: 2,420 right of 2,484,
 10 on a wrong target, 24 of 270 no-target columns placed, set by set as before; the facility file
 12 of 14; the System A file 16 of 17 under its own and under cryptic headers. Nothing moved.
+
+### Where it goes wrong now (2026-10-06, after the cuts)
+Every column of the simulated sources through the planner, three seeds: 2,754 columns, 88 not handled
+right (64 with a target not placed right, 24 with none placed anyway).
+
+| Kind of target | Not placed | Wrong target | Placed, has no target | Share of that kind not right |
+|---|---|---|---|---|
+| code (660) | 17 | 4 | 5 | 3.2% |
+| number (432) | 13 | 4 | 10 | 3.9% |
+| text (948) | 20 | 0 | 5 | 2.1% |
+| date (444) | 4 | 2 | 4 | 1.4% |
+
+- **Dates are now the best kind, not the worst.** At ranking the right date comes first 86% of the
+  time; after the step that places dates by how they stand in a row, 1.4% are not right.
+- **76 of the 88 are under headers that say nothing** (random letters and numbered, 34 and 34 with the
+  no-target ones; reworded 10; the three sets with usable headers 4, 2 and 2).
+- **Most are caution, not error**: 54 not placed, 10 on a wrong target.
+- **A few columns account for most of it**: `customer.kyc_status` and `risk_rating` (short codes),
+  `collateral.insured_flag` (a yes/no flag), `IDS_GBP_BP_DOCUMNT.OLD_REF_ACNT_NO` and `OLD_BP_NUM_REF`
+  (identifiers that look like one another), `gl_entry.gl_account`, `loan.principal_amount` against
+  `outstanding_amount`, and `DCMNT_LVL_TYPE` taken for `DOC_PRPS` (two coded columns).
+- **A column with no target often takes the target of the column that should have had it**: the same
+  target shows as "placed, has no target" and as "not placed" for `gl_account` (3 and 4),
+  `covenant.actual_value` (3 and 3), `payment.value_date` (2 and 2), `rate_fixing.fixing_date` (2 and
+  2). So part of the "not placed" count is this one fault seen twice.
+- What these have in common: short codes, flags and bare numbers carry little in their values, and
+  nothing else is known of the column. A better classifier of single values has little to work on
+  there; the list is in `bench_data/failing.csv`.
