@@ -511,7 +511,7 @@ def plan(mapper, src, log, source_system=""):
     out.sort(key=lambda a: order[a["target"]])
     # the best few of each target also say what their score was made of: the share of values voting for it,
     # how alike the names are, how much of the column is labels of its code list, and the two logical-name terms
-    why = lambda c, t: {k: None if pd.isna(pair[(c, t)][k]) else round(float(pair[(c, t)][k]), 2) for k in ("votes", "name", "labels", "field", "table")}
+    why = lambda c, t: {k: None if pd.isna(pair[(c, t)][k]) else round(float(pair[(c, t)][k]), 2) for k in ("votes", "name", "labels", "field", "table", "meaning") if k in pair[(c, t)]}
     ranking = {t: [{"source": c, "score": round(score[(c, t)], 3), **(why(c, t) if i < WHY else {})}
                    for i, c in enumerate(sorted(src.columns, key=lambda c: -score[(c, t)]))] for t in targets}
     return {"assignments": out, "unfilled": [t for t in targets if t not in filled],

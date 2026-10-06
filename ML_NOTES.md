@@ -1108,3 +1108,48 @@ seeds, embedding server answering throughout; right / wrong:
   against the long descriptions of a real target dictionary.
 - Not built. B would be a few lines in `api/main._source`: where no dictionary is taken for a file,
   the written-out headers are given as its logical names.
+
+### The encoder on values: built, measured, switched on (2026-10-06)
+Until now the embedding model was given dictionary names only. Now it is also given values
+(`names.meaning`, `meanings_alike`, `nearest`):
+- **A term in every score, "what the values say"** (`names.MEANING`, weight `W_MEANING`). Up to 30
+  distinct values of a column, the most frequent first, are embedded and averaged into one vector;
+  a source column's is compared with each target's, scaled as the logical-name terms are. A column is
+  sent only if at least half its distinct values have three letters in a row: dates, numbers and
+  identifiers are not. A coded target holds numbers, so its vector comes from the descriptions of
+  its codes. A source column with nothing to say gets no term; a target with nothing to say counts
+  as zero for a column that has.
+- **A code offered by meaning** (`codemap.suggest_values`): where spelling finds no code for a label,
+  the label is offered the code whose description is nearest, at confidence 0.6, basis "means the
+  same as the description".
+
+Right / wrong, three seeds on the simulated sets, embedding server answering throughout:
+
+| Set | Off | Weight 0.2 | Weight 0.5 (kept) |
+|---|---|---|---|
+| System A file, cryptic headers (17) | 15, `DESCR` on `REMARKS` | the same | 16, `RMRKS` on `REMARKS`, `DESCR` left out |
+| System A file, own headers | 16 | 16 | 16 |
+| facility file (14) | 12 / 2 | 12 / 2 | 12 / 2 |
+| simulated, legacy abbreviations (414) | 411 / 3 | 411 / 3 | 411 / 3 |
+| simulated, harder values | 412 / 2 | 412 / 2 | 412 / 2 |
+| simulated, headers that say nothing | 383 / 14 | 385 / 12 | 388 / 12 |
+| simulated, numbered headers | 355 / 46 | 385 / 12 | 388 / 12 |
+
+- Better or equal on every set, at both weights; 0.5 is kept because 0.2 leaves the sample files as
+  they were. The mistake it was aimed at is gone: the two free-text columns of the System A file
+  are told apart, and with cryptic headers that file is at 16 of 17, the most it allows.
+- The numbered set gains most (33 more right, 34 fewer wrong) and now equals the set with random
+  letters. Not looked into column by column; the likely cause is that numbered siblings joined into
+  one text no longer fit a target as well as before, so fewer are joined wrongly.
+- What this rests on: simulated sources are cut from the target's own tables, and the System A
+  labels are spelt exactly as the BaNCS code descriptions (`RefLetter`, `SpcmnSgntur`), so the sample
+  was written to fit the target. The free text on both sides is invented. To be measured again on
+  real text; a model in another language would be needed for text that is not English.
+- The code offered by meaning is not measured. On five labels written for the purpose against the
+  BaNCS status list: "Not needed" was offered Not Required; "Lapsed", "Obtained" and "Turned down"
+  were offered nothing; "Banana" nothing. Its two lines (`MEANS_FROM` 0.5, `MEANS_AHEAD` 0.05) are
+  set by hand, on the cautious side.
+- Values now go to the embedding server: up to 30 per text column of an upload. It runs on the
+  same VM; nothing leaves it. A fourth hand-set weight.
+- A model must be trained with the embedding server answering to hold the targets' vectors; one
+  saved before this behaves as before until it is retrained.

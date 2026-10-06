@@ -48,7 +48,8 @@ export default function TableReview({ state, info, rules, file, system, update, 
   // what a score was made of, for the pairs the server says it of
   const made = (c?: Ranked) =>
     c?.votes == null ? "" : [`values ${pct(c.votes)}`, `name ${pct(c.name ?? 0)}`, c.labels ? `code labels ${pct(c.labels)}` : "",
-                             c.field != null ? `logical name ${pct(c.field)}` : "", c.table != null ? `table name ${pct(c.table)}` : ""].filter(Boolean).join(" · ");
+                             c.field != null ? `logical name ${pct(c.field)}` : "", c.table != null ? `table name ${pct(c.table)}` : "",
+                             c.meaning != null ? `what the values say ${pct(c.meaning)}` : ""].filter(Boolean).join(" · ");
   const column = (target: string) => target.slice(table.length + 1); // "loan.status" -> "status"
   const codeListOf = (target: string) => info.coded[target];
   const arity = (rule: string) => rules?.rules.find((r) => r.rule === rule)?.sources ?? 1; // null = any number (join)

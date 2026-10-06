@@ -10,7 +10,10 @@ import re
 from collections import Counter
 from difflib import SequenceMatcher
 
+import names
+
 MIN_SCORE = 0.7       # below this a label gets no suggestion (0.6 let LIVE match Active by letters alone)
+BY_MEANING = 0.6      # the confidence shown for a code offered by meaning alone: below a match by spelling, never "High"
 MAX_DISTINCT = 50     # a column with more distinct values than this is not treated as a coded column
 _SMALL_WORDS = {"and", "of", "the", "at", "no", "to"}
 
@@ -89,6 +92,12 @@ def suggest_values(values, code_list, approved=None):
                 conf, basis = 0.0, "no suggestion"
         rows.append({"source_value": value, "count": count, "target_value": target,
                      "confidence": round(conf, 2), "basis": basis})
+    # what spelling could not place is asked of the embedding model: a label that means what a description says
+    left = [r for r in rows if r["target_value"] is None and not norm(r["source_value"]).isdigit()]
+    codes = list(code_list)
+    for r, i in zip(left, names.nearest([r["source_value"] for r in left], [code_list[c] for c in codes]) if left else ()):
+        if i is not None:
+            r.update(target_value=codes[i], confidence=BY_MEANING, basis="means the same as the description")
     return rows
 
 

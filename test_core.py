@@ -345,3 +345,34 @@ def test_where_values_lie_tells_two_columns_of_dates_apart():
     right = planner.stands({"a": "EXPIRY", "b": "ISSUE", "c": "RECEIVED"}, source, target)
     wrong = planner.stands({"a": "ISSUE", "b": "RECEIVED", "c": "EXPIRY"}, source, target)
     assert all(v[0] > 0.95 and v[1] == 2 for v in right.values()) and sum(v[0] for v in wrong.values()) < 2
+
+
+def test_what_values_say_is_compared_by_the_embedding_model(monkeypatch):
+    # the encoder on values (names.MEANING): a column's values as one vector, and a label offered the code that means the same
+    import numpy as np
+
+    import codemap
+    import names
+
+    idea = {"live": 0, "active": 0, "ended": 1, "expired": 1, "repaid": 2, "pledge": 3, "agreement": 3, "policy": 3, "post": 4, "received": 4, "scanned": 4}
+    def fake(texts):                                                  # words of one idea point the same way
+        v = np.array([[0.05 + sum(idea.get(w) == i for w in t.lower().split()) for i in range(5)] for t in texts])
+        return v / np.linalg.norm(v, axis=1, keepdims=True)
+    monkeypatch.setattr(names, "EMBED_URL", "http://embed")
+    monkeypatch.setattr(names, "embed", fake)
+    monkeypatch.setattr(names, "MEANING", True)
+    monkeypatch.setattr(names, "_said", {})
+    described, remarked = names.meaning(["Pledge agreement", "Insurance policy"]), names.meaning(["Received by post", "Scanned copy"])
+    got = names.meanings_alike([names.meaning(["Loan agreement", "Policy"]), names.meaning(["20240101", "12", "A1"]), None], [described, remarked, None])
+    assert got[0][0] > 0.9 and got[0][1] == 0 and got[0][2] == 0     # says what the first target says; a target with nothing to say counts as zero
+    assert np.isnan(got[1]).all() and np.isnan(got[2]).all()          # dates, numbers and identifiers are not sent, and add no term
+    assert names.meaning(["20240101"]) is None and names.meaning(["4", "9"], words=False) is not None
+    total = names.combine(np.array([0.5, 0.5, 0.5]), meaning=got[0])
+    assert total[0] > 0.5 > total[1] == total[2]
+    status = {"4": "Active", "5": "Repaid", "9": "Expired"}
+    by = {r["source_value"]: r for r in codemap.suggest_values(["LIVE", "LIVE", "Ended", "ACTIVE", "zzz"], status)}
+    assert (by["ACTIVE"]["target_value"], by["ACTIVE"]["basis"]) == ("4", "matches the description")                # spelling comes first
+    assert (by["LIVE"]["target_value"], by["LIVE"]["confidence"], by["LIVE"]["basis"]) == ("4", codemap.BY_MEANING, "means the same as the description")
+    assert by["Ended"]["target_value"] == "9" and by["zzz"]["target_value"] is None                                 # nothing near: nothing offered
+    monkeypatch.setattr(names, "MEANING", False)
+    assert codemap.suggest_values(["LIVE"], status)[0]["target_value"] is None                                       # switched off: as before

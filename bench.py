@@ -259,7 +259,7 @@ def ablation(mapper, src, truth, **tags):
     with only those signals counted. The matcher's ranking, before the planner."""
     read, _ = planner.read(src, getattr(mapper, "profiles", {}))
     classes, rows = list(mapper.name_model.classes), []
-    for col, votes, name, labels, field, table in mapper.signals(read):
+    for col, votes, name, labels, field, table, meaning in mapper.signals(read):
         if truth.get(col) is None:
             continue
         zero = np.zeros(len(classes))
@@ -268,7 +268,7 @@ def ablation(mapper, src, truth, **tags):
             if (not use["field"] and field is None) or (not use["table"] and table is None):
                 continue  # switching off a term that is not there is the same run again
             _, total = article_model.score(votes if use["votes"] else zero, name if use["name"] else zero, labels if use["labels"] else zero,
-                                           field if use["field"] else None, table if use["table"] else None)
+                                           field if use["field"] else None, table if use["table"] else None, meaning)
             mine = total[classes.index(truth[col])]
             # a tie is no answer: the right target shares the places of everything that scores the same
             better = (total > mine).sum() + ((total == mine).sum() - 1) / 2

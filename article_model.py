@@ -70,14 +70,14 @@ class ValueModel:
         return np.bincount(picked, minlength=len(self.classes)) / len(values)
 
 
-def score(votes, name, labels, field=None, table=None):
+def score(votes, name, labels, field=None, table=None, meaning=None):
     """(evidence, score) over the targets, from what each signal says about one source column.
-    votes, name, labels: arrays over the targets; field, table: as names.combine takes them."""
+    votes, name, labels: arrays over the targets; field, table, meaning: as names.combine takes them."""
     # The more of the column is labels of some code list, the less the vote counts: the value
     # network was trained on code numbers and votes confidently and wrongly on ACTIVE or USD.
     evidence = (1 - labels.max()) * votes + labels
     w = W_HEADER * name.max()
-    return evidence, names.combine((1 - w) * evidence + w * name, field, table)
+    return evidence, names.combine((1 - w) * evidence + w * name, field, table, meaning)
 
 
 class ArticleMapper:
@@ -95,6 +95,12 @@ class ArticleMapper:
         self.datatypes = {k: datatypes[k] for k in self.targets}  # declared types: for the generated SQL's casts
         # where each date or number column's values lie (not the coded ones: a code number is a name, not an amount)
         self.spreads = {k: q for k, s in cols if k not in (code_links or {}) for q in [planner.spread(s, self.profiles[k])] if q}
+        # what each text column's values say; a coded column holds numbers, so for it the descriptions of its codes say it
+        self.meanings = {}
+        if names.MEANING:
+            said = {k: names.meaning((codes or {}).get((code_links or {}).get(k), {}).values(), words=False) if k in (code_links or {}) else names.meaning(_clean(s))
+                    for k, s in cols}
+            self.meanings = {k: v for k, v in said.items() if v is not None}
         # and how those of one kind stand to each other in a row: which comes first, how far apart, how often each is filled
         series = dict(cols)
         self.beside = {kind: planner.beside({k: planner._measure(series[k], self.profiles[k]) for k in self.spreads if (self.profiles[k].get("date", 0) >= 0.9) == (kind == "date")})
@@ -149,7 +155,7 @@ class ArticleMapper:
         return np.array([share.get(self.code_of.get(t), 0.0) for t in self.name_model.classes])
 
     def signals(self, src):
-        """Per source column: (column, votes, name, labels, field, table), what score() takes."""
+        """Per source column: (column, votes, name, labels, field, table, meaning), what score() takes."""
         classes = self.name_model.classes
         # the logical names: of this file's columns (what the request knows) against this table's (as trained)
         known, field, table = names.CONTEXT.get(), None, None
@@ -157,19 +163,21 @@ class ArticleMapper:
             mine = getattr(self, "logical", {})
             field = names.alike([known["columns"].get(c, "") for c in src.columns], [mine.get(t, "") for t in classes])
             table = known["tables"].get(classes[0].split(".", 1)[0])
+        mine = getattr(self, "meanings", {}) if names.MEANING else {}
+        meaning = names.meanings_alike([names.meaning(_clean(src[c])) for c in src.columns], [mine.get(t) for t in classes]) if mine else None
         for i, col in enumerate(src.columns):
             v = _clean(src[col])
             v = list(v.sample(min(len(v), PREDICT_VALUES), random_state=0))
             votes = self.name_model.votes(v)
             compared = () if field is None else {t for t, f in zip(classes, field[i]) if not np.isnan(f)}
-            yield col, votes, self._header_scores(col, compared), self._code_evidence(v), None if field is None else field[i], table
+            yield col, votes, self._header_scores(col, compared), self._code_evidence(v), None if field is None else field[i], table, None if meaning is None else meaning[i]
 
     def match(self, src, k=3):
         """One row per (source column, rank), sorted best first."""
         classes = self.name_model.classes
         rows = []
-        for col, votes, name, labels, mine, table in self.signals(src):
-            evidence, total = score(votes, name, labels, mine, table)
+        for col, votes, name, labels, mine, table, meaning in self.signals(src):
+            evidence, total = score(votes, name, labels, mine, table, meaning)
             for rank, j in enumerate(np.argsort(-total)[:k], 1):
                 rows.append({
                     "source_column": col, "rank": rank,
@@ -178,6 +186,7 @@ class ArticleMapper:
                     "labels": round(float(labels[j]), 2), "evidence": round(float(evidence[j]), 2),
                     # the two logical-name terms as they went into the score; NaN = left out
                     "field": np.nan if mine is None else float(mine[j]), "table": np.nan if table is None else float(table),
+                    "meaning": np.nan if meaning is None else float(meaning[j]),
                 })
         return pd.DataFrame(rows)
 

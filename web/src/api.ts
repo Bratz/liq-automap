@@ -35,8 +35,9 @@ export type Plan = {
   join?: Join | null;
 };
 // The best few of a ranking also say what the score was made of: the share of values voting for the target, how alike
-// the names are, how much of the column is labels of its code list, and the two logical-name terms (null = left out).
-export type Ranked = { source: string; score: number; votes?: number | null; name?: number | null; labels?: number | null; field?: number | null; table?: number | null };
+// the names are, how much of the column is labels of its code list, the two logical-name terms, and how alike what the
+// values say is to what the target's say (null = left out).
+export type Ranked = { source: string; score: number; votes?: number | null; name?: number | null; labels?: number | null; field?: number | null; table?: number | null; meaning?: number | null };
 export type RuleCatalogue = {
   rules: { rule: string; family: string; sources: number | null; params: string[] }[];
   date_formats: string[];
