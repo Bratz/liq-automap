@@ -1153,3 +1153,38 @@ Right / wrong, three seeds on the simulated sets, embedding server answering thr
   same VM; nothing leaves it. A fourth hand-set weight.
 - A model must be trained with the embedding server answering to hold the targets' vectors; one
   saved before this behaves as before until it is retrained.
+
+### Plan: weights and thresholds learned from the bench (2026-10-06)
+The question: do weights and thresholds learned from the bench beat the hand-set ones on data they
+were not tuned on? A "no" is a result too: gap 13 then waits for real decisions. After LSD (weights
+by regression), eTuner (tuning on synthetic scenarios made from the target, judged by the final
+mapping) and LSM (a small logistic model); against it, YAM++, whose untrained combination ended ahead
+of its trained one.
+
+What the bench can teach: the weights of the values vote, the code labels, the name match and what
+the values say. Not the two logical-name terms: simulated sources have no dictionary. Those stay 0.2.
+
+1. **Collect.** For every source column against every target of its table: the six signals and
+   whether the pair is right. Six disguises, three seeds, 13 tables; kept in `bench_data/pairs.csv`.
+2. **Fit candidates**, on some tables and scored on others (the tables in four groups, each scored
+   by a model fitted on the other three):
+   A, the formula as it is; B, logistic regression on the four signals; C, B with the two
+   interactions the formula has (the name weighted by how good the column's best name match is; code
+   labels standing in for the values vote); D, C fitted per kind of target (date, number, code, text).
+   Judged, as a first filter only, by how often the right target is ranked first and how well right
+   pairs are told from wrong ones on the held-out tables. A candidate that does not beat A is dropped.
+3. **In the planner.** Each survivor replaces the formula and the whole bench is run, with the
+   System A file (its own and cryptic headers) and the facility file. Judged by columns placed right,
+   placed wrong, and placed though they have no target: the final mapping, not the pair score.
+4. **Thresholds**, for the best candidate only, one at a time: the floor for placing a column (0.3;
+   0.2 to 0.5), a name match that goes first (0.9; 0.8 to 0.95), the floor for a placement by date
+   order and gaps (0.5; 0.4 to 0.6), the split margin (0.05; 0 to 0.1). Searched on three groups of
+   tables with seed 0, confirmed on the fourth with three seeds. The confidence bands and the level
+   for automatic approval are left alone: not to be moved on simulated evidence.
+5. **Decide.** A clear gain, fixed beforehand: on held-out tables over all sets, more right and
+   fewer wrong; no set worse by more than two columns; the System A and facility files no worse,
+   under either kind of header; the same direction on each seed. All four, or the hand-set values stay.
+
+Expected before running: about the same as now, most likely; a real risk of better on the bench and
+not on the System A file, because simulated sources are cut from the target and a fitted model will
+lean on values; per-kind weights may help text and dates.
