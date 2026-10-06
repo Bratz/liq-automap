@@ -1221,3 +1221,50 @@ it was not fitted on:
 - By the filter fixed beforehand (a candidate that does not rank better than A is dropped), B and D
   are dropped and C does not pass on ranking. C is the only one with anything to offer, and only
   through the floor for placing a column.
+
+### Learned weights in the planner: worse than the formula; the hand-set values stay (2026-10-06)
+Candidate C (logistic regression with the formula's interactions) in place of the formula, every
+table scored by weights fitted on the other tables, the two logical-name terms kept as they are.
+
+The formula through the planner, three seeds, floor 0.3 (right / wrong target / placed though it
+has no target, of 45 such columns per set):
+
+| Set | Right of 414 | Wrong target | No-target placed |
+|---|---|---|---|
+| legacy | 411 | 2 | 1 |
+| NameGuess | 413 | 0 | 1 |
+| reworded | 408 | 0 | 4 |
+| harder values | 412 | 0 | 2 |
+| headers that say nothing | 388 | 4 | 8 |
+| numbered | 388 | 4 | 8 |
+| all | 2,420 of 2,484 | 10 | 24 of 270 |
+
+By seed: 807, 803 and 810 right of 828. Facility file 12 of 14 with 2 on a wrong target; System A
+file 16 of 17 under its own and under cryptic headers, with 2 and 1 no-target columns placed.
+
+C on seed 0, four sets (552 columns with a target, 60 without), by the floor for placing a column:
+
+| Floor | Right of 552 | Wrong target | No-target placed | Facility | System A, own / cryptic |
+|---|---|---|---|---|---|
+| 0.1 | 524 | 10 | 10 | 12, 2 wrong | 16 / 16, 1 and 1 placed |
+| 0.2 | 514 | 8 | 8 | 12, 1 wrong | 16 / 16, 1 and 1 |
+| 0.3 | 504 | 8 | 8 | 12, 1 wrong | 16 / 16, 1 and 1 |
+| 0.5 | 487 | 8 | 8 | 10, 0 wrong | 16 / 16, 0 and 0 |
+| 0.7 | 472 | 6 | 6 | 10, 0 wrong | 14 / 15, 0 and 0 |
+
+- **Worse at every floor.** On seed 0 the formula misses 21 columns over all six sets and puts 4 on
+  a wrong target, so on these four sets it has at least 531 right and at most 4 wrong; C's best is
+  524 right with 10 wrong. The numbered set is where it loses most (122 of 138, 8 on a wrong target).
+- The better "has a target or not" of step 2 does not carry over: C places no fewer no-target
+  columns than the formula until the floor is so high that right columns go too.
+- On the sample files C is level or slightly better (one fewer no-target column on the System A
+  file, one fewer wrong target on the facility file at floors 0.2 and 0.3). Three columns, against
+  a loss of at least seven on one seed of the simulated sets.
+- The first condition fixed beforehand (more right and fewer wrong on held-out tables) fails on
+  seed 0 by a margin that the other seeds cannot be needed to confirm; the three-seed run was not made.
+- Why ranking level and planning worse: the planner's other lines (a name match that goes first, the
+  split margins, the running number, the date step that adds the score to the standing) were set
+  for the formula's scale, and only the floor was searched. So this says a learned score cannot be
+  dropped into this planner, not that no learned score could ever do better in a planner tuned to it.
+- **Outcome: the weights 0.9, 0.2, 0.2 and 0.5 and the floor 0.3 stay.** Gap 13 waits for reviewer
+  decisions on real files. `bench.py --weights` and the pairs it collects remain for that day.
