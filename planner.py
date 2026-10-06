@@ -87,15 +87,12 @@ def _measure(series, target_profile):
     return None
 
 
-# Distribution-based matching (Zhang et al. 2011, as in the Valentine suite): two date or number columns are
-# alike when their values lie in the same places, measured by the Earth Mover's Distance between them.
-# Two forms, both behind SPREAD: "column" is the published one (each column on its own); "rows" holds two
-# columns of a row against each other: which comes first, how far apart they are, how often each is filled.
-SPREAD = "rows"                    # "", "column" or "rows": see ML_NOTES.md for what was measured and why this is as it is
-SPREAD_KINDS = ("date",)           # the kinds of column it is used among: among numbers it took a right column's target (ML_NOTES.md)
+# Lookalike dates are told apart by how two of them stand to each other in a row: which comes first, how far
+# apart they are, how often each is filled. (Where one column's values lie on their own, the published
+# distribution-based matching, was measured and made things worse; so did using this among numbers. ML_NOTES.md.)
 SPREAD_BASIS = "spread of values"  # basis of a placement resting on it alone: never approved automatically
-SPREAD_FROM = 0.5                  # a column is placed on this evidence alone from this likeness
-QUANTILES = 21                     # a column is kept as this many evenly spaced quantiles
+SPREAD_FROM = 0.5                  # a column is placed on this evidence alone from this standing
+QUANTILES = 21                     # a gap is kept as this many evenly spaced quantiles
 BESIDE_ROWS = 5                    # two columns are held against each other from this many rows that have both
 BESIDE_WAYS = 50_000               # ponytail: every way of giving the columns their targets is tried up to this many; a search above it
 
@@ -116,8 +113,9 @@ def beside(measured):
 
 
 def gap_alike(mine, theirs):
-    """As spread_alike, for gaps: the width is at least the size of the usual gap, so that review dates a
-    year after issue and two years after are not a whole width apart for want of any spread."""
+    """How alike two gaps are, each kept as quantiles: 1 less the Earth Mover's Distance between them, in units
+    of the second's width (its 5% to 95%, or the size of its usual gap where that is more: review dates a year
+    after issue and two years after are then not a whole width apart for want of any spread)."""
     a, b = np.array(mine), np.array(theirs)
     width = max(b[-2] - b[1], abs(b[QUANTILES // 2]), 1.0)
     return max(0.0, 1 - float(np.abs(a - b).mean()) / width)
@@ -138,26 +136,12 @@ def stands(assign, source, target):
     return out
 
 
-def spread(series, target_profile):
-    """Where a column's values lie, as QUANTILES quantiles (dates in days), read as the target writes them;
-    None unless nearly all of at least ORDER_ROWS values read as that kind."""
+def dates(series, target_profile):
+    """The column as dates, read as the target writes them; None unless nearly all of at least ORDER_ROWS values are."""
+    if (target_profile or {}).get("date", 0) < 0.9:
+        return None
     m = _measure(series, target_profile)
-    if m is None:
-        return None
-    filled = _clean(series)
-    m = m.dropna()
-    if len(m) < ORDER_ROWS or len(m) < 0.9 * len(filled):
-        return None
-    x = (m - pd.Timestamp("1970-01-01")).dt.days if pd.api.types.is_datetime64_any_dtype(m) else m.astype(float)
-    return [float(q) for q in np.quantile(x, np.linspace(0, 1, QUANTILES))]
-
-
-def spread_alike(mine, theirs):
-    """1 less the Earth Mover's Distance between two columns kept as quantiles, in units of the second's
-    width (its 5% to 95%): 1 = the same places, 0 = a whole width apart or more."""
-    a, b = np.array(mine), np.array(theirs)
-    width = (b[-2] - b[1]) or 1.0
-    return max(0.0, 1 - float(np.abs(a - b).mean()) / width)
+    return m if m.notna().sum() >= max(ORDER_ROWS, 0.9 * len(_clean(series))) else None
 
 
 def before(x, y):
@@ -445,48 +429,29 @@ def plan(mapper, src, log, source_system=""):
                 for x, c in ((a, cb), (b, ca)):
                     x.update(sources=[c], confidence=round(score[(c, x["target"])], 3), basis=_basis(pair[(c, x["target"])]))
 
-    # 4c. lookalikes told apart by where their values lie (SPREAD = "column") or by how they stand to each
-    # other in a row (SPREAD = "rows"). Only among columns whose name says nothing, and only between targets
-    # of one kind (dates, or numbers): the score has said what kind a column is, and cannot say which.
-    spreads = getattr(mapper, "spreads", {}) if SPREAD else {}
-    if spreads:
+    # 4c. lookalike dates told apart by how they stand to each other in a row. Only among columns whose name
+    # says nothing: the score has said that a column is a date, and cannot say which. Every way of giving the
+    # columns their targets is tried, and the one where score and standing together are most is kept.
+    target = getattr(mapper, "beside", {}).get("date")
+    if target and len(target[0]) > 1:
         unnamed = [c for c in rest if max(pair[(c, t)]["name"] for t in targets) < automap.HEADER_SUPPORTS]
         held = {a["sources"][0]: a for a in out if a["rule"] == "copy" and a["basis"] in ("model", *automap.ONE_SIDED) and a["sources"][0] in unnamed}
-        mine_now, dated = {a["target"] for a in held.values()}, set()
-        for date in [kind == "date" for kind in SPREAD_KINDS]:
-            mine = [t for t in spreads if (profiles[t].get("date", 0) >= 0.9) == date and (t not in filled or t in mine_now)]
-            if len(mine) < 2:
-                continue
-            lie = {c: spread(src[c], profiles[mine[0]]) for c in unnamed if c not in dated and (c in held or c not in used)}
-            lie = {c: q for c, q in lie.items() if q and (c not in held or held[c]["target"] in mine)}
-            dated |= set(lie) if date else set()
-            chosen, alike = {}, {}
-            if SPREAD == "column":  # the pairs are taken best first by score and likeness together
-                alike = {(c, t): spread_alike(q, spreads[t]) for c, q in lie.items() for t in mine if (c, t) not in rejected}
-                taken = set()
-                for c, t in sorted((x for x in alike if score[x] >= PLACE_FROM or alike[x] >= SPREAD_FROM), key=lambda x: -(score[x] + alike[x])):
-                    if c not in chosen and t not in taken:
-                        chosen[c] = t
-                        taken.add(t)
-            elif len(lie) > 1 and math.perm(max(len(lie), len(mine)), min(len(lie), len(mine))) <= BESIDE_WAYS:
-                # every way of giving the columns their targets, and the one where score and standing together are most
-                kind = "date" if date else "number"
-                source, target = beside({c: _measure(src[c], profiles[mine[0]]) for c in lie}), getattr(mapper, "beside", {}).get(kind)
-                cs, best = list(lie), (-1.0, {}, {})
-                ways = (zip(cs, ts) for ts in itertools.permutations(mine, len(cs))) if len(cs) <= len(mine) else (zip(xs, mine) for xs in itertools.permutations(cs, len(mine)))
-                for way in ways if target else ():
-                    assign = dict(way)
-                    if any(x in rejected for x in assign.items()):
-                        continue
-                    how = stands(assign, source, target)
-                    total = sum(score[x] + how[x[0]][0] for x in assign.items())
-                    if total > best[0]:
-                        best = (total, assign, how)
-                for c, t in best[1].items():
-                    standing, said = best[2][c]
-                    if score[(c, t)] >= PLACE_FROM or (said and standing >= SPREAD_FROM):
-                        chosen[c], alike[(c, t)] = t, standing
-            for c in lie:
+        mine = [t for t in target[0] if t not in filled or t in {a["target"] for a in held.values()}]
+        lie = {c: dates(src[c], profiles[mine[0]]) for c in unnamed if c in held or c not in used} if len(mine) > 1 else {}
+        lie = {c: m for c, m in lie.items() if m is not None and (c not in held or held[c]["target"] in mine)}
+        if len(lie) > 1 and math.perm(max(len(lie), len(mine)), min(len(lie), len(mine))) <= BESIDE_WAYS:
+            source, cs, best = beside(lie), list(lie), (-1.0, {}, {})
+            ways = (zip(cs, ts) for ts in itertools.permutations(mine, len(cs))) if len(cs) <= len(mine) else (zip(xs, mine) for xs in itertools.permutations(cs, len(mine)))
+            for way in ways:
+                assign = dict(way)
+                if any(x in rejected for x in assign.items()):
+                    continue
+                how = stands(assign, source, target)
+                total = sum(score[x] + how[x[0]][0] for x in assign.items())
+                if total > best[0]:
+                    best = (total, assign, how)
+            chosen = {c: t for c, t in best[1].items() if score[(c, t)] >= PLACE_FROM or (best[2][c][1] and best[2][c][0] >= SPREAD_FROM)}
+            for c in lie:  # only where a search was made: a date column on its own keeps the place it had
                 was = held.get(c)
                 if was and chosen.get(c) != was["target"]:
                     out.remove(was)
@@ -494,7 +459,7 @@ def plan(mapper, src, log, source_system=""):
                     used.discard(c)
             for c, t in chosen.items():
                 if t not in filled:
-                    add(t, "copy", [c], {}, *((score[(c, t)], _basis(pair[(c, t)])) if score[(c, t)] >= PLACE_FROM else (alike[(c, t)], SPREAD_BASIS)))
+                    add(t, "copy", [c], {}, *((score[(c, t)], _basis(pair[(c, t)])) if score[(c, t)] >= PLACE_FROM else (best[2][c][0], SPREAD_BASIS)))
 
     # 5. reformat where the source writes the same thing differently
     coded = getattr(mapper, "code_of", {})

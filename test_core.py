@@ -320,20 +320,14 @@ def test_sql_for_a_chain_a_condition_and_repeated_rows():
     assert key(ran) == key(app)
 
 
-def test_where_values_lie_tells_two_columns_of_dates_apart():
-    # distribution-based matching (planner.SPREAD, off by default): a column is kept as quantiles, and two
-    # columns are alike by the Earth Mover's Distance between them, in units of the second's width
+def test_dates_are_told_apart_by_how_they_stand_to_each_other_in_a_row():
+    # which of two columns comes first, how far apart they are, how often each is filled
     import planner
 
     day = lambda offsets: pd.Series([(pd.Timestamp("2020-01-01") + pd.Timedelta(days=int(d))).strftime("%Y-%m-%d") for d in offsets])
-    dates = {"date": 1.0, "date_format": "YYYY-MM-DD"}
-    issued, expires = planner.spread(day(range(0, 400, 4)), dates), planner.spread(day(range(1800, 2200, 4)), dates)
-    assert len(issued) == planner.QUANTILES and issued[0] < issued[-1]
-    assert planner.spread_alike(issued, issued) == 1.0 and planner.spread_alike(planner.spread(day(range(2, 402, 4)), dates), issued) > 0.99
-    assert planner.spread_alike(expires, issued) == 0.0                                  # five years on: not the same column
-    assert planner.spread(pd.Series(["a", "b"] * 20), dates) is None and planner.spread(day(range(5)), dates) is None   # not dates; too few
-    assert planner.spread(pd.Series(map(str, range(100))), {"numeric": 1.0})[-1] == 99.0 and (planner.SPREAD, planner.SPREAD_KINDS) == ("rows", ("date",))
-    # the row-wise form: which of two columns comes first, how far apart they are, how often each is filled
+    written = {"date": 1.0, "date_format": "YYYY-MM-DD"}
+    assert planner.dates(day(range(0, 400, 4)), written).notna().all() and planner.dates(day(range(5)), written) is None             # too few
+    assert planner.dates(pd.Series(["a", "b"] * 20), written) is None and planner.dates(day(range(0, 400, 4)), {"numeric": 1.0}) is None  # not dates; not a date target
     frame = lambda **cols: {c: pd.to_datetime(v, errors="coerce") for c, v in cols.items()}
     issue = day(range(0, 400, 4))
     target = planner.beside(frame(ISSUE=issue, RECEIVED=day(range(10, 410, 4)), EXPIRY=day(range(1825, 2225, 4)).where(pd.Series(range(100)) % 2 == 0, "")))
@@ -363,7 +357,7 @@ def test_what_values_say_is_compared_by_the_embedding_model(monkeypatch):
     monkeypatch.setattr(names, "MEANING", True)
     monkeypatch.setattr(names, "_said", {})
     described, remarked = names.meaning(["Pledge agreement", "Insurance policy"]), names.meaning(["Received by post", "Scanned copy"])
-    got = names.meanings_alike([names.meaning(["Loan agreement", "Policy"]), names.meaning(["20240101", "12", "A1"]), None], [described, remarked, None])
+    got = names._alike([names.meaning(["Loan agreement", "Policy"]), names.meaning(["20240101", "12", "A1"]), None], [described, remarked, None])
     assert got[0][0] > 0.9 and got[0][1] == 0 and got[0][2] == 0     # says what the first target says; a target with nothing to say counts as zero
     assert np.isnan(got[1]).all() and np.isnan(got[2]).all()          # dates, numbers and identifiers are not sent, and add no term
     assert names.meaning(["20240101"]) is None and names.meaning(["4", "9"], words=False) is not None

@@ -1268,3 +1268,24 @@ C on seed 0, four sets (552 columns with a target, 60 without), by the floor for
   dropped into this planner, not that no learned score could ever do better in a planner tuned to it.
 - **Outcome: the weights 0.9, 0.2, 0.2 and 0.5 and the floor 0.3 stay.** Gap 13 waits for reviewer
   decisions on real files. `bench.py --weights` and the pairs it collects remain for that day.
+
+### Rejected experiments taken out of the code (2026-10-06)
+What was measured, did not help, and had been left in behind a switch is removed; the measurements
+above stand, and the code is in the history:
+- the target's logical name counted once (`article_model.ONCE`, gap 14): commit `ed7b6de`;
+- distribution-based matching per column (`planner.SPREAD = "column"`, `spread_alike`) and the
+  row-wise form among numbers (`SPREAD_KINDS`): commits `bd33bb5` and `000bc82`;
+- `bench.py --lines` (the running-number and other-system lines): commit `ed7b6de`.
+
+Where the sections above name those switches, read "removed". What is live is unchanged in what it
+does: lookalike dates are told apart by how they stand in a row (`planner.dates`, `beside`, `stands`),
+with no switch; a model keeps the facts under the same key, so a model trained before this needs no
+retraining. `bench.py --weights` is kept for the day there are real decisions to fit.
+
+One fault was mended on the way: with several date targets and a single date column under a name
+that says nothing, that column could lose the place it had, because the tidying after the search ran
+though no search was made. It runs now only after a search.
+
+The whole comparison again after the cuts, through the planner, three seeds: 2,420 right of 2,484,
+10 on a wrong target, 24 of 270 no-target columns placed, set by set as before; the facility file
+12 of 14; the System A file 16 of 17 under its own and under cryptic headers. Nothing moved.

@@ -106,14 +106,6 @@ def nearest(labels, descriptions):
     return out
 
 
-def meanings_alike(ours, theirs):
-    """How alike each source column's meaning is to each target's, as alike() gives it for names; None
-    when either side has none at all."""
-    if not any(v is not None for v in ours) or not any(v is not None for v in theirs):
-        return None
-    return _alike(ours, theirs)
-
-
 def _vectors(texts):
     new = [t for t in dict.fromkeys(texts) if t and t not in _seen]
     if new:

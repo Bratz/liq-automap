@@ -42,7 +42,6 @@ PREDICT_VALUES = 300  # article: predict on the first/random 100~500 records of 
 # abbreviated headers 11 / 11 / 12 / 13 of 14. Not 1.0: the values would then count for nothing
 # under an exactly matching header. automap.suggest flags a header-led choice the values contradict.
 W_HEADER = 0.9
-ONCE = False  # a target's logical name counted once where the field term compares it (gap 14); see ML_NOTES.md for why it is off
 # The saved state of a table's model. A model saved under another name (an older layout) is not
 # found, so the tables are simply trained again: rename this when the saved layout changes.
 META = "model-3.joblib"
@@ -93,18 +92,14 @@ class ArticleMapper:
         self.profiles = {k: planner.profile(s) for k, s in cols}  # how each target writes its values: for reformat rules
         self.orders = {k: v for t, df in tables.items() for k, v in planner.orders(df, {f"{t}.{c}": self.profiles[f"{t}.{c}"] for c in df.columns}).items()}
         self.datatypes = {k: datatypes[k] for k in self.targets}  # declared types: for the generated SQL's casts
-        # where each date or number column's values lie (not the coded ones: a code number is a name, not an amount)
-        self.spreads = {k: q for k, s in cols if k not in (code_links or {}) for q in [planner.spread(s, self.profiles[k])] if q}
         # what each text column's values say; a coded column holds numbers, so for it the descriptions of its codes say it
         self.meanings = {}
         if names.MEANING:
             said = {k: names.meaning((codes or {}).get((code_links or {}).get(k), {}).values(), words=False) if k in (code_links or {}) else names.meaning(_clean(s))
                     for k, s in cols}
             self.meanings = {k: v for k, v in said.items() if v is not None}
-        # and how those of one kind stand to each other in a row: which comes first, how far apart, how often each is filled
-        series = dict(cols)
-        self.beside = {kind: planner.beside({k: planner._measure(series[k], self.profiles[k]) for k in self.spreads if (self.profiles[k].get("date", 0) >= 0.9) == (kind == "date")})
-                       for kind in ("date", "number")}
+        # and how its date columns stand to each other in a row: which comes first, how far apart, how often each is filled
+        self.beside = {"date": planner.beside({k: m for k, s in cols if k not in (code_links or {}) for m in [planner.dates(s, self.profiles[k])] if m is not None})}
         self.keys = [k for k in self.targets if k in set(keys)]  # what identifies a row: the output holds one row per key
         self.mandatory = [k for k in self.targets if k in set(mandatory) | set(keys)]  # a key cannot be left empty
         self.code_of = {k: n for k, n in (code_links or {}).items() if k in self.targets}
@@ -131,19 +126,12 @@ class ArticleMapper:
         self.known = known
         return self
 
-    def _header_scores(self, col, compared=()):
-        """Per target: the best similarity of this source header to any name known for it.
-        compared: the targets whose logical name is already held against this column's own logical name (the
-        field term). For those the logical name is left out here, so it is not counted twice."""
+    def _header_scores(self, col):
+        """Per target: the best similarity of this source header to any name known for it."""
         # A column looked up from another file is named object.column (joins.py): its own name is what says
         # what it is. With the object's name in front it matched less well, and bench.py --joined lost columns.
         mine, best = {_name(col), _name(str(col).split(".", 1)[-1])}, {}
-        # ponytail: told apart by the name itself, so an approved header spelt as the logical name goes too
-        logical, own = {t: _name(n) for t, n in getattr(self, "logical", {}).items()}, lambda t: _name(t.split(".", 1)[1])
         for known_name, target in self.known:
-            if ONCE and target in compared and known_name == logical.get(target) and known_name != own(target):
-                best.setdefault(target, 0.0)
-                continue
             best[target] = max(best.get(target, 0.0), *(header_similarity(name, known_name) for name in mine))
         return np.array([best.get(t, 0.0) for t in self.name_model.classes])
 
@@ -164,13 +152,13 @@ class ArticleMapper:
             field = names.alike([known["columns"].get(c, "") for c in src.columns], [mine.get(t, "") for t in classes])
             table = known["tables"].get(classes[0].split(".", 1)[0])
         mine = getattr(self, "meanings", {}) if names.MEANING else {}
-        meaning = names.meanings_alike([names.meaning(_clean(src[c])) for c in src.columns], [mine.get(t) for t in classes]) if mine else None
+        said = [names.meaning(_clean(src[c])) for c in src.columns] if mine else []
+        meaning = names._alike(said, [mine.get(t) for t in classes]) if any(v is not None for v in said) else None  # a column with nothing to say: no term
         for i, col in enumerate(src.columns):
             v = _clean(src[col])
             v = list(v.sample(min(len(v), PREDICT_VALUES), random_state=0))
             votes = self.name_model.votes(v)
-            compared = () if field is None else {t for t, f in zip(classes, field[i]) if not np.isnan(f)}
-            yield col, votes, self._header_scores(col, compared), self._code_evidence(v), None if field is None else field[i], table, None if meaning is None else meaning[i]
+            yield col, votes, self._header_scores(col), self._code_evidence(v), None if field is None else field[i], table, None if meaning is None else meaning[i]
 
     def match(self, src, k=3):
         """One row per (source column, rank), sorted best first."""
