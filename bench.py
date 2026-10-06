@@ -7,6 +7,7 @@ target data only. Everything here is scored through planner.plan, as the site do
   ... --out FILE             also write the figures as JSON (compare two with: python bench.py --compare BEFORE AFTER)
   python bench.py --renames  ask the language model (LIQ_LLM_URL) for another name of every target column;
                              prints the lines of bench/renames.csv (run on the VM, by a workflow)
+  python bench.py --weights  weights learned from the simulated sources, scored on tables they were not fitted on (--again: collect anew)
   python bench.py --lines    two lines set by hand: when a running number is generated, and a hint from another system
   python bench.py --joined   several source files joined for one target table (see joined()); also part of the full run
   python bench.py --instructions   the rule builder on bench/instructions.json: each instruction in words against
@@ -390,6 +391,100 @@ def lines(tables, fit_args, seeds, kinds=("legacy", "meaningless")):
     show("ELSEWHERE_CONFIDENCE (0.7): columns placed right / wrong when every header is approved for another system, by the level the model must reach to overrule the hint (1.01 = the hint always stands)", table)
 
 
+# ---- weights learned from the simulated sources (ML_NOTES.md: the plan of 2026-10-06) ---------
+
+PAIRS = Path("bench_data/pairs.csv")
+KINDS = ("legacy", "meaningless", "numbered", "nameguess", "renamed", "harder values")
+
+
+def pairs(tables, fit_args, seeds):
+    """One record per (source column, target of its table): the signals as score() takes them, the score the
+    formula gives now, and whether the pair is right. Columns that have no target are in too, right nowhere."""
+    datatypes, _, links, codes, *_ = fit_args
+    rename, rows = renamers(fit_args[6]), []
+    for seed in seeds:
+        train, _ = automap.simulate(tables, seed)
+        mappers = {t: article_model.ArticleMapper().fit({t: df}, *fit_args) for t, df in train.items()}
+        for kind in KINDS:
+            _, sources = disguised(tables, seed, rename["legacy" if kind == "harder values" else kind], "harder" if kind == "harder values" else "legacy", links, codes, datatypes)
+            for t, src, truth in sources:
+                m = mappers[t]
+                classes = list(m.name_model.classes)
+                sort = {c: "code" if c in m.code_of else "date" if m.profiles[c].get("date", 0) >= 0.9 else "number" if m.profiles[c].get("numeric", 0) >= 0.9 else "text" for c in classes}
+                for col, votes, name, labels, field, table, meaning in m.signals(planner.read(src, m.profiles)[0]):
+                    _, now = article_model.score(votes, name, labels, field, table, meaning)
+                    for j, target in enumerate(classes):
+                        rows.append({"set": kind, "seed": seed, "table": t, "column": col, "target": target, "kind": sort[target], "right": truth.get(col) == target,
+                                     "matchable": truth.get(col) is not None, "votes": votes[j], "name": name[j], "labels": labels[j],
+                                     "meaning": np.nan if meaning is None else meaning[j], "name_max": name.max(), "labels_max": labels.max(), "now": now[j]})
+            print(f"  seed {seed}: {kind} collected", flush=True)
+    return pd.DataFrame(rows)
+
+
+def features(d, interactions):
+    """The signals as a model takes them. interactions: also what the formula builds from them, so that a
+    model can do what the formula does: the name counted by how good the column's best name match is, and
+    code labels standing in for the values vote."""
+    x = pd.DataFrame({"votes": d.votes, "labels": d["labels"], "name": d["name"], "meaning": d.meaning.fillna(0), "says something": d.meaning.notna().astype(float)})
+    if interactions:
+        evidence = (1 - d.labels_max) * d.votes + d["labels"]
+        x = x.assign(evidence=evidence, **{"best name": d.name_max, "name x best name": d["name"] * d.name_max, "evidence x (1 - best name)": evidence * (1 - d.name_max)})
+    return x
+
+
+def judged(d, score):
+    """How a score ranks, per source column: the right target first (a tie shares its places), right pairs told
+    from wrong ones over all pairs, and a column with a target told from one without by its best score."""
+    from sklearn.metrics import roc_auc_score
+    d = d.assign(score=score)
+    key = ["set", "seed", "table", "column"]
+    first, best = [], d.groupby(key, sort=False).score.max()
+    for _, g in d[d.matchable].groupby(key, sort=False):
+        mine = g.score[g.right].iloc[0]
+        first.append(((g.score > mine).sum() + ((g.score == mine).sum() - 1) / 2) == 0)
+    has = d.groupby(key, sort=False).matchable.first()
+    return {"right target first": np.mean(first), "right from wrong (AUROC)": roc_auc_score(d.right, d.score),
+            "has a target or not (AUROC)": roc_auc_score(has, best) if has.nunique() > 1 else np.nan}
+
+
+def weights(tables, fit_args, seeds):
+    """Steps 1 and 2 of the plan: collect the pairs, then score candidates on tables they were not fitted on."""
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import GroupKFold
+    if PAIRS.exists() and "--again" not in sys.argv:
+        d = pd.read_csv(PAIRS)
+    else:
+        d = pairs(tables, fit_args, seeds)
+        PAIRS.parent.mkdir(exist_ok=True)
+        d.to_csv(PAIRS, index=False)
+    print(f"{len(d)} pairs, {int(d.right.sum())} right, {d.groupby(['set', 'seed', 'table', 'column']).ngroups} source columns of {d.table.nunique()} tables;"
+          f" what the values say is there for {d.meaning.notna().mean():.0%} of pairs (embedding server {'on' if names.EMBED_URL else 'OFF'})")
+    fit = lambda x, y: LogisticRegression(max_iter=2000).fit(x, y)
+    scores = {"A the formula as it is": d.now.to_numpy()}
+    held = {name: np.zeros(len(d)) for name in ("B four signals", "C with the formula's interactions", "D as C, per kind of target")}
+    for train, test in GroupKFold(n_splits=4).split(d, groups=d.table):  # a table is scored by weights that never saw it
+        a, b = d.iloc[train], d.iloc[test]
+        held["B four signals"][test] = fit(features(a, False), a.right).predict_proba(features(b, False))[:, 1]
+        held["C with the formula's interactions"][test] = fit(features(a, True), a.right).predict_proba(features(b, True))[:, 1]
+        for kind in d.kind.unique():
+            ka, kb = a[a.kind == kind], b[b.kind == kind]
+            if len(kb):  # a kind with no right pair among the other tables falls back on all of them
+                model = fit(features(ka, True), ka.right) if ka.right.nunique() > 1 else fit(features(a, True), a.right)
+                held["D as C, per kind of target"][test[(b.kind == kind).to_numpy()]] = model.predict_proba(features(kb, True))[:, 1]
+    scores.update(held)
+    show("On tables the weights were not fitted on, every set and seed", pd.DataFrame({k: judged(d, v) for k, v in scores.items()}).T)
+    show("... the right target first, by set", pd.DataFrame({k: {s: judged(d[d.set == s], v[(d.set == s).to_numpy()])["right target first"] for s in KINDS} for k, v in scores.items()}).T)
+    show("... the right target first, by kind of target", pd.DataFrame({k: {s: judged(d[(d.kind == s) | ~d.right].pipe(lambda g: g[g.groupby(['set', 'seed', 'table', 'column']).right.transform('any')]),
+                                                                              pd.Series(v, index=d.index)[((d.kind == s) | ~d.right)].pipe(lambda sv: sv[d.loc[sv.index].groupby(['set', 'seed', 'table', 'column']).right.transform('any')]).to_numpy())["right target first"]
+                                                                          for s in sorted(d.kind.unique())} for k, v in scores.items()}).T)
+    for label, inter in (("B", False), ("C", True)):
+        model = fit(features(d, inter), d.right)
+        show(f"Weights of {label}, fitted on every table (log-odds per unit of the signal; intercept {model.intercept_[0]:.2f})",
+             pd.Series(model.coef_[0], index=features(d, inter).columns).round(2).to_frame("weight"))
+    per = {kind: pd.Series(fit(features(g, False), g.right).coef_[0], index=features(g, False).columns).round(2) for kind, g in d.groupby("kind") if g.right.nunique() > 1}
+    show("Weights of the four signals fitted per kind of target (for reading: D uses the interactions as well)", pd.DataFrame(per).T)
+
+
 # ---- output --------------------------------------------------------------------------------
 
 MISSING = 0.2  # of a looked-up file's rows, left out for the sets where partners are missing
@@ -596,6 +691,8 @@ def main(argv):
         return instructions(examples=EXAMPLES[:int(given or len(EXAMPLES))])
     if "--compare" in argv:
         return compare(*argv[argv.index("--compare") + 1:][:2])
+    if "--weights" in argv:
+        return weights(*targets(), SEEDS)
     if "--lines" in argv:
         return lines(*targets(), SEEDS)
     if "--joined" in argv:

@@ -1188,3 +1188,36 @@ the values say. Not the two logical-name terms: simulated sources have no dictio
 Expected before running: about the same as now, most likely; a real risk of better on the bench and
 not on the System A file, because simulated sources are cut from the target and a fitted model will
 lean on values; per-kind weights may help text and dates.
+
+### Learned weights, steps 1 and 2: no candidate ranks better than the formula (2026-10-06)
+`python bench.py --weights`. 35,334 pairs (2,484 right) from 2,754 source columns of the 12 target
+tables (eleven demo tables and the BaNCS one; earlier notes that say 13 are wrong), six disguises,
+three seeds. What the values say is there for a fifth of the pairs. Each candidate scored on tables
+it was not fitted on:
+
+| Candidate | Right target first | Right from wrong (AUROC) | Has a target or not (AUROC) |
+|---|---|---|---|
+| A, the formula as it is | 0.951 | 0.992 | 0.804 |
+| B, logistic regression on four signals | 0.925 | 0.989 | 0.828 |
+| C, with the formula's interactions | 0.948 | 0.995 | 0.871 |
+| D, as C per kind of target | 0.948 | 0.995 | 0.860 |
+
+- **Ranking: the hand-built formula is not beaten.** C and D are level with it (0.948 against 0.951)
+  and B, the plain weighted sum, is clearly worse (0.925): on every set where the header says
+  something it loses four to five points. A weighted sum cannot say "trust the name when there is a
+  good name match and the values otherwise"; the formula does, and C only catches up by being given
+  the same interactions. Fitted, C rebuilds the formula: the name counts through "name x best name".
+- **Per kind of target (D) adds nothing** over C. Read on their own, the per-kind weights say what
+  one would expect: what the values say counts for text (5.6) and for coded targets (2.3) and not at
+  all for dates and numbers; code labels count only for coded targets.
+- **Where the learned score is better: telling a column that has a target from one that has none**,
+  0.87 against 0.80 by the column's best score. That is the planner's largest remaining error (a
+  column with no target placed anyway), so it may show in the final mapping even though ranking does
+  not improve.
+- By set, right target first, A / C: legacy 0.993 / 0.988, NameGuess 0.993 / 0.990, reworded
+  0.981 / 0.976, harder values 0.998 / 0.990, headers that say nothing 0.872 / 0.872, numbered
+  0.872 / 0.872. By kind of target both give dates 0.863, the lowest; codes 0.973, numbers 0.977,
+  text 0.966 / 0.958.
+- By the filter fixed beforehand (a candidate that does not rank better than A is dropped), B and D
+  are dropped and C does not pass on ranking. C is the only one with anything to offer, and only
+  through the floor for placing a column.
