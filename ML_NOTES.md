@@ -1317,3 +1317,38 @@ right (64 with a target not placed right, 24 with none placed anyway).
 - What these have in common: short codes, flags and bare numbers carry little in their values, and
   nothing else is known of the column. A better classifier of single values has little to work on
   there; the list is in `bench_data/failing.csv`.
+
+### A neural network as the value model, tried again: level with the linear model (2026-10-06)
+The value model only was changed; names, embedding terms, weights and planner as they are. Through
+the planner, six disguises, three seeds (2,484 columns with a target, 270 without), and the sample
+files. Not in the code: experiment scripts only.
+
+| Value model | Single held-back values, mean of 12 tables | Right | Wrong target | No-target placed | Facility (14) | System A, own / cryptic (17) |
+|---|---|---|---|---|---|---|
+| linear on character 1-3-grams, as now | 0.823 | 2,420 | 10 | 24 | 12, 2 wrong | 16 / 16 |
+| feed-forward network on the same n-grams, layers of 256 and 128 | 0.820 | 2,409 | 16 | 30 | 14 | 16 / 16 |
+| the same, one layer of 256 | 0.821 | 2,421 | 11 | 21 | 14 | 16 / 16 |
+| character-level CNN, start 0 | 0.829 | 2,425 | 6 | 22 | 12, 1 wrong | 16 / 16 |
+| character-level CNN, start 1 | 0.828 | 2,421 | 4 | 25 | 12, 1 wrong | 16 / 16 |
+| character-level CNN, start 2 | 0.828 | 2,417 | 9 | 22 | 12, 2 wrong | 16 / 16 |
+
+The CNN: characters in order (64 at most), a learned 32-number embedding each, filters over 2, 3, 4
+and 5 characters (64 of each), the strongest response of each kept, dropout 0.3, then the targets;
+PyTorch, early stopping on a tenth of the values; 3 to 27 seconds a table.
+
+- **On single values the CNN is a little better** (BaNCS 0.63 against 0.615, loan 0.76 against 0.72,
+  facility level), the same on each start. The feed-forward network on n-gram counts is not: every
+  model given the n-grams lands within half a point, so there the features are the limit.
+- **In the final mapping it is level.** Right: 2,417 to 2,425 against 2,420. Wrong target: 4 to 9
+  against 10, the one place it is ahead on every start. No-target columns placed: 22 to 25 against 24.
+  The three starts differ from one another by as much as any of them differs from the linear model.
+- The two feed-forward networks differ from each other by 12 columns from one start each: a single
+  start of a network says little. Both put the facility file's two swapped amounts right, which the
+  CNN does not; not looked into.
+- By the rule used throughout (more right and fewer wrong, the same way on each run), no network
+  passes: one CNN start has fewer right than the linear model.
+- What it would cost to adopt: PyTorch back on the shared VM, taken off on purpose. For four fewer
+  columns on a wrong target of 2,484, on simulated sources, not worth it now.
+- What it says about where the errors come from: with a reader that is measurably better on single
+  values, the 64 missed columns stay about 64. They are short codes, flags and bare numbers
+  ("Where it goes wrong now"), and need something from outside the column.
