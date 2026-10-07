@@ -136,6 +136,61 @@ def stands(assign, source, target):
     return out
 
 
+# Families: target columns that could be taken for one another (several amounts, several identifiers, several
+# flags), as an admin confirmed them. The score says that a column is one of a family; which one is chosen by
+# what the members are like apart from what their values say, and by how they stand to each other in a row.
+FAMILY_BASIS = "lookalike columns"  # basis of a placement chosen among a family on that alone: never approved automatically
+SHARES = 10                         # the shares of this many of a column's commonest values are kept
+
+
+def shape(series):
+    """What a column is like, whatever its values say: how often it is filled, how many different values it has
+    for the number filled, the shares of its commonest values (largest first), how long a value usually is.
+    None for a column with nothing in it."""
+    v = _clean(series)
+    if v.empty:
+        return None
+    counts = v.value_counts(normalize=True)
+    return {"fill": len(v) / len(series), "distinct": len(counts) / len(v), "shares": [float(x) for x in counts.head(SHARES)], "length": float(v.str.len().median())}
+
+
+def shape_alike(a, b):
+    """How alike two columns are in shape, 0..1: the mean of how alike they are in each of the four things."""
+    n = max(len(a["shares"]), len(b["shares"]))
+    shares = sum(abs(x - y) for x, y in zip(a["shares"] + [0.0] * n, (b["shares"] + [0.0] * n)[:n]))  # Y 90% / N 10% against 1 88% / 2 12%: alike, whatever the values are
+    length = 1 - abs(a["length"] - b["length"]) / max(a["length"], b["length"], 1.0)
+    return (1 - abs(a["fill"] - b["fill"]) + 1 - abs(a["distinct"] - b["distinct"]) + 1 - shares / 2 + length) / 4
+
+
+def family(columns):
+    """What is kept of the members of a family. columns: {name: its values}. "shapes": shape() of each that has
+    values; "beside": beside() of those that are numbers; "within": {(a, b): the share of a's different values
+    that b has too}, which is what tells a reference to an identifier from the identifier itself."""
+    columns = {c: s for c, s in columns.items() if shape(s)}
+    values = {c: set(_clean(s)) for c, s in columns.items()}
+    numbers = {c: m for c, s in columns.items() for m in [pd.to_numeric(_clean(s).reindex(s.index), errors="coerce")] if m.notna().sum() >= 0.9 * len(values[c]) > 0}
+    return {"shapes": {c: shape(s) for c, s in columns.items()}, "beside": beside(numbers),
+            "within": {(a, b): len(values[a] & values[b]) / len(values[a]) for a, b in itertools.permutations(values, 2)}}
+
+
+def belongs(assign, source, target):
+    """{column: (how well it fits its target as a member of the family, how many things say so)} for one way of
+    giving columns their targets. source, target: family() of each side."""
+    out = {}
+    for c, t in assign.items():
+        parts = [shape_alike(source["shapes"][c], target["shapes"][t])]
+        for c2, t2 in assign.items():
+            if c2 == c:
+                continue
+            if (c, c2) in source["beside"][1] and (t, t2) in target["beside"][1]:
+                (p, gap), (P, GAP) = source["beside"][1][(c, c2)], target["beside"][1][(t, t2)]
+                parts.append((1 - abs(p - P) + gap_alike(gap, GAP)) / 2)
+            if (c, c2) in source["within"] and (t, t2) in target["within"]:
+                parts.append(1 - abs(source["within"][(c, c2)] - target["within"][(t, t2)]))
+        out[c] = (sum(parts) / len(parts), len(parts))
+    return out
+
+
 def dates(series, target_profile):
     """The column as dates, read as the target writes them; None unless nearly all of at least ORDER_ROWS values are."""
     if (target_profile or {}).get("date", 0) < 0.9:
@@ -429,37 +484,54 @@ def plan(mapper, src, log, source_system=""):
                 for x, c in ((a, cb), (b, ca)):
                     x.update(sources=[c], confidence=round(score[(c, x["target"])], 3), basis=_basis(pair[(c, x["target"])]))
 
-    # 4c. lookalike dates told apart by how they stand to each other in a row. Only among columns whose name
-    # says nothing: the score has said that a column is a date, and cannot say which. Every way of giving the
-    # columns their targets is tried, and the one where score and standing together are most is kept.
+    # 4c. lookalikes. Only among columns whose name says nothing: the score has said that a column is a date, or
+    # one of a family, and cannot say which. Every way of giving the columns their targets is tried, and the
+    # one where the score and what is known of the members together are most is kept.
+    unnamed = [c for c in rest if max(pair[(c, t)]["name"] for t in targets) < automap.HEADER_SUPPORTS]
+
+    def choose(cols, mine, how, basis):
+        """Give the columns `cols` their places among the targets `mine`. how(assign): {column: (standing, things that say so)}."""
+        if len(mine) < 2 or not cols or math.perm(max(len(cols), len(mine)), min(len(cols), len(mine))) > BESIDE_WAYS:
+            return
+        held = {a["sources"][0]: a for a in out if a["rule"] == "copy" and a["sources"][0] in cols}
+        best = (-1.0, {}, {})
+        for way in ((zip(cols, ts) for ts in itertools.permutations(mine, len(cols))) if len(cols) <= len(mine) else (zip(xs, mine) for xs in itertools.permutations(cols, len(mine)))):
+            assign = dict(way)
+            if not any(x in rejected for x in assign.items()):
+                said = how(assign)
+                total = sum(score[x] + said[x[0]][0] for x in assign.items())
+                if total > best[0]:
+                    best = (total, assign, said)
+        chosen = {c: t for c, t in best[1].items() if score[(c, t)] >= PLACE_FROM or (best[2][c][1] and best[2][c][0] >= SPREAD_FROM)}
+        for c, was in held.items():
+            if chosen.get(c) != was["target"]:
+                out.remove(was)
+                del filled[was["target"]]
+                used.discard(c)
+        for c, t in chosen.items():
+            if t not in filled:
+                add(t, "copy", [c], {}, *((score[(c, t)], _basis(pair[(c, t)])) if score[(c, t)] >= PLACE_FROM else (best[2][c][0], basis)))
+
+    movable = lambda: {a["sources"][0]: a["target"] for a in out if a["rule"] == "copy" and a["basis"] in ("model", *automap.ONE_SIDED) and a["sources"][0] in unnamed}
+    # dates: by which comes first in a row, how far apart they are, how often each is filled
     target = getattr(mapper, "beside", {}).get("date")
     if target and len(target[0]) > 1:
-        unnamed = [c for c in rest if max(pair[(c, t)]["name"] for t in targets) < automap.HEADER_SUPPORTS]
-        held = {a["sources"][0]: a for a in out if a["rule"] == "copy" and a["basis"] in ("model", *automap.ONE_SIDED) and a["sources"][0] in unnamed}
-        mine = [t for t in target[0] if t not in filled or t in {a["target"] for a in held.values()}]
-        lie = {c: dates(src[c], profiles[mine[0]]) for c in unnamed if c in held or c not in used} if len(mine) > 1 else {}
-        lie = {c: m for c, m in lie.items() if m is not None and (c not in held or held[c]["target"] in mine)}
-        if len(lie) > 1 and math.perm(max(len(lie), len(mine)), min(len(lie), len(mine))) <= BESIDE_WAYS:
-            source, cs, best = beside(lie), list(lie), (-1.0, {}, {})
-            ways = (zip(cs, ts) for ts in itertools.permutations(mine, len(cs))) if len(cs) <= len(mine) else (zip(xs, mine) for xs in itertools.permutations(cs, len(mine)))
-            for way in ways:
-                assign = dict(way)
-                if any(x in rejected for x in assign.items()):
-                    continue
-                how = stands(assign, source, target)
-                total = sum(score[x] + how[x[0]][0] for x in assign.items())
-                if total > best[0]:
-                    best = (total, assign, how)
-            chosen = {c: t for c, t in best[1].items() if score[(c, t)] >= PLACE_FROM or (best[2][c][1] and best[2][c][0] >= SPREAD_FROM)}
-            for c in lie:  # only where a search was made: a date column on its own keeps the place it had
-                was = held.get(c)
-                if was and chosen.get(c) != was["target"]:
-                    out.remove(was)
-                    del filled[was["target"]]
-                    used.discard(c)
-            for c, t in chosen.items():
-                if t not in filled:
-                    add(t, "copy", [c], {}, *((score[(c, t)], _basis(pair[(c, t)])) if score[(c, t)] >= PLACE_FROM else (best[2][c][0], SPREAD_BASIS)))
+        now = movable()
+        mine = [t for t in target[0] if t not in filled or t in now.values()]
+        lie = {c: dates(src[c], profiles[mine[0]]) for c in unnamed if c in now or c not in used} if len(mine) > 1 else {}
+        lie = {c: m for c, m in lie.items() if m is not None and now.get(c, mine[0]) in mine}
+        if len(lie) > 1:  # a date column on its own keeps the place it had
+            source = beside(lie)
+            choose(list(lie), mine, lambda assign: stands(assign, source, target), SPREAD_BASIS)
+    # families an admin confirmed: by what the members are like, and how they stand to each other
+    for known in getattr(mapper, "families", []):
+        now = movable()
+        mine = [t for t in known["shapes"] if t not in filled or t in now.values()]
+        among = lambda c: sum(pair[(c, t)]["votes"] for t in known["shapes"])  # the share of its values that look like some member
+        cols = [c for c in unnamed if (now.get(c) in mine) or (c not in used and among(c) >= PLACE_FROM)]
+        source = family({c: src[c] for c in cols})
+        cols = [c for c in cols if c in source["shapes"]]
+        choose(cols, mine, lambda assign: belongs(assign, source, known), FAMILY_BASIS)
 
     # 5. reformat where the source writes the same thing differently
     coded = getattr(mapper, "code_of", {})

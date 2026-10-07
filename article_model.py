@@ -80,7 +80,7 @@ def score(votes, name, labels, field=None, table=None, meaning=None):
 
 
 class ArticleMapper:
-    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None):
+    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None):
         """tables: {table_name: DataFrame of target data}.
         datatypes: {"table.column": declared datatype}, for the generated SQL's casts.
         approved: (source_header, target, values) from reviewer-approved mappings, added to the learning.
@@ -100,6 +100,12 @@ class ArticleMapper:
             self.meanings = {k: v for k, v in said.items() if v is not None}
         # and how its date columns stand to each other in a row: which comes first, how far apart, how often each is filled
         self.beside = {"date": planner.beside({k: m for k, s in cols if k not in (code_links or {}) for m in [planner.dates(s, self.profiles[k])] if m is not None})}
+        # families of lookalike columns, as confirmed ({table: [{"columns": [targets]} or [targets]]}): what each member is like.
+        # The dates of a table are one family already (above), and are left out of these.
+        groups = [g["columns"] if isinstance(g, dict) else g for t in tables for g in (families or {}).get(t, [])]
+        series = dict(cols)
+        kept = [planner.family({k: series[k] for k in g if k in series and self.profiles[k].get("date", 0) < 0.9}) for g in groups]
+        self.families = [f for f in kept if len(f["shapes"]) > 1]
         self.keys = [k for k in self.targets if k in set(keys)]  # what identifies a row: the output holds one row per key
         self.mandatory = [k for k in self.targets if k in set(mandatory) | set(keys)]  # a key cannot be left empty
         self.code_of = {k: n for k, n in (code_links or {}).items() if k in self.targets}
@@ -191,9 +197,9 @@ class ArticleMapper:
         return self
 
 
-def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None):
+def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None):
     """{table: ArticleMapper trained on that table alone}."""
-    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical, table_names) for t, df in tables.items()}
+    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical, table_names, families) for t, df in tables.items()}
 
 
 def save_tables(mappers, path):

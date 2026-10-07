@@ -66,6 +66,7 @@ NAMEGUESS = Path("bench_data/nameguess/data")
 RENAMES = Path("bench/renames.csv")  # table,column,renamed,alike
 TOO_CLOSE = 0.6  # a rename this alike to the given name (by the app's own matcher) is an abbreviation, not another name
 TRUTH = Path("bench/truth.csv")      # file,table,source_column,target
+FAMILIES = Path("bench/families.json")  # {table: [{"what", "columns"}]}: as the language model proposed them, then checked by a person
 MIN_SEEN = 2                         # a short form counts once NameGuess has it this often for the word
 # --quick fails below these (F1 of the planner, seed 0): a little under what was measured when they were set
 FLOOR = {"legacy": 0.97, "meaningless": 0.80}
@@ -88,7 +89,8 @@ def targets():
         keys += automap.load_keys(d)
         logical.update(automap.load_names(d))
         table_names.update(automap.load_table_names(d))
-    return tables, (datatypes, (), links, codes, mandatory, keys, logical, table_names)
+    families = json.load(open(FAMILIES, encoding="utf-8")) if FAMILIES.exists() and "--no-families" not in sys.argv else {}
+    return tables, (datatypes, (), links, codes, mandatory, keys, logical, table_names, families)
 
 
 # ---- disguises -----------------------------------------------------------------------------
@@ -532,9 +534,6 @@ def report(records, by):
 
 
 KEPT_WORDS = "id, code, date, amount, type, flag, number, name"
-
-
-FAMILIES = Path("bench/families.json")  # {table: [{"what", "columns"}]}: as the language model proposed them, then checked by a person
 
 
 def families():

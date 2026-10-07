@@ -392,3 +392,19 @@ def test_the_language_model_proposes_families_of_lookalike_columns(monkeypatch):
     asked, shape = seen[0]
     assert "- AMT_A NUMBER(18,2): Principal amount" in asked[1]["content"] and "(a code of the list d_YesNo)" in asked[1]["content"] and "Table t (Loans)" in asked[1]["content"]
     assert "ISSUE_DT" not in asked[1]["content"] and "ISSUE_DT" not in shape["properties"]["groups"]["items"]["properties"]["columns"]["items"]["enum"]   # the dates are one family already
+
+
+def test_lookalike_columns_are_told_apart_by_what_each_is_like():
+    import planner
+
+    n = 200
+    S = lambda values: pd.Series([str(v) for v in values])
+    # a flag set for a tenth of the rows against one set for half; an identifier against a column that refers to it
+    target = planner.family({"RARE": S(["Y"] * 20 + ["N"] * 180), "EVEN": S(["Y", "N"] * 100), "ID": S(range(1000, 1000 + n)), "REF": S([1000 + i % 20 for i in range(n)])})
+    assert target["shapes"]["RARE"]["shares"] == [0.9, 0.1] and target["shapes"]["ID"]["distinct"] == 1.0 and target["within"][("REF", "ID")] == 1.0 and target["within"][("ID", "REF")] == 0.1
+    source = planner.family({"a": S(["1"] * 95 + ["0"] * 5 + [""] * 0), "b": S(["0", "1"] * 50), "c": S(range(5000, 5100)), "d": S([5000 + i % 10 for i in range(100)]), "empty": S([""] * 100)})
+    assert "empty" not in source["shapes"]                                                # nothing in it: not a member
+    right = planner.belongs({"a": "RARE", "b": "EVEN", "c": "ID", "d": "REF"}, source, target)
+    wrong = planner.belongs({"a": "EVEN", "b": "RARE", "c": "REF", "d": "ID"}, source, target)
+    assert all(right[c][0] > wrong[c][0] for c in "abcd") and min(v[0] for v in right.values()) > 0.85   # other values, the same shapes
+    assert planner.shape(S(["", " "])) is None and planner.shape_alike(target["shapes"]["RARE"], target["shapes"]["RARE"]) == 1.0

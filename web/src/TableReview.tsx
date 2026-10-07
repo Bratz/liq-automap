@@ -5,7 +5,7 @@ import { getRows, valueSuggestions } from "./api";
 import type { Params, Ranked, RowsShown, RuleCatalogue, TableReport, TargetTable } from "./api";
 import MappingDiagram, { type DiagramLink } from "./MappingDiagram";
 import {
-  APPROVED, BESIDE, DESCRIBED, edited, editor, ELSEWHERE, GENERATED, HEADER_ONLY, IMPORTED, jobOf, LEVEL_LABEL, levelOf, needsCheck, pct, toneOf, valueLevel, VALUES_ONLY,
+  APPROVED, BESIDE, DESCRIBED, edited, FAMILY, editor, ELSEWHERE, GENERATED, HEADER_ONLY, IMPORTED, jobOf, LEVEL_LABEL, levelOf, needsCheck, pct, toneOf, valueLevel, VALUES_ONLY,
   type Level, type Row, type TableState, type Update,
 } from "./planState";
 import { DEFAULT_PARAMS, LABEL, MAX_STEPS, RULE_GROUPS, SHORT, TESTS, stepsOf, type Step } from "./ruleText";
@@ -352,11 +352,11 @@ export default function TableReview({ state, info, rules, file, system, update, 
     const level = levelOf(r);
     const why = r.basis === ELSEWHERE ? "Approved for another source system" : r.basis === VALUES_ONLY ? "From the values alone"
       : r.basis === HEADER_ONLY ? "From the name alone" : r.basis === GENERATED ? "Generated: set where it starts"
-        : r.basis === BESIDE ? "From the order and gaps between the dates" : "";
+        : r.basis === BESIDE ? "From the order and gaps between the dates" : r.basis === FAMILY ? "Chosen among lookalike columns" : "";
     // a score resting on one kind of evidence is not "High", whatever the number
     const check = why !== "" && (level === "high" || level === "medium");
     // an approved rule or a generated number has no score to explain
-    const scored = r.sources.length === 1 && ![APPROVED, ELSEWHERE, GENERATED, BESIDE].includes(r.basis) ? made(plan.ranking[r.target]?.find((c) => c.source === r.sources[0])) : "";
+    const scored = r.sources.length === 1 && ![APPROVED, ELSEWHERE, GENERATED, BESIDE, FAMILY].includes(r.basis) ? made(plan.ranking[r.target]?.find((c) => c.source === r.sources[0])) : "";
     return (
       <>
         <Badge tone={check ? "warning" : LEVEL_TONE[level]} dot>
