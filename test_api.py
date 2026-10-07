@@ -1320,8 +1320,8 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     detail = files["ACCOUNT_MASTER.xlsx"].pop("detail")   # to look inside before adding
     assert detail["columns"][2] == {"column": "ACCT_STAT", "name": "Account status", "datatype": "CHAR", "length": "1", "code": "d_AccountStatus"}
     assert detail["codes"]["d_AccountStatus"] == ["1 = Active", "2 = Dormant", "9 = Closed"] and detail["codes"]["d_YesNo"] == ["Y", "N"]
-    assert files["ACCOUNT_MASTER.xlsx"] == {"file": "ACCOUNT_MASTER.xlsx", "table": "ACCOUNT_MASTER", "columns": 10, "rows": 1500, "kept": 1000, "code_lists": 4, "replaces": False, "problem": ""}
-    assert files["BRANCH_REF.xlsx"]["kept"] == 40 and files["READ_ME.txt"]["problem"] == "not an Excel workbook (.xlsx)"
+    assert files["ACCOUNT_MASTER.xlsx"] == {"file": "ACCOUNT_MASTER.xlsx", "table": "ACCOUNT_MASTER", "columns": 10, "rows": 1500, "kept": 1000, "code_lists": 4, "replaces": False, "problem": "", "note": ""}
+    assert files["BRANCH_REF.xlsx"]["kept"] == 40 and files["READ_ME.txt"]["problem"] == "not an Excel workbook (.xlsx) or a CSV"
     assert "not in the data: VALUE_DT, NARRATIVE" in files["LOAN_SCHEDULE.xlsx"]["problem"]
     assert "ACCOUNT_MASTER" not in {t["table"] for t in client.get("/api/v1/targets", headers=auth).json()["tables"]}   # reading keeps nothing
     # a heading the admin points elsewhere is applied to every file
@@ -1341,6 +1341,20 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     codes = pd.read_csv(io.StringIO(stored["codes"]), dtype=str).fillna("")
     assert codes[codes.code_name == "d_AccountStatus"][["code_value", "description"]].values.tolist() == [["1", "Active"], ["2", "Dormant"], ["9", "Closed"]]   # values with meanings
     assert codes[codes.code_name == "d_Currency"].code_value.tolist() == ["GBP", "EUR", "USD"]                                                                 # values only
+    # one workbook on its own is read like a zip of one; a CSV on its own is the data alone, kept as text
+    import zipfile
+    book = zipfile.ZipFile(io.BytesIO(raw)).read("BRANCH_REF.xlsx")
+    alone = lambda path, name, content, **data: client.post(f"/api/v1/targets/zip{path}", files={"file": (name, content)}, data=data, headers=auth)
+    got = alone("/read", "BRANCH_REF.xlsx", book).json()
+    assert [(f["file"], f["table"], f["columns"], f["code_lists"], f["problem"], f["replaces"]) for f in got["files"]] == [("BRANCH_REF.xlsx", "BRANCH_REF", 5, 1, "", True)]
+    plain = pd.DataFrame({"BOX_ID": ["B1", "B2", "B3"], "OPENED_ON": ["2020-01-01", "2021-02-02", "2022-03-03"]}).to_csv(index=False).encode()
+    got = alone("/read", "Safe boxes.csv", plain).json()
+    assert got["files"][0]["table"] == "Safe_boxes" and got["files"][0]["note"].startswith("Data only") and got["files"][0]["kept"] == 3 and got["roles"]["column"] == ""
+    assert alone("", "Safe boxes.csv", plain, roles="{}").json()["added"] == ["Safe_boxes"]
+    d = pd.read_csv(io.StringIO(main.db.targets()["Safe_boxes"]["dictionary"]), dtype=str).fillna("")
+    assert d.datatype.tolist() == ["VARCHAR(4000)"] * 2 and d.code_name.tolist() == ["", ""]
+    assert alone("/read", "notes.txt", b"hello").status_code == 400 and alone("/read", "empty.csv", b"A,B\n").json()["files"][0]["problem"] == "has no data rows"
+    assert client.delete("/api/v1/targets/Safe_boxes", headers=auth).status_code == 200
     # the same zip again replaces them; training takes them in
     assert all(f["replaces"] for f in send("/read").json()["files"] if not f["problem"])
     assert {"ACCOUNT_MASTER", "TXN_LEDGER"} <= set(main._train())

@@ -1542,48 +1542,76 @@ MAX_ZIP_FILES, SAMPLE_ROWS = 60, 1000  # a zip holds at most this many files; of
 _zip_sheets = {}  # ponytail: the sheets of the last few zips read, by what the zip is; in this process only, so a restart reads again
 
 
-def _workbook(z, member, mark):
-    """{sheet: its table under its headings} of one workbook of a zip; ValueError if it cannot be read."""
+def _workbook(name, read, mark):
+    """{sheet: its table under its headings} of one workbook of an upload; ValueError if it cannot be read."""
     sheets = _zip_sheets.setdefault(mark, {})
-    if member.filename not in sheets:
+    if name not in sheets:
         try:
-            sheets[member.filename] = {s: automap.dictionary_table(t) for s, t in pd.read_excel(io.BytesIO(z.read(member)), sheet_name=None, header=None, dtype=str).items()}
+            sheets[name] = {s: automap.dictionary_table(t) for s, t in pd.read_excel(io.BytesIO(read()), sheet_name=None, header=None, dtype=str).items()}
         except Exception:
-            sheets[member.filename] = None
-    if sheets[member.filename] is None:
+            sheets[name] = None
+    if sheets[name] is None:
         raise ValueError("could not be read as an Excel workbook")
-    return sheets[member.filename]
+    return sheets[name]
+
+
+DATA_ONLY = "Data only: every column is kept as text, with no key, no mandatory columns, no code lists and no logical names."
 
 
 def _zip_tables(file, roles):
-    """A zip of workbooks, one per target table, read: ({role: heading} as proposed or as given, every heading
-    met, one row per file). A file is named after its table. One of its sheets is the dictionary: the one
-    where most roles find a heading; another holds the data under the dictionary's column names. A code list
-    is made of the values a column may take, under the name its row gives. roles: the admin's, applied to
-    every file. A file that does not fit says why in "problem" and has no "keep"."""
+    """Target tables as uploaded, read: ({role: heading} as proposed or as given, every heading met, one row
+    per file). The upload is one workbook, one CSV, or a zip of them; a file is named after its table.
+    A workbook: one of its sheets is the dictionary, the one where most roles find a heading; another holds
+    the data under the dictionary's column names; a code list is made of the values a column may take, under
+    the name its row gives. A CSV is the data alone: its columns are kept as text, and "note" says so.
+    roles: the admin's, applied to every file. A file that does not fit says why in "problem" and has no "keep"."""
     raw = file.file.read(8 * MAX_UPLOAD + 1)
-    try:
-        z = zipfile.ZipFile(io.BytesIO(raw))
-    except zipfile.BadZipFile:
-        raise HTTPException(400, "could not read the file: it must be a zip of Excel workbooks")
-    members = [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename and not Path(i.filename).name.startswith((".", "~$"))]
-    if len(raw) > 8 * MAX_UPLOAD or len(members) > MAX_ZIP_FILES or sum(i.file_size for i in members) > 16 * MAX_UPLOAD:  # sizes as the zip declares them: nothing is unpacked before this
-        raise HTTPException(413, f"the zip is too large: at most {MAX_ZIP_FILES} files and {8 * MAX_UPLOAD // 2**20} MB")
+    refuse = HTTPException(400, "could not read the file: it must be an Excel workbook (.xlsx), a CSV, or a zip of them")
+    alone = [(Path(file.filename or "").name, len(raw), lambda: raw)]
+    if raw[:2] != b"PK":  # no zip, and so no workbook either
+        if not alone[0][0].lower().endswith(".csv"):
+            raise refuse
+        members = alone
+    else:
+        try:
+            z = zipfile.ZipFile(io.BytesIO(raw))
+        except zipfile.BadZipFile:
+            raise refuse
+        inside = [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename and not Path(i.filename).name.startswith((".", "~$"))]
+        # a workbook is itself a zip: it is one file, not the parts it is made of
+        members = alone if "[Content_Types].xml" in z.namelist() else [(i.filename, i.file_size, lambda i=i: z.read(i)) for i in inside]
+    if len(raw) > 8 * MAX_UPLOAD or len(members) > MAX_ZIP_FILES or sum(size for _, size, _ in members) > 16 * MAX_UPLOAD:  # sizes as the zip declares them: nothing is unpacked before this
+        raise HTTPException(413, f"the upload is too large: at most {MAX_ZIP_FILES} files and {8 * MAX_UPLOAD // 2**20} MB")
     given, proposed, headings, out, existing = _said(roles) if roles.strip() else {}, {}, [], [], db.targets()
     mark = hashlib.sha256(raw).hexdigest()
     for old in [m for m in _zip_sheets if m != mark][:-2]:
         del _zip_sheets[old]
-    for i in sorted(members, key=lambda i: i.filename):
-        name = Path(i.filename).name
+    for path, size, read in sorted(members, key=lambda m: m[0]):
+        name = Path(path).name
         table = re.sub(r"\W+", "_", Path(name).stem).strip("_")
-        row = {"file": name, "table": table, "columns": 0, "rows": 0, "kept": 0, "code_lists": 0, "replaces": table in existing, "problem": ""}
+        row = {"file": name, "table": table, "columns": 0, "rows": 0, "kept": 0, "code_lists": 0, "replaces": table in existing, "problem": "", "note": ""}
         out.append(row)
         try:
-            if not name.lower().endswith(".xlsx"):
-                raise ValueError("not an Excel workbook (.xlsx)")
+            if not name.lower().endswith((".xlsx", ".csv")):
+                raise ValueError("not an Excel workbook (.xlsx) or a CSV")
+            if size > MAX_UPLOAD:
+                raise ValueError(f"larger than {MAX_UPLOAD // 2**20} MB")
+            if not table:
+                raise ValueError("its name gives no table name")
             if _origin(table) != "uploaded" and table in get_mappers():
                 raise ValueError(f"{table} is already a target table from the {_origin(table)}")
-            sheets = _workbook(z, i, mark)
+            if name.lower().endswith(".csv"):  # the data alone
+                try:
+                    data = automap.read_source(read())
+                except Exception:
+                    raise ValueError("could not be read as a CSV")
+                if data.empty:
+                    raise ValueError("has no data rows")
+                said = pd.DataFrame({"column": list(data.columns)}).assign(name="", datatype="", length="", code="")
+                row.update(columns=len(said), rows=len(data), kept=min(len(data), SAMPLE_ROWS), note=DATA_ONLY, detail={"columns": said.to_dict("records"), "codes": {}})
+                row["keep"] = _target(table, "", said, data.sample(row["kept"], random_state=0).sort_index(), None)
+                continue
+            sheets = _workbook(path, read, mark)
             found = {s: {**automap.dictionary_roles(d, automap.TARGET_ROLES), **{r: h for r, h in given.items() if r in automap.TARGET_ROLES and (h in d.columns or h == "")}}
                      for s, d in sheets.items() if not d.empty}
             found = {s: r for s, r in found.items() if r["column"] and (not given.get("column") or r["column"] == given["column"])}

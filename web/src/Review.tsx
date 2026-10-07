@@ -398,7 +398,7 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
   const readZip = async (file: File, roles?: Record<string, string>) => {
     setZip(file);
     setZipProblem("");
-    setWorking("Reading the zip…");
+    setWorking("Reading the file…");
     try {
       setZipRead(await onReadZip(file, roles));
       if (!roles) { setOff(new Set()); setInside(new Set()); } // another zip: nothing chosen or opened yet
@@ -431,7 +431,7 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
           Add a table
         </Button>
         <Button size="xs" variant={several ? "primary" : "outline"} aria-pressed={several} disabled={busy} onClick={() => { if (several) closeZip(); else setSeveral(true); setAdding(false); }}>
-          Add several (zip)
+          Add from files
         </Button>
       </div>
       {several && (
@@ -442,12 +442,13 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
             className={cn("flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-4 text-center caption focus-within:ring-2 focus-within:ring-accent-500",
                           dragging ? "border-accent-500 bg-surface-card" : "border-edge")}>
             <Upload className="h-5 w-5" aria-hidden />
-            <span className="text-body-sm font-medium text-neutral-800 dark:text-neutral-100">{zip ? `${zip.name} · choose or drop another` : "Drop a zip here, or choose one"}</span>
+            <span className="text-body-sm font-medium text-neutral-800 dark:text-neutral-100">{zip ? `${zip.name} · choose or drop another` : "Drop an Excel workbook, a CSV or a zip of them here, or choose one"}</span>
             <span>
-              One Excel workbook per table, named after it (ACCOUNT_MASTER.xlsx): one sheet with the dictionary, one with the data.
-              At most {found.zip.files} files and {found.zip.mb} MB. Nothing is kept until you add the tables.
+              A file is named after its table (ACCOUNT_MASTER.xlsx). A workbook has one sheet with the dictionary and one with the data;
+              a CSV is the data alone, so its columns are kept as text. At most {found.zip.files} files and {found.zip.mb} MB.
+              Nothing is kept until you add the tables.
             </span>
-            <input type="file" accept=".zip" className="sr-only" aria-label="A zip of target tables" disabled={busy || !!working}
+            <input type="file" accept=".zip,.xlsx,.csv" className="sr-only" aria-label="Target tables: a workbook, a CSV or a zip of them" disabled={busy || !!working}
                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void readZip(f); e.target.value = ""; }} />
           </label>
           {working && <p role="status" className="flex items-center gap-2 text-body-sm"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{working}</p>}
@@ -455,12 +456,16 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
           {zip && zipRead && (
             <>
               <div className="flex flex-wrap items-center gap-2 caption">
-                <span>{notFound.length === 0 ? `All ${ZIP_ROLE_LABEL.length} headings were recognised.` : `Not found in the files: ${notFound.map(([, label]) => label.toLowerCase()).join(", ")}.`}</span>
-                <Button size="xs" variant="ghost" aria-expanded={showHeadings} onClick={() => setShowHeadings(!showHeadings)}>
-                  {showHeadings ? "Hide the headings" : "Change which heading is which"}
-                </Button>
+                {zipRead.headings.length > 0 && (
+                  <>
+                    <span>{notFound.length === 0 ? `All ${ZIP_ROLE_LABEL.length} headings were recognised.` : `Not found in the files: ${notFound.map(([, label]) => label.toLowerCase()).join(", ")}.`}</span>
+                    <Button size="xs" variant="ghost" aria-expanded={showHeadings} onClick={() => setShowHeadings(!showHeadings)}>
+                      {showHeadings ? "Hide the headings" : "Change which heading is which"}
+                    </Button>
+                  </>
+                )}
               </div>
-              {showHeadings && (
+              {showHeadings && zipRead.headings.length > 0 && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 caption">
                   {ZIP_ROLE_LABEL.map(([role, label]) => (
                     <label key={role} className="flex items-center gap-1">
@@ -498,8 +503,8 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
                           )}
                         </td>
                       </tr>
-                      {f.problem && (
-                        <tr className="attention"><td /><td colSpan={6} className="!pt-0 text-body-sm">{sentence(f.problem)}</td></tr>
+                      {(f.problem || f.note) && (
+                        <tr className={f.problem ? "attention" : undefined}><td /><td colSpan={6} className={f.problem ? "!pt-0 text-body-sm" : "!pt-0 caption"}>{f.problem ? sentence(f.problem) : f.note}</td></tr>
                       )}
                       {inside.has(f.file) && f.detail && (
                         <tr>

@@ -300,6 +300,7 @@ export const readTargetDictionary = (token: string, file: File, roles?: Record<s
 // Several target tables in one zip: one workbook per table, named after it, with a dictionary sheet and a data sheet.
 export type ZipFile = {
   file: string; table: string; columns: number; rows: number; kept: number; code_lists: number; replaces: boolean; problem: string;
+  note: string; // what is missing from a table that will be added: a CSV is the data alone
   detail?: { columns: { column: string; name: string; datatype: string; length: string; code: string }[]; codes: Record<string, string[]> }; // to look inside before adding
 };
 export type ZipRead = { roles: Record<string, string>; headings: string[]; files: ZipFile[]; sample_rows: number };
