@@ -1401,3 +1401,30 @@ Through the planner, six disguises, three seeds (right / wrong target / no-targe
   to matter. A dry run with groups written by hand for four tables gave the same direction. To be
   measured again on a real target with its own confirmed families.
 - A model trained without families behaves as before.
+
+### The Admin side, and the columns that fit no member (2026-10-07)
+
+- **Confirming.** Review > Settings > Lookalike columns: per target table, one family per line (a few
+  words, a colon, the columns). "Ask the model" fills it from `describe.families` where a language
+  model is set up; nothing is stored until Confirm. The server refuses a column the table does not
+  have, a date, a column named twice, a family of one. Kept in the `families` table and passed to
+  training: **used after the next retrain**. A table with no confirmed family behaves as before.
+- **Reported, no more:** a column held against a family, left without a place and fitting its member
+  below 0.9 is listed on the mapping page as one that may have no place in the target
+  (`plan["fits_none"]`). Measured on the two sets whose headers say nothing, three seeds, 502 columns
+  held against a family:
+
+  | | has no target | right |
+  |---|---|---|
+  | not placed, fit below 0.9 (reported) | 4 | 0 |
+  | placed, fit below 0.9 | 0 | 10 |
+  | placed, fit 0.9 or more | 4 | 484 |
+
+  So the report is right all four times, and is not made for a placed column: there a low fit was
+  right ten times of ten. It does not find the no-target columns that are placed: of the 10 on these
+  sets all are placed on their values, 6 with a confidence above 0.9, and neither the confidence nor
+  the fit tells them from the right ones. A column left over because every member was taken by a
+  better fit is not reported either: not measured.
+- Not verified: "Ask the model" through the page against the real model (locally there is none; the
+  endpoint is tested with a stand-in, the prompt was run on the VM by the bench workflow).
+

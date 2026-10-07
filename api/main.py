@@ -93,7 +93,7 @@ def _train():
         for into, part in zip((tables, datatypes, code_links, codes, mandatory, keys, names), folder(extra) or ()):
             into.update(part) if isinstance(into, dict) else into.extend(part)
     field_names, table_names = _target_names()
-    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, field_names, table_names)
+    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, field_names, table_names, db.families())
     # which training this is: when, and a mark of the glossary and the names it was trained with
     told = json.dumps([sorted(automap._glossary.items()), sorted(field_names.items()), sorted(table_names.items())])
     run = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{hashlib.sha256(told.encode()).hexdigest()[:8]}"
@@ -1606,6 +1606,61 @@ def add_rule_example(req: RuleExample):
 def delete_rule_example(example_id: int):
     db.delete_examples([example_id])
     return rule_examples()
+
+
+class Families(BaseModel):
+    groups: list[dict]  # [{"what": words, "columns": [column names of the table]}]
+
+
+@app.get("/api/v1/families", dependencies=[Depends(require_admin)])
+def families():
+    """The families of lookalike columns an admin confirmed, per target table; the planner uses them from the
+    next training on (planner.py), and whether the language model can be asked to propose them."""
+    return {"families": db.families(), "model": bool(describe.LLM_URL)}
+
+
+def _propose(state, mapper, table):
+    with _one_at_a_time:
+        try:
+            state["groups"] = describe.families(mapper, table)
+        except Exception as e:
+            state["problem"] = f"the model gave no answer: {e}"
+        finally:
+            state["done"] = True
+
+
+@app.post("/api/v1/families/{table}/propose", dependencies=[Depends(require_admin)])
+def propose_families(table: str):
+    """Start asking the language model which columns of the table could be taken for one another, from their
+    names and descriptions only; {"id"} to ask /describe/{id} for {"groups"}. Nothing is stored."""
+    if not describe.LLM_URL:
+        raise HTTPException(503, "the language model is not set up on this deployment (LIQ_LLM_URL)")
+    job_id, state = os.urandom(8).hex(), {"groups": [], "problem": "", "done": False}
+    _describing[job_id] = state
+    threading.Thread(target=_propose, args=(state, get_mapper(table), table), daemon=True).start()
+    return {"id": job_id}
+
+
+@app.put("/api/v1/families/{table}", dependencies=[Depends(require_admin)])
+def set_families(table: str, req: Families):
+    """Confirm the families of one table (none: the table has none). A column is in one family at most, a
+    family has two columns or more, and dates are left out: the dates of a table are one family already."""
+    mapper, seen, groups = get_mapper(table), set(), []
+    for g in req.groups:
+        columns = [c if c.startswith(f"{table}.") else f"{table}.{c}" for c in g.get("columns", [])]
+        for c in columns:
+            if c not in mapper.targets:
+                raise HTTPException(422, f"{table} has no column {c.split('.', 1)[1]}")
+            if mapper.profiles.get(c, {}).get("date", 0) >= 0.9:
+                raise HTTPException(422, f"{c.split('.', 1)[1]} is a date: the dates of a table are told apart already")
+            if c in seen:
+                raise HTTPException(422, f"{c.split('.', 1)[1]} is named twice: a column is in one family at most")
+            seen.add(c)
+        if len(columns) < 2:
+            raise HTTPException(422, "a family has two columns or more")
+        groups.append({"what": " ".join(str(g.get("what", "")).split())[:80], "columns": columns})
+    db.set_families(table, groups)
+    return families()
 
 
 @app.get("/api/v1/glossary", dependencies=[Depends(require_admin)])

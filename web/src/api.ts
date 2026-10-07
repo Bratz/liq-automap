@@ -27,6 +27,7 @@ export type Plan = {
   unfilled: string[];
   mandatory_unfilled: string[];
   unused: string[];
+  fits_none: string[]; // unused columns that look like one of a family of lookalike targets and fit none of them well
   ranking: Record<string, Ranked[]>; // per target: every source column, best first
   sources: { name: string; sample: string }[]; // the columns the table's rules can read
   rows: number; // how many rows of the file feed the table
@@ -262,6 +263,12 @@ export const deleteSourceSystems = (token: string, sourceSystems: string[]) =>
     "/source-systems/delete", json("POST", { source_systems: sourceSystems }, token));
 // Examples an admin gives the rule builder for a table: an instruction and the rule it should give
 export type RuleAnswer = { target: string; rule: string; sources: string[]; params: Params; then?: { rule: string; params: Params }[] };
+export type Family = { what: string; columns: string[] };
+export type Families = { families: Record<string, Family[]>; model: boolean };
+export const getFamilies = (token: string) => call<Families>("/families", { headers: auth(token) });
+export const setFamilies = (token: string, table: string, groups: Family[]) => call<Families>(`/families/${encodeURIComponent(table)}`, json("PUT", { groups }, token));
+export const proposeFamilies = (token: string, table: string) => call<{ id: string }>(`/families/${encodeURIComponent(table)}/propose`, { method: "POST", headers: auth(token) });
+export const getProposed = (id: string) => call<{ groups: Family[]; problem: string; done: boolean }>(`/describe/${id}`);
 export type RuleExamples = { examples: { id: number; table: string; instruction: string; answer: RuleAnswer }[]; max: number };
 export const getRuleExamples = (token: string) => call<RuleExamples>("/rule-examples", { headers: auth(token) });
 export const addRuleExample = (token: string, table: string, instruction: string, answer: RuleAnswer) =>

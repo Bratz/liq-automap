@@ -597,6 +597,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
 
   // ---- the action bar ----
   const blockers: { text: string; detail: string }[] = [];
+  const fitNone = [...loose].filter((c) => (states ?? []).some((s) => s.plan.fits_none?.includes(c)));
   if (loose.size > 0) blockers.push({ text: `${plural(loose.size, "column")} unused`, detail: `Neither used nor marked not migrated: ${[...loose].join(", ")}` });
   if (required.length > 0) blockers.push({ text: `${required.length} required not filled`, detail: required.join(", ") });
   if (conflicts.length > 0) blockers.push({ text: `rows disagree in ${conflicts.join(", ")}`, detail: "Rows with the same key differ. Change the mapping or correct the file." });
@@ -652,6 +653,12 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
                   Leave all {loose.size} out
                 </button>
               )}
+            </Alert>
+          )}
+          {fitNone.length > 0 && (
+            <Alert className="mb-4">
+              <strong>These may have no place in the target:</strong> {fitNone.join(", ")}. Each looks like one of several lookalike columns
+              and fits none of them well.
             </Alert>
           )}
           {states.some((s) => s.plan.names_unavailable) && (

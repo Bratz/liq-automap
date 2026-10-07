@@ -153,6 +153,13 @@ rule_examples = sa.Table(
     sa.Column("answer", sa.Text, nullable=False),  # JSON {"target", "rule", "sources", "params", "then"}
 )
 
+# Families of lookalike target columns an admin confirmed, per target table (planner.py); used from the next training.
+families_table = sa.Table(
+    "families", metadata,
+    sa.Column("table_name", sa.Text, primary_key=True),
+    sa.Column("groups", sa.Text, nullable=False),  # JSON [{"what": words, "columns": ["table.column", ...]}]
+)
+
 # An admin's changes to the glossary, on top of the repository's glossary.csv: a short form with its
 # full words, or with nothing, which takes a file entry out of use.
 glossary = sa.Table(
@@ -580,6 +587,19 @@ def add_example(table, instruction, answer):
 def delete_examples(ids):
     with get_engine().begin() as conn:
         return conn.execute(sa.delete(rule_examples).where(rule_examples.c.id.in_([int(i) for i in ids]))).rowcount
+
+
+def families():
+    """{table: [{"what", "columns"}]} as an admin confirmed them."""
+    with get_engine().connect() as conn:
+        return {t: json.loads(g) for t, g in conn.execute(sa.select(families_table)).tuples()}
+
+
+def set_families(table, groups):
+    with get_engine().begin() as conn:
+        conn.execute(sa.delete(families_table).where(families_table.c.table_name == table))
+        if groups:
+            conn.execute(sa.insert(families_table).values(table_name=table, groups=json.dumps(groups)))
 
 
 # ---- glossary ----------------------------------------------------------------------------

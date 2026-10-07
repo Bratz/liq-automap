@@ -99,6 +99,7 @@ def test_health_and_plan():
     # more source columns than the table has room for: the weakest is left over, and reported
     crowded = _plan(SRC.assign(status=LOAN.status)).json()
     assert crowded["unused"] == ["flag_cd"] and crowded["unfilled"] == []
+    assert _plan().json()["fits_none"] == []   # no families confirmed: nothing held against one
 
 
 def test_bad_uploads_are_refused():
@@ -1271,3 +1272,30 @@ def test_dates_under_names_that_say_nothing_are_told_apart_by_how_they_stand_in_
     assert len(alone) >= 4 and all(a["rule"] == "date" and a["params"]["format"] == "DD-Mon-YYYY" for a in alone)   # and still rewritten the target's way
     named = client.post("/api/v1/plan", files=_csv(src, "a.csv"), data={"table": T, "source_system": "SYS-ROWS"}).json()
     assert not [a for a in named["assignments"] if a["basis"] == main.planner.SPREAD_BASIS]                 # a name that says something is not overruled
+
+
+def test_an_admin_confirms_families_of_lookalike_columns_and_training_uses_them(monkeypatch):
+    import time
+    auth, url = _admin(monkeypatch), "/api/v1/families"
+    put = lambda groups, table="loan": client.put(f"{url}/{table}", json={"groups": groups}, headers=auth)
+    assert client.get(url).status_code == 401 and client.put(f"{url}/loan", json={"groups": []}).status_code == 401
+    assert client.post(f"{url}/loan/propose", headers=auth).status_code == 503                      # no language model set up
+    pair = {"what": " two  numbers ", "columns": ["principal_amount", "loan.all_in_rate"]}
+    assert put([pair], table="nope").status_code == 404
+    for bad in ([{"what": "x", "columns": ["principal_amount", "no_such"]}], [{"what": "x", "columns": ["principal_amount"]}], [pair, {"what": "again", "columns": ["all_in_rate", "loan_id"]}],
+                [{"what": "dates", "columns": ["start_date", "principal_amount"]}]):
+        assert put(bad).status_code == 422, bad
+    assert put([pair]).json() == {"families": {"loan": [{"what": "two numbers", "columns": ["loan.principal_amount", "loan.all_in_rate"]}]}, "model": False}
+    # the model proposes, from names only; nothing is stored until an admin confirms
+    monkeypatch.setattr(main.describe, "LLM_URL", "http://model")
+    monkeypatch.setattr(main.describe, "families", lambda mapper, table: [{"what": "ids", "columns": ["loan.loan_id", "loan.customer_id"]}])
+    job = client.post(f"{url}/loan/propose", headers=auth).json()["id"]
+    for _ in range(100):
+        got = client.get(f"/api/v1/describe/{job}").json()
+        if got["done"]:
+            break
+        time.sleep(0.05)
+    assert got["groups"][0]["columns"] == ["loan.loan_id", "loan.customer_id"] and client.get(url, headers=auth).json()["families"]["loan"][0]["what"] == "two numbers"
+    # used from the next training on
+    assert [sorted(f["shapes"]) for f in main._train()["loan"].families] == [["loan.all_in_rate", "loan.principal_amount"]]
+    assert put([]).json()["families"] == {} and main._train()["loan"].families == []

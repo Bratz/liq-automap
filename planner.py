@@ -337,7 +337,7 @@ def plan(mapper, src, log, source_system=""):
     targets, profiles = list(mapper.targets), getattr(mapper, "profiles", {})
     if src.empty:  # no row or no column feeds this table: nothing to suggest
         return {"assignments": [], "unfilled": targets, "mandatory_unfilled": list(getattr(mapper, "mandatory", [])),
-                "unused": list(src.columns), "ranking": {t: [] for t in targets}}
+                "unused": list(src.columns), "ranking": {t: [] for t in targets}, "fits_none": []}
     log = log[log.target.isin(targets)] if len(log) else log
     by_name = {_name(c): c for c in src.columns}
     raw, (src, styles) = src, read(src, profiles)
@@ -495,7 +495,7 @@ def plan(mapper, src, log, source_system=""):
     def choose(cols, mine, how, basis, floor):
         """Give the columns `cols` their places among the targets `mine`. how(assign): {column: (standing, things that say so)}."""
         if len(mine) < 2 or not cols or math.perm(max(len(cols), len(mine)), min(len(cols), len(mine))) > BESIDE_WAYS:
-            return
+            return {}
         held = {a["sources"][0]: a for a in out if a["rule"] == "copy" and a["sources"][0] in cols}
         best = (-1.0, {}, {})
         for way in ((zip(cols, ts) for ts in itertools.permutations(mine, len(cols))) if len(cols) <= len(mine) else (zip(xs, mine) for xs in itertools.permutations(cols, len(mine)))):
@@ -514,6 +514,7 @@ def plan(mapper, src, log, source_system=""):
         for c, t in chosen.items():
             if t not in filled:
                 add(t, "copy", [c], {}, *((score[(c, t)], _basis(pair[(c, t)])) if score[(c, t)] >= PLACE_FROM else (best[2][c][0], basis)))
+        return {c: best[2][c][0] for c in best[1] if best[2][c][1]}
 
     movable = lambda: {a["sources"][0]: a["target"] for a in out if a["rule"] == "copy" and a["basis"] in ("model", *automap.ONE_SIDED) and a["sources"][0] in unnamed}
     # dates: by which comes first in a row, how far apart they are, how often each is filled
@@ -527,6 +528,9 @@ def plan(mapper, src, log, source_system=""):
             source = beside(lie)
             choose(list(lie), mine, lambda assign: stands(assign, source, target), SPREAD_BASIS, SPREAD_FROM)
     # families an admin confirmed: by what the members are like, and how they stand to each other
+    stood = {}  # column: how well it fits the member of a family it was held against. One left without a place and
+    # fitting none from FAMILY_FROM is reported, no more: on the bench all four such columns had no target, while a
+    # column placed on its score below that line was right ten times of ten (ML_NOTES.md).
     for known in getattr(mapper, "families", []):
         now = movable()
         mine = [t for t in known["shapes"] if t not in filled or t in now.values()]
@@ -534,7 +538,7 @@ def plan(mapper, src, log, source_system=""):
         cols = [c for c in unnamed if (now.get(c) in mine) or (c not in used and among(c) >= PLACE_FROM)]
         source = family({c: src[c] for c in cols})
         cols = [c for c in cols if c in source["shapes"]]
-        choose(cols, mine, lambda assign: belongs(assign, source, known), FAMILY_BASIS, FAMILY_FROM)
+        stood.update(choose(cols, mine, lambda assign: belongs(assign, source, known), FAMILY_BASIS, FAMILY_FROM))
 
     # 5. reformat where the source writes the same thing differently
     coded = getattr(mapper, "code_of", {})
@@ -556,4 +560,5 @@ def plan(mapper, src, log, source_system=""):
                    for i, c in enumerate(sorted(src.columns, key=lambda c: -score[(c, t)]))] for t in targets}
     return {"assignments": out, "unfilled": [t for t in targets if t not in filled],
             "mandatory_unfilled": [t for t in getattr(mapper, "mandatory", []) if t not in filled],
-            "unused": [c for c in src.columns if c not in used], "ranking": ranking}
+            "unused": [c for c in src.columns if c not in used], "ranking": ranking,
+            "fits_none": [c for c, s in stood.items() if c not in used and s < FAMILY_FROM]}

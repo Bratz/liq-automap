@@ -1,12 +1,12 @@
 import { Download, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getRuleExamples, getTargets, keepDictionary,
+  addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getFamilies, getRuleExamples, getTargets, proposeFamilies, getProposed, setFamilies, keepDictionary,
   readDictionary, readTargetDictionary, setDemoTables, uploadTarget, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
 import type { Progress, ServiceStatus } from "./api";
-import type { Changes, Dictionary, DictionaryRead, DictionaryRow, DraftInfo, GlossaryEntry, TargetRead, Targets, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
+import type { Changes, Dictionary, Families, Family, DictionaryRead, DictionaryRow, DraftInfo, GlossaryEntry, TargetRead, Targets, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { LABEL as RULE_LABEL, describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
 
@@ -1034,6 +1034,75 @@ function Names({ names, busy, onSet, onImport, onRetrain }: {
   );
 }
 
+const short = (column: string) => column.split(".").slice(1).join(".");
+const written = (groups: Family[]) => groups.map((g) => `${g.what}: ${g.columns.map(short).join(", ")}`).join("\n");
+
+/** Per table: the columns that could be taken for one another, one family per line. The model proposes; an admin confirms. */
+function FamiliesPanel({ tables, found, busy, token, onSave }: { tables: TargetTable[]; found: Families; busy: boolean; token: string; onSave: (table: string, groups: Family[]) => void }) {
+  const [table, setTable] = useState(tables[0]?.table ?? "");
+  const [text, setText] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [problem, setProblem] = useState("");
+  useEffect(() => setText(written(found.families[table] ?? [])), [table, found]);
+  const ask = async () => {
+    setAsking(true);
+    setProblem("");
+    try {
+      const { id } = await proposeFamilies(token, table);
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const got = await getProposed(id);
+        if (!got.done) continue;
+        if (got.problem) setProblem(got.problem);
+        else setText(written(got.groups));
+        break;
+      }
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+    setAsking(false);
+  };
+  const groups = text.split("\n").filter((line) => line.trim()).map((line) => {
+    const at = line.lastIndexOf(":");
+    return { what: line.slice(0, Math.max(at, 0)).trim(), columns: line.slice(at + 1).split(",").map((c) => c.trim()).filter(Boolean) };
+  });
+  return (
+    <section className="card-base">
+      <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+        <h2 className="section-title">Lookalike columns</h2>
+        <Help label="About lookalike columns">
+          Columns of a target table that could be taken for one another: several amounts, several identifiers, several flags. Where a source
+          column's name says nothing, the proposal first decides that it is one of a family, then which, from what each member is like. One
+          family per line: a few words, a colon, the columns. Dates are left out. Used from the next training on.
+        </Help>
+        <span className="flex-1" />
+        <select className="control-sm w-auto" aria-label="Target table of the lookalike columns" value={table} onChange={(e) => setTable(e.target.value)}>
+          {tables.map((t) => (
+            <option key={t.table} value={t.table}>
+              {t.table} ({(found.families[t.table] ?? []).length})
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="flex flex-col gap-2 px-4 py-3">
+        <textarea className="control-sm min-h-[8rem] font-mono text-[0.8125rem]" aria-label={`Lookalike columns of ${table}, one family per line`}
+                  placeholder="amounts of money: AMT_A, AMT_B" value={text} onChange={(e) => setText(e.target.value)} />
+        <div className="flex flex-wrap items-center gap-1.5">
+          {found.model && (
+            <Button size="xs" variant="ghost" disabled={busy || asking || !table} onClick={() => void ask()}>
+              {asking ? "Asking the model…" : "Ask the model"}
+            </Button>
+          )}
+          <Button size="xs" disabled={busy || asking || !table || text === written(found.families[table] ?? [])} onClick={() => onSave(table, groups)}>
+            Confirm
+          </Button>
+          <span className="caption">{problem || "What the model proposes is from names and descriptions only: check it before confirming."}</span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /** Per table: the confidence from which an unchanged suggestion is approved on save. */
 function Thresholds({ tables, waiting, busy, onSet }: { tables: TargetTable[]; waiting: Mapping[]; busy: boolean; onSet: (table: string, value: number | null) => void }) {
   // of the suggestions now waiting for a table (saved unchanged, with a confidence), how many a level would have approved
@@ -1093,6 +1162,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [glossary, setGlossary] = useState<GlossaryEntry[]>([]);
   const [names, setNames] = useState<LogicalNames | null>(null);
   const [examples, setExamples] = useState<RuleExamples | null>(null);
+  const [families, setFamiliesFound] = useState<Families | null>(null);
   const [dictionaries, setDictionaries] = useState<Dictionary[]>([]);
   const [changes, setChanges] = useState<Changes | null>(null);
   const [targets, setTargets] = useState<Targets | null>(null);
@@ -1120,6 +1190,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     getGlossary(token).then(setGlossary).catch(fail);
     getNames(token).then(setNames).catch(fail);
     getRuleExamples(token).then(setExamples).catch(fail);
+    getFamilies(token).then(setFamiliesFound).catch(fail);
     getDictionaries(token).then(setDictionaries).catch(fail);
     getChanges(token).then(setChanges).catch(fail);
     getTargets(token).then(setTargets).catch(fail);
@@ -1463,6 +1534,20 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
             void act(async () => {
               setExamples(await deleteRuleExample(token, id));
               return "The example is removed.";
+            })
+          }
+        />
+      )}
+      {families && (
+        <FamiliesPanel
+          tables={tables}
+          found={families}
+          busy={busy}
+          token={token}
+          onSave={(table, groups) =>
+            void act(async () => {
+              setFamiliesFound(await setFamilies(token, table, groups));
+              return `The lookalike columns of ${table} are kept: retrain to use them.`;
             })
           }
         />
