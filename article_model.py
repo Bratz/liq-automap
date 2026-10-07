@@ -15,6 +15,7 @@ both were run through bench.py: see ML_NOTES.md for the figures.
                                                     (TARGET_DIR: one CSV per table, plus datatypes.csv)
   python article_model.py TARGET_DIR SRC.csv TABLE  suggestions for a real source file against one table
 """
+import shutil
 import sys
 from pathlib import Path
 
@@ -203,6 +204,10 @@ def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mand
 
 
 def save_tables(mappers, path):
+    """The models, one folder each; the folder of a table that is no longer trained goes, or load_tables would bring it back."""
+    for old in Path(path).glob(f"*/{META}"):
+        if old.parent.name not in mappers:
+            shutil.rmtree(old.parent)
     for t, m in mappers.items():
         m.save(Path(path) / t)
 

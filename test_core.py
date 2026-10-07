@@ -408,3 +408,13 @@ def test_lookalike_columns_are_told_apart_by_what_each_is_like():
     wrong = planner.belongs({"a": "EVEN", "b": "RARE", "c": "REF", "d": "ID"}, source, target)
     assert all(right[c][0] > wrong[c][0] for c in "abcd") and min(v[0] for v in right.values()) > 0.85   # other values, the same shapes
     assert planner.shape(S(["", " "])) is None and planner.shape_alike(target["shapes"]["RARE"], target["shapes"]["RARE"]) == 1.0
+
+
+def test_a_table_no_longer_trained_does_not_come_back_from_its_saved_model(tmp_path):
+    import article_model, automap
+    tables = {t: df for t, df in automap.synthetic().items() if t in ("fee", "covenant")}
+    mappers = article_model.fit_tables(tables, automap.SYNTHETIC_DATATYPES)
+    article_model.save_tables(mappers, tmp_path)
+    assert sorted(article_model.load_tables(tmp_path)) == ["covenant", "fee"]
+    article_model.save_tables({"fee": mappers["fee"]}, tmp_path)   # a training without the other table
+    assert sorted(article_model.load_tables(tmp_path)) == ["fee"]
