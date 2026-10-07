@@ -141,6 +141,9 @@ def stands(assign, source, target):
 # what the members are like apart from what their values say, and by how they stand to each other in a row.
 FAMILY_BASIS = "lookalike columns"  # basis of a placement chosen among a family on that alone: never approved automatically
 SHARES = 10                         # the shares of this many of a column's commonest values are kept
+# A column is given a member on the family's evidence alone from this fit. Measured (ML_NOTES.md): of 24 such
+# placements every right one fitted above 0.9, and the four given to a column that has no target fitted 0.60 to 0.83.
+FAMILY_FROM = 0.9
 
 
 def shape(series):
@@ -489,7 +492,7 @@ def plan(mapper, src, log, source_system=""):
     # one where the score and what is known of the members together are most is kept.
     unnamed = [c for c in rest if max(pair[(c, t)]["name"] for t in targets) < automap.HEADER_SUPPORTS]
 
-    def choose(cols, mine, how, basis):
+    def choose(cols, mine, how, basis, floor):
         """Give the columns `cols` their places among the targets `mine`. how(assign): {column: (standing, things that say so)}."""
         if len(mine) < 2 or not cols or math.perm(max(len(cols), len(mine)), min(len(cols), len(mine))) > BESIDE_WAYS:
             return
@@ -502,7 +505,7 @@ def plan(mapper, src, log, source_system=""):
                 total = sum(score[x] + said[x[0]][0] for x in assign.items())
                 if total > best[0]:
                     best = (total, assign, said)
-        chosen = {c: t for c, t in best[1].items() if score[(c, t)] >= PLACE_FROM or (best[2][c][1] and best[2][c][0] >= SPREAD_FROM)}
+        chosen = {c: t for c, t in best[1].items() if score[(c, t)] >= PLACE_FROM or (best[2][c][1] and best[2][c][0] >= floor)}
         for c, was in held.items():
             if chosen.get(c) != was["target"]:
                 out.remove(was)
@@ -522,7 +525,7 @@ def plan(mapper, src, log, source_system=""):
         lie = {c: m for c, m in lie.items() if m is not None and now.get(c, mine[0]) in mine}
         if len(lie) > 1:  # a date column on its own keeps the place it had
             source = beside(lie)
-            choose(list(lie), mine, lambda assign: stands(assign, source, target), SPREAD_BASIS)
+            choose(list(lie), mine, lambda assign: stands(assign, source, target), SPREAD_BASIS, SPREAD_FROM)
     # families an admin confirmed: by what the members are like, and how they stand to each other
     for known in getattr(mapper, "families", []):
         now = movable()
@@ -531,7 +534,7 @@ def plan(mapper, src, log, source_system=""):
         cols = [c for c in unnamed if (now.get(c) in mine) or (c not in used and among(c) >= PLACE_FROM)]
         source = family({c: src[c] for c in cols})
         cols = [c for c in cols if c in source["shapes"]]
-        choose(cols, mine, lambda assign: belongs(assign, source, known), FAMILY_BASIS)
+        choose(cols, mine, lambda assign: belongs(assign, source, known), FAMILY_BASIS, FAMILY_FROM)
 
     # 5. reformat where the source writes the same thing differently
     coded = getattr(mapper, "code_of", {})

@@ -1,0 +1,298 @@
+{
+ "customer": [
+  {
+   "what": "Identifiers",
+   "columns": [
+    "customer.customer_id",
+    "customer.tax_id",
+    "customer.lei",
+    "customer.country_code"
+   ]
+  },
+  {
+   "what": "Names and Addresses",
+   "columns": [
+    "customer.legal_name",
+    "customer.contact_email",
+    "customer.contact_phone"
+   ]
+  },
+  {
+   "what": "Codes and Flags",
+   "columns": [
+    "customer.customer_type",
+    "customer.industry_code",
+    "customer.risk_rating",
+    "customer.kyc_status",
+    "customer.active_flag"
+   ]
+  }
+ ],
+ "facility": [
+  {
+   "what": "Identifiers",
+   "columns": [
+    "facility.facility_id",
+    "facility.customer_id",
+    "facility.agent_bank"
+   ]
+  },
+  {
+   "what": "Facility details",
+   "columns": [
+    "facility.facility_type",
+    "facility.facility_name",
+    "facility.purpose_code"
+   ]
+  },
+  {
+   "what": "Currency and amounts",
+   "columns": [
+    "facility.commitment_amount",
+    "facility.utilized_amount",
+    "facility.available_amount"
+   ]
+  },
+  {
+   "what": "Financial details",
+   "columns": [
+    "facility.margin_bps",
+    "facility.commitment_fee_bps"
+   ]
+  },
+  {
+   "what": "Flags and status",
+   "columns": [
+    "facility.syndicated_flag",
+    "facility.status"
+   ]
+  }
+ ],
+ "loan": [
+  {
+   "what": "Loan identifiers",
+   "columns": [
+    "loan.loan_id",
+    "loan.facility_id"
+   ]
+  },
+  {
+   "what": "Customer identifiers",
+   "columns": [
+    "loan.customer_id",
+    "loan.booking_branch"
+   ]
+  },
+  {
+   "what": "Monetary values",
+   "columns": [
+    "loan.principal_amount",
+    "loan.outstanding_amount"
+   ]
+  },
+  {
+   "what": "Rate and interest details",
+   "columns": [
+    "loan.rate_type",
+    "loan.base_rate_code",
+    "loan.spread_bps",
+    "loan.interest_basis"
+   ]
+  },
+  {
+   "what": "Repayment details",
+   "columns": [
+    "loan.repayment_frequency",
+    "loan.status"
+   ]
+  }
+ ],
+ "payment": [
+  {
+   "what": "Identifiers",
+   "columns": [
+    "payment.payment_id",
+    "payment.loan_id"
+   ]
+  },
+  {
+   "what": "Codes",
+   "columns": [
+    "payment.currency",
+    "payment.payment_type",
+    "payment.method",
+    "payment.status"
+   ]
+  }
+ ],
+ "rate_fixing": [
+  {
+   "what": "Identifiers",
+   "columns": [
+    "rate_fixing.fixing_id",
+    "rate_fixing.loan_id"
+   ]
+  },
+  {
+   "what": "Codes",
+   "columns": [
+    "rate_fixing.base_rate_code",
+    "rate_fixing.tenor"
+   ]
+  },
+  {
+   "what": "Amounts",
+   "columns": [
+    "rate_fixing.base_rate",
+    "rate_fixing.spread_bps",
+    "rate_fixing.all_in_rate",
+    "rate_fixing.day_count"
+   ]
+  }
+ ],
+ "collateral": [
+  {
+   "what": "Identifiers",
+   "columns": [
+    "collateral.collateral_id",
+    "collateral.facility_id"
+   ]
+  },
+  {
+   "what": "Codes",
+   "columns": [
+    "collateral.collateral_type",
+    "collateral.currency",
+    "collateral.insured_flag",
+    "collateral.location_country"
+   ]
+  },
+  {
+   "what": "Amounts",
+   "columns": [
+    "collateral.market_value",
+    "collateral.haircut_pct"
+   ]
+  }
+ ],
+ "fee": [
+  {
+   "what": "Identifiers",
+   "columns": [
+    "fee.fee_id",
+    "fee.facility_id"
+   ]
+  },
+  {
+   "what": "Flags",
+   "columns": [
+    "fee.paid_flag",
+    "fee.fee_type"
+   ]
+  }
+ ],
+ "covenant": [
+  {
+   "what": "Identifiers",
+   "columns": [
+    "covenant.covenant_id",
+    "covenant.facility_id"
+   ]
+  },
+  {
+   "what": "Codes",
+   "columns": [
+    "covenant.covenant_type",
+    "covenant.test_frequency",
+    "covenant.compliance_status"
+   ]
+  },
+  {
+   "what": "Values",
+   "columns": [
+    "covenant.threshold_value",
+    "covenant.actual_value"
+   ]
+  }
+ ],
+ "participation": [
+  {
+   "what": "Financial details",
+   "columns": [
+    "participation.share_pct",
+    "participation.commitment_amount"
+   ]
+  }
+ ],
+ "contact": [
+  {
+   "what": "Identifiers",
+   "columns": [
+    "contact.contact_id",
+    "contact.customer_id"
+   ]
+  },
+  {
+   "what": "Names",
+   "columns": [
+    "contact.first_name",
+    "contact.middle_name",
+    "contact.last_name"
+   ]
+  },
+  {
+   "what": "Contact Information",
+   "columns": [
+    "contact.job_title",
+    "contact.email",
+    "contact.phone"
+   ]
+  }
+ ],
+ "gl_entry": [
+  {
+   "what": "Identifiers",
+   "columns": [
+    "gl_entry.entry_id",
+    "gl_entry.loan_id",
+    "gl_entry.gl_account",
+    "gl_entry.batch_id"
+   ]
+  },
+  {
+   "what": "Flags",
+   "columns": [
+    "gl_entry.debit_credit",
+    "gl_entry.entry_type"
+   ]
+  }
+ ],
+ "IDS_GBP_BP_DOCUMNT": [
+  {
+   "what": "Identifiers",
+   "columns": [
+    "IDS_GBP_BP_DOCUMNT.OLD_BP_NUM",
+    "IDS_GBP_BP_DOCUMNT.OLD_ACNT_NO",
+    "IDS_GBP_BP_DOCUMNT.OLD_REF_ACNT_NO",
+    "IDS_GBP_BP_DOCUMNT.OLD_INSTRMNT_ID",
+    "IDS_GBP_BP_DOCUMNT.OLD_BP_NUM_REF"
+   ]
+  },
+  {
+   "what": "Document Details",
+   "columns": [
+    "IDS_GBP_BP_DOCUMNT.DOC_PRPS",
+    "IDS_GBP_BP_DOCUMNT.DOC_CODE",
+    "IDS_GBP_BP_DOCUMNT.DOC_STAT",
+    "IDS_GBP_BP_DOCUMNT.DCMNT_LVL_TYPE"
+   ]
+  },
+  {
+   "what": "Operational Details",
+   "columns": [
+    "IDS_GBP_BP_DOCUMNT.ROW_ID",
+    "IDS_GBP_BP_DOCUMNT.OU_ID"
+   ]
+  }
+ ]
+}

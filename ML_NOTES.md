@@ -1352,3 +1352,52 @@ PyTorch, early stopping on a tenth of the values; 3 to 27 seconds a table.
 - What it says about where the errors come from: with a reader that is measurably better on single
   values, the 64 missed columns stay about 64. They are short codes, flags and bare numbers
   ("Where it goes wrong now"), and need something from outside the column.
+
+### The family step: built, measured, kept (2026-10-07)
+After LLMatch's Rollup and Drilldown (arXiv 2507.10897): first decide that a column is one of a set of
+lookalike target columns, then which. The sets ("families") are proposed by the language model on the
+VM from names, datatypes, logical names and code lists (`describe.families`, no data shown to it) and
+checked by a person; the dates of a table stay one family by kind. For a source column whose name
+says nothing, the share of its values that look like *some* member says it belongs; every way of
+giving such columns the family's members is tried, and the one where the score and the fit together
+are most is kept (`planner.family`, `belongs`, step 4c of `plan`). The fit of a column to a member:
+how alike they are in shape (how often filled, different values for the number filled, the shares of
+the commonest values, the usual length), for numbers how they stand to each other in a row (order
+and gap, as for dates), and how much of one column's values another has (a reference against the
+identifier it refers to). A placement on this alone has the basis "lookalike columns": shown as to
+check, never approved automatically.
+
+**The groups.** The model proposed 41 groups over 115 columns of the 12 tables. It groups by topic
+more than by likeness ("Currency and amounts", "Names and Addresses"). Nine corrections were made
+(`currency` out of the amount groups, `all_in_rate` out of the loan amounts, the BaNCS "Document
+Details" cut to its four coded columns, and five groups dissolved): 35 groups over 97 columns,
+`bench/families.json`. Other doubtful groups were left as proposed.
+
+Through the planner, six disguises, three seeds (right / wrong target / no-target placed of 270):
+
+| | Without families | With, floor 0.5 | With, floor 0.9 (kept) |
+|---|---|---|---|
+| headers that say nothing (414) | 388 / 4 / 8 | 405 / 0 / 6 | 405 / 0 / 5 |
+| numbered (414) | 388 / 4 / 8 | 405 / 0 / 6 | 405 / 0 / 5 |
+| the four sets with usable headers | as before | unchanged | unchanged |
+| all (2,484) | 2,420 / 10 / 24 | 2,454 / 2 / 20 | 2,454 / 2 / 18 |
+| by seed, right of 828 | 807, 803, 810 | 825, 809, 820 | 825, 809, 820 |
+| System A file, cryptic headers (17) | 16, 1 no-target placed | 16, 3 placed | 16, 1 placed |
+| System A file, own headers; facility file | 16; 12 | unchanged | unchanged |
+
+- **34 more right, 8 fewer on a wrong target, 6 fewer no-target columns placed**; 36 columns became
+  right and 2 no longer are (both in the facility table). By table: BaNCS +20, customer +10, loan +4,
+  gl_entry +2, facility -2.
+- Two groups place columns on the family's evidence alone, the BaNCS identifiers and the customer's
+  codes and flags; the rest of the gain is columns already placed moved to the right member (the two
+  loan amounts, the BaNCS coded columns). The doubtful topical groups left in caused no wrong
+  placement: light checking seems enough.
+- **The floor.** With the date step's 0.5, four columns that have no target were given an identifier
+  (`PARTY_ID`, `LEVEL_REFERENCE` on the System A file; two on the simulated sets). Every right
+  placement on family evidence alone fitted above 0.9 (20 of them); those four fitted 0.60 to 0.83.
+  `FAMILY_FROM = 0.9`. Chosen after seeing these 24: a wide gap, little data.
+- Seed 1 places two more no-target columns than before (13 against 11); the other seeds fewer or the same.
+- What this rests on: simulated sources, and the groups for the tables that were failing were known
+  to matter. A dry run with groups written by hand for four tables gave the same direction. To be
+  measured again on a real target with its own confirmed families.
+- A model trained without families behaves as before.
