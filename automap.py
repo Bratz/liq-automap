@@ -205,7 +205,11 @@ ROLES = {
     "length": ["length", "size", "data length"],
     "refers": ["refers", "references", "foreign key"],
 }
-TARGET_ROLES = {**{r: n for r, n in ROLES.items() if r != "refers"}, "code": ["code list", "code name", "codes", "domain"]}  # of a target table's dictionary
+# of a target table's dictionary: the code list a column takes its values from in place of what it refers to,
+# and what a target dictionary also gives: a long description, and the values the column may take
+TARGET_ROLES = {**{r: n for r, n in ROLES.items() if r != "refers"}, "name": [*ROLES["name"], "short description"],
+                "code": ["code list", "code name", "codes", "domain", "code value domain"], "long": ["long description", "definition"],
+                "allowed": ["code value number", "allowed values", "code values"]}
 ROLE_FROM = 0.4  # a heading this alike to one of a role's names is proposed for it: a person confirms it before anything is kept
 _NO = {"", "n", "no", "optional", "false", "0", "-", "null", "nan"}
 
@@ -250,8 +254,16 @@ def dictionary_rows(d, roles):
     out = pd.DataFrame({"column": get("column"), "name": get("name"), "key": yes(get("key")), "mandatory": yes(get("mandatory")),
                         "datatype": inline[0].fillna(datatype).str.strip(), "length": length, "refers": get("refers")})
     if "code" in roles:  # a target's dictionary: the code list a column takes its values from, and no links
-        out = out.drop(columns="refers").assign(code=get("code"))
+        out = out.drop(columns="refers").assign(code=get("code"), long=get("long"), allowed=get("allowed"))
     return out[out["column"] != ""].to_dict("records")
+
+
+def allowed_values(text):
+    """[(value, what it means or "")] from the values a column may take, written in one cell:
+    "1=Active; 2=Dormant" or "A, B, C". Parts are divided by ; | or a new line, else by commas."""
+    parts = re.split(r"[;|\n]", text) if re.search(r"[;|\n]", text) else text.split(",")
+    pairs = [[x.strip() for x in re.split(r"[=:]", part, maxsplit=1)] for part in parts if part.strip()]
+    return list(dict.fromkeys((p[0], p[1] if len(p) > 1 else "") for p in pairs if p[0]))
 
 
 def load_table_names(target_dir):

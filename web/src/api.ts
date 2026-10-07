@@ -297,6 +297,19 @@ export const readTargetDictionary = (token: string, file: File, roles?: Record<s
   if (sheet) body.append("sheet", sheet);
   return call<TargetRead>("/targets/read", { method: "POST", body, headers: auth(token) });
 };
+// Several target tables in one zip: one workbook per table, named after it, with a dictionary sheet and a data sheet.
+export type ZipFile = { file: string; table: string; columns: number; rows: number; kept: number; code_lists: number; replaces: boolean; problem: string };
+export type ZipRead = { roles: Record<string, string>; headings: string[]; files: ZipFile[]; sample_rows: number };
+const zipBody = (file: File, roles?: Record<string, string>) => {
+  const body = new FormData();
+  body.append("file", file);
+  if (roles) body.append("roles", JSON.stringify(roles));
+  return body;
+};
+export const readTargetZip = (token: string, file: File, roles?: Record<string, string>) =>
+  call<ZipRead>("/targets/zip/read", { method: "POST", body: zipBody(file, roles), headers: auth(token) });
+export const uploadTargetZip = (token: string, file: File, roles: Record<string, string>) =>
+  call<Targets & { added: string[]; left_out: { file: string; problem: string }[] }>("/targets/zip", { method: "POST", body: zipBody(file, roles), headers: auth(token) });
 export const uploadTarget = (token: string, t: { table: string; name: string; rows: TargetRow[]; data: File; codes: File | null; spec: string }) => {
   const body = new FormData();
   body.append("table", t.table);

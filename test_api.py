@@ -1136,7 +1136,7 @@ def test_a_target_table_is_added_on_the_page(monkeypatch):
     # its dictionary as it came, read like a source dictionary, with the code list a column takes its values from
     sheet = "Field,Meaning,Type,Size,Required,PK,Code list\nINV_ID,Invoice id,VARCHAR2,12,Y,Y,\nINV_DT,Invoice date,DATE,,Y,,\nAMT,Amount,NUMBER,12,,,\nSTAT,Invoice status,NUMBER,1,,,d_InvStat\n"
     read = client.post("/api/v1/targets/read", files={"file": ("d.csv", sheet.encode(), "text/csv")}, data={"roles": json.dumps({"column": "Field", "name": "Meaning", "datatype": "Type", "length": "Size", "mandatory": "Required", "key": "PK"})}, headers=auth).json()
-    assert read["roles"]["code"] == "Code list" and read["rows"][3] == {"column": "STAT", "name": "Invoice status", "key": "", "mandatory": "", "datatype": "NUMBER", "length": "1", "code": "d_InvStat"}
+    assert read["roles"]["code"] == "Code list" and read["rows"][3] == {"column": "STAT", "name": "Invoice status", "key": "", "mandatory": "", "datatype": "NUMBER", "length": "1", "code": "d_InvStat", "long": "", "allowed": ""}
     data = pd.DataFrame({"INV_ID": [f"INV-{i:06d}" for i in range(40)], "INV_DT": [f"2024-{1 + i % 12:02d}-{1 + i % 27:02d}" for i in range(40)],
                          "AMT": [str(1000 + 37 * i) for i in range(40)], "STAT": [str(1 + i % 2) for i in range(40)]})
     lists = "code_name,code_value,description\nd_InvStat,1,Open\nd_InvStat,2,Paid\n"
@@ -1305,3 +1305,38 @@ def test_an_admin_confirms_families_of_lookalike_columns_and_training_uses_them(
     assert put([]).json()["families"] == {} and "lookalike columns changed" in waiting()
     main._mappers = main._train()
     assert main.get_mapper("loan").families == [] and "lookalike columns changed" not in waiting()
+
+
+def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
+    auth, raw = _admin(monkeypatch), open("samples/bulk/fictitious_target_tables.zip", "rb").read()
+    send = lambda path, **data: client.post(f"/api/v1/targets/zip{path}", files={"file": ("tables.zip", raw, "application/zip")}, data=data, headers=auth)
+    assert client.post("/api/v1/targets/zip/read", files={"file": ("t.zip", raw)}).status_code == 401
+    assert client.post("/api/v1/targets/zip/read", files={"file": ("t.zip", b"not a zip")}, headers=auth).status_code == 400
+    read = send("/read").json()
+    # the headings are proposed once, from under the title line of the dictionary sheet
+    assert read["roles"] == {"column": "Column Name", "name": "Short Description", "key": "Primary Key", "mandatory": "Mandatory", "datatype": "Data Type", "length": "Length",
+                             "code": "Code Value Domain", "long": "Long Description", "allowed": "Code Value Number"}
+    files = {f["file"]: f for f in read["files"]}
+    assert files["ACCOUNT_MASTER.xlsx"] == {"file": "ACCOUNT_MASTER.xlsx", "table": "ACCOUNT_MASTER", "columns": 10, "rows": 1500, "kept": 1000, "code_lists": 4, "replaces": False, "problem": ""}
+    assert files["BRANCH_REF.xlsx"]["kept"] == 40 and files["READ_ME.txt"]["problem"] == "not an Excel workbook (.xlsx)"
+    assert "not in the data: VALUE_DT, NARRATIVE" in files["LOAN_SCHEDULE.xlsx"]["problem"]
+    assert "ACCOUNT_MASTER" not in {t["table"] for t in client.get("/api/v1/targets", headers=auth).json()["tables"]}   # reading keeps nothing
+    # a heading the admin points elsewhere is applied to every file
+    wrong = send("/read", roles=json.dumps({"column": "Short Description"})).json()
+    assert wrong["roles"]["column"] == "Short Description" and all("the data and the dictionary must have the same columns" in f["problem"] for f in wrong["files"] if f["file"] != "READ_ME.txt")
+    assert "none has the heading No Such" in send("/read", roles=json.dumps({"column": "No Such"})).json()["files"][0]["problem"]
+    kept = send("", roles=json.dumps(read["roles"])).json()
+    assert kept["added"] == ["ACCOUNT_MASTER", "BRANCH_REF", "CARD_DETAILS", "CUSTOMER_PROFILE", "TXN_LEDGER"] and [f["file"] for f in kept["left_out"]] == ["LOAN_SCHEDULE.xlsx", "READ_ME.txt"]
+    assert {t["table"]: t["waiting"] for t in kept["tables"] if t["origin"] == "uploaded"} == dict.fromkeys(kept["added"], "added")
+    stored = main.db.targets()["ACCOUNT_MASTER"]
+    d = pd.read_csv(io.StringIO(stored["dictionary"]), dtype=str).fillna("").set_index("column")
+    assert d.loc["ACCT_STAT", ["datatype", "code_name", "mandatory", "name", "long"]].tolist() == ["CHAR(1)", "d_AccountStatus", "Y", "Account status", "Where the account stands in its life."]
+    assert d.loc["ACCT_ID", "key"] == "Y" and len(pd.read_csv(io.StringIO(stored["data"]))) == 1000
+    codes = pd.read_csv(io.StringIO(stored["codes"]), dtype=str).fillna("")
+    assert codes[codes.code_name == "d_AccountStatus"][["code_value", "description"]].values.tolist() == [["1", "Active"], ["2", "Dormant"], ["9", "Closed"]]   # values with meanings
+    assert codes[codes.code_name == "d_Currency"].code_value.tolist() == ["GBP", "EUR", "USD"]                                                                 # values only
+    # the same zip again replaces them; training takes them in
+    assert all(f["replaces"] for f in send("/read").json()["files"] if not f["problem"])
+    assert {"ACCOUNT_MASTER", "TXN_LEDGER"} <= set(main._train())
+    for t in kept["added"]:
+        assert client.delete(f"/api/v1/targets/{t}", headers=auth).status_code == 200

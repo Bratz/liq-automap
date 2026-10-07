@@ -1497,34 +1497,118 @@ def upload_target(data: UploadFile, table: str = Form(...), rows: str = Form(...
         said = pd.DataFrame(TypeAdapter(list[dict[str, str]]).validate_json(rows), dtype=str).fillna("")
     except ValidationError:
         raise HTTPException(422, "rows is not valid")
-    if "column" not in said or said.empty or said["column"].str.strip().eq("").any() or said["column"].duplicated().any():
-        raise HTTPException(422, "the dictionary must name each column of the table once")
     frame, _ = _read_csv(data)
-    missing, extra = [c for c in said["column"] if c not in frame.columns], [c for c in frame.columns if c not in set(said["column"])]
-    if missing or extra:
-        raise HTTPException(422, "the data and the dictionary must have the same columns"
-                                 + (f"; not in the data: {', '.join(missing[:6])}" if missing else "") + (f"; not in the dictionary: {', '.join(extra[:6])}" if extra else ""))
-    get = lambda c: said[c].str.strip() if c in said else pd.Series("", index=said.index)
-    typed = [f"{t}({n})" if t and n else t or "VARCHAR(4000)" for t, n in zip(get("datatype"), get("length"))]  # a column of no declared type is text
-    dictionary = pd.DataFrame({"table": table, "column": said["column"], "datatype": typed, "code_name": get("code"), "mandatory": get("mandatory"),
-                               "key": get("key"), "name": get("name")})
-    listed = ""
+    listed = None
     if codes is not None:
         raw = codes.file.read(MAX_UPLOAD + 1)
         try:
-            c = pd.read_csv(io.BytesIO(raw), dtype=str).fillna("")
+            listed = pd.read_csv(io.BytesIO(raw), dtype=str).fillna("")
         except Exception:
             raise HTTPException(400, "could not read the code lists as CSV")
-        if len(raw) > MAX_UPLOAD or not {"code_name", "code_value", "description"} <= set(c.columns):
+        if len(raw) > MAX_UPLOAD or not {"code_name", "code_value", "description"} <= set(listed.columns):
             raise HTTPException(422, "the code lists need the columns code_name, code_value and description")
-        listed = c[["code_name", "code_value", "description"]].to_csv(index=False)
-    used = set(dictionary.code_name) - {""}
-    have = set(pd.read_csv(io.StringIO(listed), dtype=str).code_name) if listed else set()
-    if used - have:
-        raise HTTPException(422, f"no values given for the code lists the dictionary names: {', '.join(sorted(used - have)[:6])}")
-    db.set_target(table, {"name": name.strip(), "data": frame[list(said["column"])].to_csv(index=False), "dictionary": dictionary.to_csv(index=False),
-                          "codes": listed, "spec": spec.strip()[:describe.SPEC_CHARS]})
+    try:
+        db.set_target(table, _target(table, name, said, frame, listed, spec))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
     return _targets()
+
+
+def _target(table, name, said, frame, codes, spec=""):
+    """What is kept of an uploaded target table (db.set_target), from its dictionary in the kept form, its data
+    and its code lists (code_name, code_value, description; or None). ValueError says what does not fit."""
+    if "column" not in said or said.empty or said["column"].str.strip().eq("").any() or said["column"].duplicated().any():
+        raise ValueError("the dictionary must name each column of the table once")
+    missing, extra = [c for c in said["column"] if c not in frame.columns], [c for c in frame.columns if c not in set(said["column"])]
+    if missing or extra:
+        raise ValueError("the data and the dictionary must have the same columns"
+                         + (f"; not in the data: {', '.join(missing[:6])}" if missing else "") + (f"; not in the dictionary: {', '.join(extra[:6])}" if extra else ""))
+    get = lambda c: said[c].str.strip() if c in said else pd.Series("", index=said.index)
+    typed = [f"{t}({n})" if t and n else t or "VARCHAR(4000)" for t, n in zip(get("datatype"), get("length"))]  # a column of no declared type is text
+    dictionary = pd.DataFrame({"table": table, "column": said["column"], "datatype": typed, "code_name": get("code"), "mandatory": get("mandatory"),
+                               "key": get("key"), "name": get("name"), "long": get("long")})  # long: kept, not used in any score yet
+    used = set(dictionary.code_name) - {""}
+    if used - (set(codes.code_name) if codes is not None else set()):
+        raise ValueError(f"no values given for the code lists the dictionary names: {', '.join(sorted(used - (set(codes.code_name) if codes is not None else set()))[:6])}")
+    return {"name": name.strip(), "data": frame[list(said["column"])].to_csv(index=False), "dictionary": dictionary.to_csv(index=False),
+            "codes": codes[["code_name", "code_value", "description"]].to_csv(index=False) if codes is not None and len(codes) else "", "spec": spec.strip()[:describe.SPEC_CHARS]}
+
+
+MAX_ZIP_FILES, SAMPLE_ROWS = 60, 1000  # a zip holds at most this many files; of a table's data this many rows are kept
+
+
+def _zip_tables(file, roles):
+    """A zip of workbooks, one per target table, read: ({role: heading} as proposed or as given, every heading
+    met, one row per file). A file is named after its table. One of its sheets is the dictionary: the one
+    where most roles find a heading; another holds the data under the dictionary's column names. A code list
+    is made of the values a column may take, under the name its row gives. roles: the admin's, applied to
+    every file. A file that does not fit says why in "problem" and has no "keep"."""
+    raw = file.file.read(8 * MAX_UPLOAD + 1)
+    try:
+        z = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile:
+        raise HTTPException(400, "could not read the file: it must be a zip of Excel workbooks")
+    members = [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename and not Path(i.filename).name.startswith((".", "~$"))]
+    if len(raw) > 8 * MAX_UPLOAD or len(members) > MAX_ZIP_FILES or sum(i.file_size for i in members) > 16 * MAX_UPLOAD:  # sizes as the zip declares them: nothing is unpacked before this
+        raise HTTPException(413, f"the zip is too large: at most {MAX_ZIP_FILES} files and {8 * MAX_UPLOAD // 2**20} MB")
+    given, proposed, headings, out, existing = _said(roles) if roles.strip() else {}, {}, [], [], db.targets()
+    for i in sorted(members, key=lambda i: i.filename):
+        name = Path(i.filename).name
+        table = re.sub(r"\W+", "_", Path(name).stem).strip("_")
+        row = {"file": name, "table": table, "columns": 0, "rows": 0, "kept": 0, "code_lists": 0, "replaces": table in existing, "problem": ""}
+        out.append(row)
+        try:
+            if not name.lower().endswith(".xlsx"):
+                raise ValueError("not an Excel workbook (.xlsx)")
+            if _origin(table) != "uploaded" and table in get_mappers():
+                raise ValueError(f"{table} is already a target table from the {_origin(table)}")
+            try:
+                sheets = {s: automap.dictionary_table(t) for s, t in pd.read_excel(io.BytesIO(z.read(i)), sheet_name=None, header=None, dtype=str).items()}
+            except Exception:
+                raise ValueError("could not be read as an Excel workbook")
+            found = {s: {**automap.dictionary_roles(d, automap.TARGET_ROLES), **{r: h for r, h in given.items() if r in automap.TARGET_ROLES and (h in d.columns or h == "")}}
+                     for s, d in sheets.items() if not d.empty}
+            found = {s: r for s, r in found.items() if r["column"] and (not given.get("column") or r["column"] == given["column"])}
+            if not found:
+                raise ValueError("no sheet is a dictionary" + (f": none has the heading {given['column']}" if given.get("column") else ": none has a heading that names each column once"))
+            at = max(found, key=lambda s: sum(bool(h) for h in found[s].values()))
+            headings += [h for h in sheets[at].columns if h not in headings]
+            proposed = proposed or found[at]
+            said = pd.DataFrame(automap.dictionary_rows(sheets[at], found[at]), dtype=str).fillna("")
+            row["columns"] = len(said)
+            others = {s: d for s, d in sheets.items() if s != at and not d.empty}
+            if not others:
+                raise ValueError("no sheet holds the data")
+            data = max(others.values(), key=lambda d: len(set(said["column"]) & set(d.columns)))
+            row["rows"], row["kept"] = len(data), min(len(data), SAMPLE_ROWS)
+            codes = pd.DataFrame([(c, v, means) for c, text in zip(said["code"], said["allowed"]) if c for v, means in automap.allowed_values(text)],
+                                 columns=["code_name", "code_value", "description"]).drop_duplicates(["code_name", "code_value"])
+            row["code_lists"] = codes.code_name.nunique()
+            row["keep"] = _target(table, "", said, data.sample(row["kept"], random_state=0).sort_index(), codes)
+        except ValueError as e:
+            row["problem"] = str(e)
+    return given or proposed, headings, out
+
+
+@app.post("/api/v1/targets/zip/read", dependencies=[Depends(require_admin)])
+def read_target_zip(file: UploadFile, roles: str = Form("")):
+    """Several target tables in one zip, read for the admin to confirm: which heading is which (once, for every
+    file), and per file its table, what was found, and what does not fit. Nothing is kept."""
+    chosen, headings, files = _zip_tables(file, roles)
+    return {"roles": {r: chosen.get(r, "") for r in automap.TARGET_ROLES}, "headings": headings, "files": [{k: v for k, v in f.items() if k != "keep"} for f in files],
+            "sample_rows": SAMPLE_ROWS}
+
+
+@app.post("/api/v1/targets/zip", dependencies=[Depends(require_admin)])
+def upload_target_zip(file: UploadFile, roles: str = Form(...)):
+    """Keep every table of the zip that fits, read with the headings the admin confirmed; an uploaded table of
+    the same name is replaced. {"added": [tables], "left_out": [{"file", "problem"}]} with the target tables.
+    They are learned from, and offered, once the model is retrained."""
+    _, _, files = _zip_tables(file, roles)
+    for f in files:
+        if "keep" in f:
+            db.set_target(f["table"], f["keep"])
+    return {**_targets(), "added": [f["table"] for f in files if "keep" in f], "left_out": [{"file": f["file"], "problem": f["problem"]} for f in files if "keep" not in f]}
 
 
 @app.delete("/api/v1/targets/{table}", dependencies=[Depends(require_admin)])
