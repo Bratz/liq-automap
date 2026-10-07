@@ -5,6 +5,8 @@ target data only. Everything here is scored through planner.plan, as the site do
   python bench.py --quick    seed 0, two disguises; fails under FLOOR (run by the test workflow)
   python bench.py --fast     seed 0, every disguise, the real files; no ablation, one glossary: for comparing a change
   ... --out FILE             also write the figures as JSON (compare two with: python bench.py --compare BEFORE AFTER)
+  python bench.py --families ask the language model (LIQ_LLM_URL) which columns of each target table are lookalikes;
+                             prints bench/families.json, to be checked by a person
   python bench.py --renames  ask the language model (LIQ_LLM_URL) for another name of every target column;
                              prints the lines of bench/renames.csv (run on the VM, by a workflow)
   python bench.py --weights  weights learned from the simulated sources, scored on tables they were not fitted on (--again: collect anew)
@@ -532,6 +534,24 @@ def report(records, by):
 KEPT_WORDS = "id, code, date, amount, type, flag, number, name"
 
 
+FAMILIES = Path("bench/families.json")  # {table: [{"what", "columns"}]}: as the language model proposed them, then checked by a person
+
+
+def families():
+    """Ask the language model which columns of each target table are lookalikes (describe.families); print
+    bench/families.json. Run on the VM, where the model is; a person checks the groups before they are used."""
+    import describe
+    tables, fit_args = targets()
+    out = {}
+    for table, mapper in article_model.fit_tables(tables, *fit_args).items():
+        try:
+            out[table] = describe.families(mapper, table)
+        except Exception as e:  # one table the model could not answer for does not lose the others
+            out[table] = []
+            print(f"# {table}: no answer ({e})", file=sys.stderr)
+    print(json.dumps(out, indent=1))
+
+
 def renames(rounds=3):
     """Ask the language model for another name of every target column, in other words; print bench/renames.csv.
     A name that is only a shortening of the given one is asked for again, up to `rounds` times; `alike` says
@@ -639,6 +659,8 @@ def compare(before, after):
 def main(argv):
     if "--renames" in argv:
         return renames()
+    if "--families" in argv:
+        return families()
     if "--instructions" in argv:  # with --examples=N: every instruction given the first N of EXAMPLES, to see what an admin's examples change
         given = next((a.partition("=")[2] for a in argv if a.startswith("--examples")), "0")
         return instructions(examples=EXAMPLES[:int(given or len(EXAMPLES))])

@@ -1,0 +1,34 @@
+# ============================================================================
+# Write bench/families.json, run by hand (Actions → Bench: families of lookalike target columns → Run workflow).
+# The family step (planner.py) needs to know which columns of a target table could be taken for one another:
+# the language model on the VM is asked, table by table, from names and descriptions only.
+# The lines are printed between FAMILIES-BEGIN and FAMILIES-END; a person checks them, then they go into bench/families.json.
+# Nothing on the site changes. The rule builder waits while this runs (one answer at a time).
+# ============================================================================
+name: "Bench: families of lookalike target columns"
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  families:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: SSH into VM and ask the model
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          command_timeout: 55m
+          script: |
+            set -e
+            cd ~/liq-automap/deploy/oci
+            echo FAMILIES-BEGIN
+            sudo docker compose exec -T liq-api python - --families < ../../bench.py 2>/dev/null
+            echo FAMILIES-END

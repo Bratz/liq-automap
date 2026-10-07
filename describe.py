@@ -135,6 +135,39 @@ def chat(messages, schema=None, max_tokens=240):
         return json.load(response)["choices"][0]["message"]["content"]
 
 
+# Families: the columns of a target table that could be taken for one another. The planner first decides that
+# a source column is one of a family, then which (planner.py). Proposed here once for a table, for an admin
+# to confirm: it is the model's reading of names and descriptions, and no data is shown to it.
+FAMILIES = """Group the columns of one table that could be taken for one another: columns that hold the same kind of thing more than once, such as several amounts, several identifiers of the same sort, several yes/no flags, several codes, several names, several addresses. A column that has no such lookalike belongs to no group. Use each column at most once.
+Answer in JSON: {"groups": [{"what": a few words saying what the columns of the group have in common, "columns": [two or more of the column names]}]}."""
+
+
+def families(mapper, table):
+    """[{"what": words, "columns": [target, ...]}] proposed for one table. Date columns are left out: all the
+    dates of a table are one family already (planner.py). A column is in one group at most."""
+    targets = [t for t in mapper.targets if mapper.profiles.get(t, {}).get("date", 0) < 0.9]
+    short = [t.split(".", 1)[1] for t in targets]
+    if len(short) < 2:
+        return []
+    logical, coded = getattr(mapper, "logical", {}), mapper.code_of
+    lines = "\n".join(f"- {s} {mapper.datatypes.get(t, '')}".rstrip() + (f": {logical[t]}" if logical.get(t) else "") + (f" (a code of the list {coded[t]})" if t in coded else "")
+                      for s, t in zip(short, targets))
+    name = getattr(mapper, "table_name", "")
+    shape = {"type": "object", "required": ["groups"], "additionalProperties": False, "properties": {"groups": {"type": "array", "items": {
+        "type": "object", "required": ["what", "columns"], "additionalProperties": False,
+        "properties": {"what": {"type": "string"}, "columns": {"type": "array", "items": {"enum": short}, "minItems": 2}}}}}}
+    ask = [{"role": "system", "content": f"{DOMAIN}\n{FAMILIES}".strip()},
+           {"role": "user", "content": f"Table {table}{f' ({name})' if name else ''}. Columns:\n{lines}"}]
+    answer = json.loads(chat(ask, shape, max_tokens=24 * len(short) + 120), strict=False)
+    out, seen = [], set()
+    for g in answer.get("groups", []):
+        columns = [c for c in dict.fromkeys(g.get("columns", [])) if c in short and c not in seen]
+        if len(columns) > 1:
+            seen.update(columns)
+            out.append({"what": " ".join(str(g.get("what", "")).split())[:80], "columns": [f"{table}.{c}" for c in columns]})
+    return out
+
+
 def tidy(answer, line, rows, table, profile=None, coded=False):
     """The model's answer as an assignment the app can run, or None for "unsupported". Raises ValueError
     with a sentence for the reviewer when the answer cannot be used. profile: what planner.profile

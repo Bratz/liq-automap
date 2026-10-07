@@ -1,4 +1,5 @@
 """python -m pytest -q   (runs against a throwaway SQLite file, not the Postgres in .env)"""
+import json
 import os
 import tempfile
 
@@ -370,3 +371,24 @@ def test_what_values_say_is_compared_by_the_embedding_model(monkeypatch):
     assert by["Ended"]["target_value"] == "9" and by["zzz"]["target_value"] is None                                 # nothing near: nothing offered
     monkeypatch.setattr(names, "MEANING", False)
     assert codemap.suggest_values(["LIVE"], status)[0]["target_value"] is None                                       # switched off: as before
+
+
+def test_the_language_model_proposes_families_of_lookalike_columns(monkeypatch):
+    import describe
+
+    class M:
+        targets = ["t.AMT_A", "t.AMT_B", "t.FLAG_X", "t.FLAG_Y", "t.NAME", "t.ISSUE_DT"]
+        profiles = {"t.ISSUE_DT": {"date": 1.0}}
+        datatypes = {"t.AMT_A": "NUMBER(18,2)", "t.FLAG_X": "CHAR(1)"}
+        logical, code_of, table_name = {"t.AMT_A": "Principal amount"}, {"t.FLAG_X": "d_YesNo"}, "Loans"
+    seen = []
+    def answer(messages, schema=None, max_tokens=0):
+        seen.append((messages, schema))
+        return json.dumps({"groups": [{"what": "  amounts of   money ", "columns": ["AMT_A", "AMT_B"]}, {"what": "flags", "columns": ["FLAG_X", "FLAG_Y", "AMT_A"]},
+                                      {"what": "alone", "columns": ["NAME", "NAME"]}]})
+    monkeypatch.setattr(describe, "chat", answer)
+    got = describe.families(M, "t")
+    assert got == [{"what": "amounts of money", "columns": ["t.AMT_A", "t.AMT_B"]}, {"what": "flags", "columns": ["t.FLAG_X", "t.FLAG_Y"]}]   # a column once; a group of one is none
+    asked, shape = seen[0]
+    assert "- AMT_A NUMBER(18,2): Principal amount" in asked[1]["content"] and "(a code of the list d_YesNo)" in asked[1]["content"] and "Table t (Loans)" in asked[1]["content"]
+    assert "ISSUE_DT" not in asked[1]["content"] and "ISSUE_DT" not in shape["properties"]["groups"]["items"]["properties"]["columns"]["items"]["enum"]   # the dates are one family already
