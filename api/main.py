@@ -1217,7 +1217,11 @@ def _waiting():
     """What an admin changed that counts only once the models are retrained, in words; none: nothing waits.
     Target tables added or removed, logical names, lookalike columns, and approved mappings not learned from yet."""
     told = next((getattr(m, "told", None) for m in get_mappers().values()), None) or {"families": {}}  # models saved before this was kept
-    out = [f"{t['table']} ({t['waiting']})" for t in _targets()["tables"] if t["waiting"]] + (["logical names changed"] if _names_listing()["pending"] else [])
+    out = []
+    for how in ("added", "removed"):
+        names_ = [t["table"] for t in _targets()["tables"] if t["waiting"] == how]
+        out += [f"{t} ({how})" for t in names_] if len(names_) <= 3 else [f"{len(names_)} target tables {how}"]
+    out += ["logical names changed"] if _names_listing()["pending"] else []
     if db.families() != told["families"]:
         out.append("lookalike columns changed")
     new = len(set(db.approved_ids()) ^ set(told.get("approved", db.approved_ids())))
@@ -1467,7 +1471,7 @@ def _targets():
             row["waiting"] = "removed"
         if row["origin"] == "demo" and db.setting("demo_schema", "on") != "on":
             row["waiting"] = "removed"
-    return {"demo": db.setting("demo_schema", "on") == "on", "tables": listed}
+    return {"demo": db.setting("demo_schema", "on") == "on", "tables": listed, "zip": {"files": MAX_ZIP_FILES, "mb": 8 * MAX_UPLOAD // 2**20}}
 
 
 @app.get("/api/v1/targets", dependencies=[Depends(require_admin)])
@@ -1535,6 +1539,20 @@ def _target(table, name, said, frame, codes, spec=""):
 
 
 MAX_ZIP_FILES, SAMPLE_ROWS = 60, 1000  # a zip holds at most this many files; of a table's data this many rows are kept
+_zip_sheets = {}  # ponytail: the sheets of the last few zips read, by what the zip is; in this process only, so a restart reads again
+
+
+def _workbook(z, member, mark):
+    """{sheet: its table under its headings} of one workbook of a zip; ValueError if it cannot be read."""
+    sheets = _zip_sheets.setdefault(mark, {})
+    if member.filename not in sheets:
+        try:
+            sheets[member.filename] = {s: automap.dictionary_table(t) for s, t in pd.read_excel(io.BytesIO(z.read(member)), sheet_name=None, header=None, dtype=str).items()}
+        except Exception:
+            sheets[member.filename] = None
+    if sheets[member.filename] is None:
+        raise ValueError("could not be read as an Excel workbook")
+    return sheets[member.filename]
 
 
 def _zip_tables(file, roles):
@@ -1552,6 +1570,9 @@ def _zip_tables(file, roles):
     if len(raw) > 8 * MAX_UPLOAD or len(members) > MAX_ZIP_FILES or sum(i.file_size for i in members) > 16 * MAX_UPLOAD:  # sizes as the zip declares them: nothing is unpacked before this
         raise HTTPException(413, f"the zip is too large: at most {MAX_ZIP_FILES} files and {8 * MAX_UPLOAD // 2**20} MB")
     given, proposed, headings, out, existing = _said(roles) if roles.strip() else {}, {}, [], [], db.targets()
+    mark = hashlib.sha256(raw).hexdigest()
+    for old in [m for m in _zip_sheets if m != mark][:-2]:
+        del _zip_sheets[old]
     for i in sorted(members, key=lambda i: i.filename):
         name = Path(i.filename).name
         table = re.sub(r"\W+", "_", Path(name).stem).strip("_")
@@ -1562,10 +1583,7 @@ def _zip_tables(file, roles):
                 raise ValueError("not an Excel workbook (.xlsx)")
             if _origin(table) != "uploaded" and table in get_mappers():
                 raise ValueError(f"{table} is already a target table from the {_origin(table)}")
-            try:
-                sheets = {s: automap.dictionary_table(t) for s, t in pd.read_excel(io.BytesIO(z.read(i)), sheet_name=None, header=None, dtype=str).items()}
-            except Exception:
-                raise ValueError("could not be read as an Excel workbook")
+            sheets = _workbook(z, i, mark)
             found = {s: {**automap.dictionary_roles(d, automap.TARGET_ROLES), **{r: h for r, h in given.items() if r in automap.TARGET_ROLES and (h in d.columns or h == "")}}
                      for s, d in sheets.items() if not d.empty}
             found = {s: r for s, r in found.items() if r["column"] and (not given.get("column") or r["column"] == given["column"])}
@@ -1576,6 +1594,7 @@ def _zip_tables(file, roles):
             proposed = proposed or found[at]
             said = pd.DataFrame(automap.dictionary_rows(sheets[at], found[at]), dtype=str).fillna("")
             row["columns"] = len(said)
+            row["detail"] = {"columns": said[["column", "name", "datatype", "length", "code"]].to_dict("records"), "codes": {}}
             others = {s: d for s, d in sheets.items() if s != at and not d.empty}
             if not others:
                 raise ValueError("no sheet holds the data")
@@ -1584,6 +1603,7 @@ def _zip_tables(file, roles):
             codes = pd.DataFrame([(c, v, means) for c, text in zip(said["code"], said["allowed"]) if c for v, means in automap.allowed_values(text)],
                                  columns=["code_name", "code_value", "description"]).drop_duplicates(["code_name", "code_value"])
             row["code_lists"] = codes.code_name.nunique()
+            row["detail"]["codes"] = {c: [f"{v} = {means}" if means else v for v, means in zip(g.code_value, g.description)] for c, g in codes.groupby("code_name")}
             row["keep"] = _target(table, "", said, data.sample(row["kept"], random_state=0).sort_index(), codes)
         except ValueError as e:
             row["problem"] = str(e)
@@ -1596,15 +1616,24 @@ def read_target_zip(file: UploadFile, roles: str = Form("")):
     file), and per file its table, what was found, and what does not fit. Nothing is kept."""
     chosen, headings, files = _zip_tables(file, roles)
     return {"roles": {r: chosen.get(r, "") for r in automap.TARGET_ROLES}, "headings": headings, "files": [{k: v for k, v in f.items() if k != "keep"} for f in files],
-            "sample_rows": SAMPLE_ROWS}
+            "sample_rows": SAMPLE_ROWS}  # "detail" of a file: its columns and the values of its code lists, to look at before adding
 
 
 @app.post("/api/v1/targets/zip", dependencies=[Depends(require_admin)])
-def upload_target_zip(file: UploadFile, roles: str = Form(...)):
-    """Keep every table of the zip that fits, read with the headings the admin confirmed; an uploaded table of
-    the same name is replaced. {"added": [tables], "left_out": [{"file", "problem"}]} with the target tables.
-    They are learned from, and offered, once the model is retrained."""
+def upload_target_zip(file: UploadFile, roles: str = Form(...), tables: str = Form("")):
+    """Keep the tables of the zip that fit, read with the headings the admin confirmed; an uploaded table of
+    the same name is replaced. tables: a JSON list of the ones wanted (default: every one that fits).
+    {"added": [tables], "left_out": [{"file", "problem"}]} with the target tables. They are learned from, and
+    offered, once the model is retrained."""
+    try:
+        wanted = set(TypeAdapter(list[str]).validate_json(tables)) if tables.strip() else None
+    except ValidationError:
+        raise HTTPException(422, "tables is not valid")
     _, _, files = _zip_tables(file, roles)
+    for f in files:
+        if "keep" in f and wanted is not None and f["table"] not in wanted:
+            del f["keep"]
+            f["problem"] = "not chosen"
     for f in files:
         if "keep" in f:
             db.set_target(f["table"], f["keep"])

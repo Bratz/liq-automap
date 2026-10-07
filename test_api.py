@@ -1317,6 +1317,9 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     assert read["roles"] == {"column": "Column Name", "name": "Short Description", "key": "Primary Key", "mandatory": "Mandatory", "datatype": "Data Type", "length": "Length",
                              "code": "Code Value Domain", "long": "Long Description", "allowed": "Code Value Number"}
     files = {f["file"]: f for f in read["files"]}
+    detail = files["ACCOUNT_MASTER.xlsx"].pop("detail")   # to look inside before adding
+    assert detail["columns"][2] == {"column": "ACCT_STAT", "name": "Account status", "datatype": "CHAR", "length": "1", "code": "d_AccountStatus"}
+    assert detail["codes"]["d_AccountStatus"] == ["1 = Active", "2 = Dormant", "9 = Closed"] and detail["codes"]["d_YesNo"] == ["Y", "N"]
     assert files["ACCOUNT_MASTER.xlsx"] == {"file": "ACCOUNT_MASTER.xlsx", "table": "ACCOUNT_MASTER", "columns": 10, "rows": 1500, "kept": 1000, "code_lists": 4, "replaces": False, "problem": ""}
     assert files["BRANCH_REF.xlsx"]["kept"] == 40 and files["READ_ME.txt"]["problem"] == "not an Excel workbook (.xlsx)"
     assert "not in the data: VALUE_DT, NARRATIVE" in files["LOAN_SCHEDULE.xlsx"]["problem"]
@@ -1325,9 +1328,12 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     wrong = send("/read", roles=json.dumps({"column": "Short Description"})).json()
     assert wrong["roles"]["column"] == "Short Description" and all("the data and the dictionary must have the same columns" in f["problem"] for f in wrong["files"] if f["file"] != "READ_ME.txt")
     assert "none has the heading No Such" in send("/read", roles=json.dumps({"column": "No Such"})).json()["files"][0]["problem"]
+    one = send("", roles=json.dumps(read["roles"]), tables=json.dumps(["BRANCH_REF"])).json()   # only the ones chosen
+    assert one["added"] == ["BRANCH_REF"] and {"file": "TXN_LEDGER.xlsx", "problem": "not chosen"} in one["left_out"] and one["zip"] == {"files": 60, "mb": 40}
     kept = send("", roles=json.dumps(read["roles"])).json()
     assert kept["added"] == ["ACCOUNT_MASTER", "BRANCH_REF", "CARD_DETAILS", "CUSTOMER_PROFILE", "TXN_LEDGER"] and [f["file"] for f in kept["left_out"]] == ["LOAN_SCHEDULE.xlsx", "READ_ME.txt"]
     assert {t["table"]: t["waiting"] for t in kept["tables"] if t["origin"] == "uploaded"} == dict.fromkeys(kept["added"], "added")
+    assert "5 target tables added" in client.get("/api/v1/waiting", headers=auth).json()   # more than three: counted, not named
     stored = main.db.targets()["ACCOUNT_MASTER"]
     d = pd.read_csv(io.StringIO(stored["dictionary"]), dtype=str).fillna("").set_index("column")
     assert d.loc["ACCT_STAT", ["datatype", "code_name", "mandatory", "name", "long"]].tolist() == ["CHAR(1)", "d_AccountStatus", "Y", "Account status", "Where the account stands in its life."]

@@ -1,4 +1,4 @@
-import { Download, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Download, Loader2, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getFamilies, getWaiting, getRuleExamples, getTargets, proposeFamilies, getProposed, setFamilies, keepDictionary,
@@ -366,8 +366,9 @@ const TARGET_ROLE_LABEL: [string, string][] = [
   ["column", "Column name"], ["name", "Logical name"], ["key", "Key"], ["mandatory", "Mandatory"], ["datatype", "Datatype"], ["length", "Length"], ["code", "Code list"],
 ];
 const ZIP_ROLE_LABEL: [string, string][] = [...TARGET_ROLE_LABEL, ["long", "Long description"], ["allowed", "Values it may take"]];
-function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelete, onDemo, onRetrain }: {
-  onReadZip: (file: File, roles?: Record<string, string>) => Promise<ZipRead | null>; onAddZip: (file: File, roles: Record<string, string>) => Promise<boolean>;
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");
+function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelete, onDemo }: {
+  onReadZip: (file: File, roles?: Record<string, string>) => Promise<ZipRead>; onAddZip: (file: File, roles: Record<string, string>, tables: string[]) => Promise<boolean>;
   found: Targets; busy: boolean; onRead: (file: File, roles?: Record<string, string>, sheet?: string) => Promise<TargetRead | null>;
   onAdd: (t: { table: string; name: string; rows: TargetRead["rows"]; data: File; codes: File | null; spec: string }) => Promise<boolean>;
   onDelete: (table: string) => void; onDemo: (on: boolean) => void; onRetrain: () => void;
@@ -387,12 +388,29 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
   const [several, setSeveral] = useState(false);
   const [zip, setZip] = useState<File | null>(null);
   const [zipRead, setZipRead] = useState<ZipRead | null>(null);
+  const [working, setWorking] = useState(""); // what the zip is waited for, in words
+  const [zipProblem, setZipProblem] = useState("");
+  const [showHeadings, setShowHeadings] = useState(false);
+  const [inside, setInside] = useState<Set<string>>(new Set()); // the files looked into
+  const [off, setOff] = useState<Set<string>>(new Set()); // the tables not to add
+  const [dragging, setDragging] = useState(false);
+  const closeZip = () => { setSeveral(false); setZip(null); setZipRead(null); setZipProblem(""); setShowHeadings(false); };
   const readZip = async (file: File, roles?: Record<string, string>) => {
     setZip(file);
-    setZipRead(await onReadZip(file, roles));
+    setZipProblem("");
+    setWorking("Reading the zip…");
+    try {
+      setZipRead(await onReadZip(file, roles));
+      if (!roles) { setOff(new Set()); setInside(new Set()); } // another zip: nothing chosen or opened yet
+    } catch (e) {
+      setZipProblem(sentence((e as Error).message));
+      if (!roles) setZipRead(null);
+    }
+    setWorking("");
   };
   const fit = zipRead?.files.filter((f) => !f.problem) ?? [];
-  const waiting = found.tables.some((t) => t.waiting);
+  const chosen = fit.filter((f) => !off.has(f.table));
+  const notFound = ZIP_ROLE_LABEL.filter(([role]) => !zipRead?.roles[role]);
   const ORIGIN = { demo: "Demo", repository: "From the repository", uploaded: "Uploaded" } as const;
   return (
     <section className="card-base">
@@ -409,30 +427,45 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
           <input type="checkbox" checked={found.demo} disabled={busy} onChange={(e) => onDemo(e.target.checked)} />
           Demo tables
         </label>
-        <Button size="xs" disabled={busy} onClick={() => { setAdding(!adding); setSeveral(false); }}>
-          {adding ? "Cancel" : "Add a table"}
+        <Button size="xs" variant={adding ? "primary" : "outline"} aria-pressed={adding} disabled={busy} onClick={() => { setAdding(!adding); closeZip(); }}>
+          Add a table
         </Button>
-        <Button size="xs" disabled={busy} onClick={() => { setSeveral(!several); setAdding(false); setZip(null); setZipRead(null); }}>
-          {several ? "Cancel" : "Add several (zip)"}
+        <Button size="xs" variant={several ? "primary" : "outline"} aria-pressed={several} disabled={busy} onClick={() => { if (several) closeZip(); else setSeveral(true); setAdding(false); }}>
+          Add several (zip)
         </Button>
       </div>
       {several && (
         <div className="space-y-3 border-b border-edge-subtle bg-surface-muted/40 px-4 py-3">
-          <p className="caption">
-            A zip of Excel workbooks, one per table and named after it (ACCOUNT_MASTER.xlsx). Each has a sheet with the table's dictionary
-            and a sheet with its data under the same column names. Nothing is kept until you add the tables.
-          </p>
-          <label className="flex items-center gap-1.5 caption">Zip file <input type="file" accept=".zip" className="text-caption" aria-label="A zip of target tables" disabled={busy}
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) void readZip(f); }} /></label>
+          <label
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f && !working) void readZip(f); }}
+            className={cn("flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-4 text-center caption focus-within:ring-2 focus-within:ring-accent-500",
+                          dragging ? "border-accent-500 bg-surface-card" : "border-edge")}>
+            <Upload className="h-5 w-5" aria-hidden />
+            <span className="text-body-sm font-medium text-neutral-800 dark:text-neutral-100">{zip ? `${zip.name} · choose or drop another` : "Drop a zip here, or choose one"}</span>
+            <span>
+              One Excel workbook per table, named after it (ACCOUNT_MASTER.xlsx): one sheet with the dictionary, one with the data.
+              At most {found.zip.files} files and {found.zip.mb} MB. Nothing is kept until you add the tables.
+            </span>
+            <input type="file" accept=".zip" className="sr-only" aria-label="A zip of target tables" disabled={busy || !!working}
+                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void readZip(f); e.target.value = ""; }} />
+          </label>
+          {working && <p role="status" className="flex items-center gap-2 text-body-sm"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{working}</p>}
+          {zipProblem && <Alert tone="error" role="alert">{zipProblem}</Alert>}
           {zip && zipRead && (
             <>
-              <div>
-                <div className="caption mb-1 font-medium">Which heading is which, in every file</div>
+              <div className="flex flex-wrap items-center gap-2 caption">
+                <span>{notFound.length === 0 ? `All ${ZIP_ROLE_LABEL.length} headings were recognised.` : `Not found in the files: ${notFound.map(([, label]) => label.toLowerCase()).join(", ")}.`}</span>
+                <Button size="xs" variant="ghost" aria-expanded={showHeadings} onClick={() => setShowHeadings(!showHeadings)}>
+                  {showHeadings ? "Hide the headings" : "Change which heading is which"}
+                </Button>
+              </div>
+              {showHeadings && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 caption">
                   {ZIP_ROLE_LABEL.map(([role, label]) => (
                     <label key={role} className="flex items-center gap-1">
                       {label}
-                      <select className="control-sm w-auto max-w-[14rem]" aria-label={`The heading that gives the ${label.toLowerCase()}`} value={zipRead.roles[role] ?? ""} disabled={busy}
+                      <select className="control-sm w-auto max-w-[14rem]" aria-label={`The heading that gives the ${label.toLowerCase()}`} value={zipRead.roles[role] ?? ""} disabled={busy || !!working}
                               onChange={(e) => void readZip(zip, { ...zipRead.roles, [role]: e.target.value })}>
                         <option value="">(not in the files)</option>
                         {zipRead.headings.map((h) => <option key={h}>{h}</option>)}
@@ -440,30 +473,68 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
                     </label>
                   ))}
                 </div>
-              </div>
-              <div className="max-h-[20rem] overflow-auto">
-                <table className="data">
-                  <thead><tr><th scope="col">File</th><th scope="col">Table</th><th scope="col">Columns</th><th scope="col">Rows kept</th><th scope="col">Code lists</th><th scope="col">What happens</th></tr></thead>
-                  <tbody>
-                    {zipRead.files.map((f) => (
-                      <tr key={f.file} className={f.problem ? "attention" : undefined}>
-                        <td>{f.file}</td>
-                        <td className="font-mono text-[0.8125rem]">{f.problem ? "" : f.table}</td>
+              )}
+              <div className="overflow-x-auto">
+              <table className="data">
+                <thead><tr><th scope="col" className="w-8" /><th scope="col">What happens</th><th scope="col">Table</th><th scope="col">Columns</th><th scope="col">Rows kept</th><th scope="col">Code lists</th><th scope="col" /></tr></thead>
+                <tbody>
+                  {[...zipRead.files].sort((a, b) => Number(!!b.problem) - Number(!!a.problem)).map((f) => (
+                    <Fragment key={f.file}>
+                      <tr className={f.problem ? "attention" : undefined}>
+                        <td>{!f.problem && <input type="checkbox" aria-label={`Add ${f.table}`} checked={!off.has(f.table)} onChange={() => setOff((now) => toggled(now, f.table))} />}</td>
+                        <td>
+                          {f.problem ? <Badge tone="error">Left out</Badge> : off.has(f.table) ? <Badge tone="neutral">Not added</Badge>
+                            : f.replaces ? <Badge tone="warning">Will replace {f.table}</Badge> : <Badge tone="success">Will be added</Badge>}
+                        </td>
+                        <td className={f.problem ? undefined : "font-mono text-[0.8125rem]"} title={f.file}>{f.problem ? f.file : f.table}</td>
                         <td className="tabular-nums">{f.columns || ""}</td>
-                        <td className="tabular-nums">{f.rows ? <>{f.kept}{f.rows > f.kept && <span className="caption"> of {f.rows}</span>}</> : ""}</td>
+                        <td className="tabular-nums">{f.problem || !f.rows ? "" : <>{f.kept}{f.rows > f.kept && <span className="caption"> of {f.rows}</span>}</>}</td>
                         <td className="tabular-nums">{f.problem ? "" : f.code_lists}</td>
-                        <td>{f.problem ? <><Badge tone="error">Left out</Badge> <span className="caption">{f.problem}</span></>
-                          : f.replaces ? <Badge tone="warning">Replaces the table of this name</Badge> : <Badge tone="success">Added</Badge>}</td>
+                        <td className="text-right">
+                          {f.detail && (
+                            <Button size="xs" variant="ghost" aria-expanded={inside.has(f.file)} onClick={() => setInside((now) => toggled(now, f.file))}>
+                              {inside.has(f.file) ? "Close" : "Look inside"}
+                            </Button>
+                          )}
+                        </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                      {f.problem && (
+                        <tr className="attention"><td /><td colSpan={6} className="!pt-0 text-body-sm">{sentence(f.problem)}</td></tr>
+                      )}
+                      {inside.has(f.file) && f.detail && (
+                        <tr>
+                          <td />
+                          <td colSpan={6}>
+                            <table className="data">
+                              <thead><tr><th scope="col">Column</th><th scope="col">Logical name</th><th scope="col">Declared</th><th scope="col">Code list and its values</th></tr></thead>
+                              <tbody>
+                                {f.detail.columns.map((c) => (
+                                  <tr key={c.column}>
+                                    <td className="font-mono text-[0.8125rem]">{c.column}</td><td>{c.name}</td><td className="caption">{c.datatype}{c.length ? `(${c.length})` : ""}</td>
+                                    <td>{c.code && <><span className="font-mono text-[0.8125rem]">{c.code}</span> <span className="caption">{(f.detail!.codes[c.code] ?? []).join(", ")}</span></>}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <Button size="xs" variant="accent" disabled={busy || fit.length === 0}
-                        onClick={async () => { if (await onAddZip(zip, zipRead.roles)) { setSeveral(false); setZip(null); setZipRead(null); } }}>
-                  Add {fit.length} {fit.length === 1 ? "table" : "tables"}
+                <Button size="xs" variant="accent" disabled={busy || !!working || chosen.length === 0}
+                        onClick={async () => {
+                          setWorking("Adding the tables…");
+                          const done = await onAddZip(zip, zipRead.roles, chosen.map((f) => f.table));
+                          setWorking("");
+                          if (done) closeZip();
+                        }}>
+                  Add {chosen.length} {chosen.length === 1 ? "table" : "tables"}
                 </Button>
+                <Button size="xs" variant="ghost" disabled={!!working} onClick={closeZip}>Cancel</Button>
                 <span className="caption">
                   {zipRead.files.length - fit.length > 0 && `${zipRead.files.length - fit.length} of ${zipRead.files.length} files are left out. `}
                   Of a table's data, at most {zipRead.sample_rows} rows are kept. The tables are offered once the model is retrained.
@@ -471,14 +542,6 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
               </div>
             </>
           )}
-        </div>
-      )}
-      {waiting && (
-        <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-2">
-          <span className="caption">Changes here count once the model is retrained.</span>
-          <Button size="xs" variant="accent" disabled={busy} onClick={onRetrain}>
-            Retrain now
-          </Button>
         </div>
       )}
       {adding && (
@@ -527,7 +590,8 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
                     }
                   }}>
             Add the table
-          </Button>
+          </Button>{" "}
+          <Button size="xs" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
         </div>
       )}
       <div className="overflow-x-auto">
@@ -1460,8 +1524,8 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
       </div>
       {banner}
       {waiting.length > 0 && (
-        <Alert tone="warning" action={<Button size="xs" disabled={busy} onClick={train}>Retrain now</Button>}>
-          <strong>Waiting for a retrain:</strong> {waiting.join(", ")}. These do nothing until the model is retrained.
+        <Alert tone="warning">
+          <strong>Waiting for a retrain:</strong> {waiting.join(", ")}. These do nothing until you press Retrain the model, above.
         </Alert>
       )}
       {part === "review" && (
@@ -1593,20 +1657,12 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
             });
             return got;
           }}
-          onReadZip={async (file, roles) => {
-            let got: ZipRead | null = null;
-            await act(async () => {
-              got = await readTargetZip(token, file, roles);
-              const fit = got.files.filter((f) => !f.problem).length;
-              return `${file.name}: ${n(fit, "table")} read${got.files.length > fit ? `, ${n(got.files.length - fit, "file")} left out` : ""}. Check which heading is which.`;
-            });
-            return got;
-          }}
-          onAddZip={(file, roles) =>
+          onReadZip={(file, roles) => readTargetZip(token, file, roles)}
+          onAddZip={(file, roles, chosen) =>
             act(async () => {
-              const r = await uploadTargetZip(token, file, roles);
+              const r = await uploadTargetZip(token, file, roles, chosen);
               setTargets(r);
-              return `Added ${n(r.added.length, "table")}: ${r.added.join(", ")}.${r.left_out.length ? ` Left out: ${r.left_out.map((f) => f.file).join(", ")}.` : ""} Retrain to use them.`;
+              return `Added ${n(r.added.length, "table")}: ${r.added.join(", ")}. Retrain to use them.`;
             })
           }
           onAdd={(t) =>

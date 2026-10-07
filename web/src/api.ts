@@ -288,7 +288,7 @@ export const getChanges = (token: string) => call<Changes>("/changes", { headers
 // Target tables: those the model is trained on, where each comes from, and the ones an admin adds
 export type TargetRow = { column: string; name: string; key: string; mandatory: string; datatype: string; length: string; code: string };
 export type TargetRead = { headings: string[]; roles: Record<string, string>; rows: TargetRow[]; sheets: string[]; sheet: string };
-export type Targets = { demo: boolean; tables: { table: string; origin: "demo" | "repository" | "uploaded"; columns: number; mappings: number; waiting: "" | "added" | "removed" }[] };
+export type Targets = { demo: boolean; zip: { files: number; mb: number }; tables: { table: string; origin: "demo" | "repository" | "uploaded"; columns: number; mappings: number; waiting: "" | "added" | "removed" }[] };
 export const getTargets = (token: string) => call<Targets>("/targets", { headers: auth(token) });
 export const readTargetDictionary = (token: string, file: File, roles?: Record<string, string>, sheet?: string) => {
   const body = new FormData();
@@ -298,18 +298,22 @@ export const readTargetDictionary = (token: string, file: File, roles?: Record<s
   return call<TargetRead>("/targets/read", { method: "POST", body, headers: auth(token) });
 };
 // Several target tables in one zip: one workbook per table, named after it, with a dictionary sheet and a data sheet.
-export type ZipFile = { file: string; table: string; columns: number; rows: number; kept: number; code_lists: number; replaces: boolean; problem: string };
+export type ZipFile = {
+  file: string; table: string; columns: number; rows: number; kept: number; code_lists: number; replaces: boolean; problem: string;
+  detail?: { columns: { column: string; name: string; datatype: string; length: string; code: string }[]; codes: Record<string, string[]> }; // to look inside before adding
+};
 export type ZipRead = { roles: Record<string, string>; headings: string[]; files: ZipFile[]; sample_rows: number };
-const zipBody = (file: File, roles?: Record<string, string>) => {
+const zipBody = (file: File, roles?: Record<string, string>, tables?: string[]) => {
   const body = new FormData();
   body.append("file", file);
   if (roles) body.append("roles", JSON.stringify(roles));
+  if (tables) body.append("tables", JSON.stringify(tables));
   return body;
 };
 export const readTargetZip = (token: string, file: File, roles?: Record<string, string>) =>
   call<ZipRead>("/targets/zip/read", { method: "POST", body: zipBody(file, roles), headers: auth(token) });
-export const uploadTargetZip = (token: string, file: File, roles: Record<string, string>) =>
-  call<Targets & { added: string[]; left_out: { file: string; problem: string }[] }>("/targets/zip", { method: "POST", body: zipBody(file, roles), headers: auth(token) });
+export const uploadTargetZip = (token: string, file: File, roles: Record<string, string>, tables: string[]) =>
+  call<Targets & { added: string[]; left_out: { file: string; problem: string }[] }>("/targets/zip", { method: "POST", body: zipBody(file, roles, tables), headers: auth(token) });
 export const uploadTarget = (token: string, t: { table: string; name: string; rows: TargetRow[]; data: File; codes: File | null; spec: string }) => {
   const body = new FormData();
   body.append("table", t.table);
