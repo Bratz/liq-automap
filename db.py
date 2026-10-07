@@ -293,6 +293,12 @@ def delete_mappings(ids):
         return n, _drop_orphans(conn, {u for u, _ in gone})
 
 
+def approved_ids():
+    """The mappings an admin approved: what a training learns from (approved_samples)."""
+    with get_engine().connect() as conn:
+        return sorted(conn.scalars(sa.select(mappings.c.id).where(mappings.c.status == "approved")))
+
+
 def approved_samples():
     """(source header, target, values) for every mapping an admin approved, produced by applying its rule
     to the stored upload: what retraining learns from. The header is given only for a plain copy.

@@ -1,4 +1,4 @@
-import { ArrowRightLeft, BookOpen, Library, Monitor, Moon, ShieldCheck, Sun, Workflow } from "lucide-react";
+import { ArrowRightLeft, BookOpen, Library, Monitor, Moon, Settings, ShieldCheck, Sun, Workflow } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getHealth, getRules, getTables, type Health, type RuleCatalogue, type TargetTable } from "./api";
 import Guide from "./Guide";
@@ -7,11 +7,12 @@ import Review from "./Review";
 import Saved from "./Saved";
 import { Alert, cn, Segmented, useThemeMode, type ThemeMode } from "./ui";
 
-type Page = "predict" | "saved" | "admin" | "guide";
+type Page = "predict" | "saved" | "admin" | "setup" | "guide";
 const PAGES: { id: Page; label: string; icon: typeof Workflow }[] = [
   { id: "predict", label: "Map a file", icon: Workflow },
   { id: "saved", label: "Saved mappings", icon: Library },
   { id: "admin", label: "Review", icon: ShieldCheck },
+  { id: "setup", label: "Admin", icon: Settings },
   { id: "guide", label: "How this works", icon: BookOpen },
 ];
 
@@ -91,8 +92,8 @@ export default function App() {
               <div hidden={page !== "saved"}>
                 <Saved visible={page === "saved"} />
               </div>
-              <div hidden={page !== "admin"}>
-                <Review enabled={health.admin} visible={page === "admin"} tables={tables} onTables={setTables} />
+              <div hidden={page !== "admin" && page !== "setup"}>
+                <Review part={page === "setup" ? "setup" : "review"} enabled={health.admin} visible={page === "admin" || page === "setup"} tables={tables} onTables={setTables} />
               </div>
               <div hidden={page !== "guide"}>
                 <Guide />

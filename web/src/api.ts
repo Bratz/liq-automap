@@ -269,6 +269,7 @@ export const getFamilies = (token: string) => call<Families>("/families", { head
 export const setFamilies = (token: string, table: string, groups: Family[]) => call<Families>(`/families/${encodeURIComponent(table)}`, json("PUT", { groups }, token));
 export const proposeFamilies = (token: string, table: string) => call<{ id: string }>(`/families/${encodeURIComponent(table)}/propose`, { method: "POST", headers: auth(token) });
 export const getProposed = (id: string) => call<{ groups: Family[]; problem: string; done: boolean }>(`/describe/${id}`);
+export const getWaiting = (token: string) => call<string[]>("/waiting", { headers: auth(token) }); // what counts only once the model is retrained
 export type RuleExamples = { examples: { id: number; table: string; instruction: string; answer: RuleAnswer }[]; max: number };
 export const getRuleExamples = (token: string) => call<RuleExamples>("/rule-examples", { headers: auth(token) });
 export const addRuleExample = (token: string, table: string, instruction: string, answer: RuleAnswer) =>

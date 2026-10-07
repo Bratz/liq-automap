@@ -422,7 +422,7 @@ Deploy: server and retrain; page only if the levels change.
   B or another column". It becomes `CASE` in SQL.
 - Rule builder: the schema and prompt gain both; the "conditional words mean unsupported" guard is
   narrowed to what still cannot be done.
-- Admin examples: up to ten instruction-and-rule pairs on the Settings tab, checked against the rule
+- Admin examples: up to ten instruction-and-rule pairs on the Admin page, checked against the rule
   catalogue when saved. The prompt ships with none.
 - Guards for the four wrong cases, after each is looked at.
 - The SQL collapses identical rows, as the app's own output does.
@@ -1404,7 +1404,7 @@ Through the planner, six disguises, three seeds (right / wrong target / no-targe
 
 ### The Admin side, and the columns that fit no member (2026-10-07)
 
-- **Confirming.** Review > Settings > Lookalike columns: per target table, one family per line (a few
+- **Confirming.** Admin > Lookalike columns: per target table, one family per line (a few
   words, a colon, the columns). "Ask the model" fills it from `describe.families` where a language
   model is set up; nothing is stored until Confirm. The server refuses a column the table does not
   have, a date, a column named twice, a family of one. Kept in the `families` table and passed to

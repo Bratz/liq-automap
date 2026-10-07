@@ -1,16 +1,32 @@
 import { Download, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
-import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getFamilies, getRuleExamples, getTargets, proposeFamilies, getProposed, setFamilies, keepDictionary,
+  addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getFamilies, getWaiting, getRuleExamples, getTargets, proposeFamilies, getProposed, setFamilies, keepDictionary,
   readDictionary, readTargetDictionary, setDemoTables, uploadTarget, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
 import type { Progress, ServiceStatus } from "./api";
 import type { Changes, Dictionary, Families, Family, DictionaryRead, DictionaryRow, DraftInfo, GlossaryEntry, TargetRead, Targets, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { LABEL as RULE_LABEL, describe, describeRows } from "./ruleText";
-import { Alert, Badge, Button, Help, Segmented, type Tone } from "./ui";
+import { Alert, Badge, Button, cn, Help, Segmented, type Tone } from "./ui";
 
-type Props = { enabled: boolean; visible: boolean; tables: TargetTable[]; onTables: (t: TargetTable[]) => void };
+type Props = { part: "review" | "setup"; enabled: boolean; visible: boolean; tables: TargetTable[]; onTables: (t: TargetTable[]) => void };
+
+// The Admin page: one panel on screen at a time. lead: what the panel is for, in a sentence; when: when a change in it counts.
+const PANELS = [
+  { id: "tables", group: "Target", label: "Target tables", lead: "The tables that files are mapped into, each with its columns, types and code lists.", when: "Counts after a retrain" },
+  { id: "names", group: "Target", label: "Logical names", lead: "What a table or column is called in business words. They are compared with the names on the other side.", when: "Counts after a retrain" },
+  { id: "families", group: "Target", label: "Lookalike columns", lead: "Target columns that could be taken for one another, such as several amounts or several flags.", when: "Counts after a retrain" },
+  { id: "systems", group: "Source", label: "Source systems", lead: "Everything saved, per source system. Delete one that was a test or is gone.", when: "Deleting retrains the model" },
+  { id: "dictionaries", group: "Source", label: "Source dictionaries", lead: "What a source system says about its own columns.", when: "Counts from the next file" },
+  { id: "drafts", group: "Source", label: "Drafts", lead: "Unfinished work that reviewers kept on the server.", when: "Counts at once" },
+  { id: "glossary", group: "Matching", label: "Glossary", lead: "Short forms and the words they stand for, used when column names are compared.", when: "Counts at once" },
+  { id: "examples", group: "Matching", label: "Rule builder examples", lead: "Shows the model what an instruction written in words should turn into.", when: "Counts from the next instruction" },
+  { id: "approval", group: "Matching", label: "Automatic approval", lead: "The confidence from which a suggestion saved unchanged is approved without you.", when: "Counts from the next save" },
+] as const;
+type PanelId = (typeof PANELS)[number]["id"];
+const WHEN_TONE = (when: string): Tone => (when === "Counts at once" ? "success" : when.includes("retrain") ? "warning" : "info");
+const Pane = ({ id, now, children }: { id: PanelId; now: PanelId; children: ReactNode }) => (id === now ? <>{children}</> : null);
 type Filter = MappingStatus | "all";
 type Note = { kind: "" | "ok" | "error"; text: string };
 type Item = { id: number; status: MappingStatus };
@@ -30,6 +46,8 @@ const toggled = <K,>(set: Set<K>, key: K) => {
 function ReviewList<T extends Item>(props: {
   title: string;
   help: string;
+  lead?: string; // what approving does and when it counts, in the open
+  filter?: Filter; // given: the list has no filter of its own, and is not shown when it has nothing under it
   noun: string; // "mapping", "code-value mapping"
   statuses: readonly MappingStatus[]; // the filters to offer, in order
   rows: T[];
@@ -42,7 +60,8 @@ function ReviewList<T extends Item>(props: {
   onDelete: (ids: number[]) => void;
 }) {
   const { rows, columns, busy, noun } = props;
-  const [filter, setFilter] = useState<Filter>("pending");
+  const [own, setFilter] = useState<Filter>("pending");
+  const filter = props.filter ?? own;
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [toDelete, setToDelete] = useState<number[]>([]); // ids awaiting the "are you sure" step
 
@@ -62,17 +81,21 @@ function ReviewList<T extends Item>(props: {
     clear();
   };
 
+  if (props.filter && shown.length === 0) return null;
   return (
     <section className="card-base">
       <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
         <h2 className="section-title">{props.title}</h2>
         <Help label={`About ${props.title.toLowerCase()}`}>{props.help}</Help>
+        {props.lead && <span className="caption">{props.lead}</span>}
         <span className="flex-1" />
-        <Segmented<Filter>
-          label={`Filter ${noun}s by status`} value={filter}
-          onChange={(f) => { setFilter(f); clear(); }}
-          options={([...props.statuses, "all"] as Filter[]).map((f) => ({ value: f, label: <>{LABEL[f]} <span className="tabular-nums opacity-60">{count(f)}</span></> }))}
-        />
+        {!props.filter && (
+          <Segmented<Filter>
+            label={`Filter ${noun}s by status`} value={filter}
+            onChange={(f) => { setFilter(f); clear(); }}
+            options={([...props.statuses, "all"] as Filter[]).map((f) => ({ value: f, label: <>{LABEL[f]} <span className="tabular-nums opacity-60">{count(f)}</span></> }))}
+          />
+        )}
       </div>
       {picked.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-b border-edge-subtle bg-surface-muted/50 px-4 py-2">
@@ -1151,7 +1174,7 @@ function Thresholds({ tables, waiting, busy, onSet }: { tables: TargetTable[]; w
   );
 }
 
-export default function Review({ enabled, visible, tables, onTables }: Props) {
+export default function Review({ part, enabled, visible, tables, onTables }: Props) {
   // ponytail: the token lives in memory only, so a page reload signs the admin out
   const [token, setToken] = useState("");
   const [password, setPassword] = useState("");
@@ -1171,7 +1194,10 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const [progress, setProgress] = useState<Progress[]>([]);
   const [note, setNote] = useState<Note>({ kind: "", text: "" });
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"review" | "changes" | "status" | "settings">("review");
+  const [tab, setTab] = useState<"review" | "changes" | "status">("review");
+  const [filter, setFilter] = useState<Filter>("pending"); // one for the whole queue
+  const [panel, setPanel] = useState<PanelId>("tables");
+  const [waiting, setWaiting] = useState<string[]>([]); // what counts only once the model is retrained
   const [system, setSystem] = useState(""); // "" = every source system
 
   const fail = (e: unknown) => {
@@ -1197,6 +1223,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
     getAllDrafts(token).then(setDrafts).catch(fail);
     getStatus(token).then(setStatus).catch(fail);
     getProgress(token).then(setProgress).catch(fail);
+    getWaiting(token).then(setWaiting).catch(fail);
   };
   useEffect(() => {
     if (token && visible) load();
@@ -1224,6 +1251,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
       return false;
     } finally {
       setBusy(false);
+      getWaiting(token).then(setWaiting).catch(() => {}); // any action may have added to it, and a retrain empties it
     }
   };
   const n = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -1298,6 +1326,20 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   const leftOut = here(rows).filter((m) => m.rule === "skip");
   const pending = [rows, values, shapes].reduce((sum, list) => sum + list.filter((r) => r.status === "pending").length, 0);
   const pct = (x: number) => `${Math.round(x * 100)}%`;
+  // The queue: everything saved under the chosen status, in groups of one source system and what it is for.
+  const under = <T extends Item>(list: T[]) => list.filter((r) => filter === "all" || r.status === filter);
+  const forTable = (m: Mapping) => `${m.source_system} → ${m.target.split(".")[0]}`;
+  const notMigrated = (m: Mapping) => `${m.source_system} → columns not migrated`;
+  const forChoice = (s: StoredStructure) => `${s.source_system} → ${s.table_name}`;
+  const forCodes = (v: ValueMapping) => `${v.source_system} → code list ${v.code_name}`;
+  const groups = new Map<string, number>();
+  const tally = <T extends Item>(list: T[], of: (r: T) => string) => under(list).forEach((r) => groups.set(of(r), (groups.get(of(r)) ?? 0) + 1));
+  tally(mapped, forTable);
+  tally(leftOut, notMigrated);
+  tally(here(shapes), forChoice);
+  tally(here(values), forCodes);
+  const everything = [...here(rows), ...here(shapes), ...here(values)] as Item[];
+  const unfilled = progress.filter((p) => p.mandatory_unfilled.length).length;
   // why a mapping was not approved on save
   const why = (m: Mapping) => {
     if (m.status !== "pending") return "";
@@ -1311,16 +1353,25 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
   return (
     <div className="space-y-4">
       <div className="sticky top-14 z-20 -mx-6 flex flex-wrap items-center gap-3 border-b border-edge-subtle bg-surface-page px-6 py-2">
-        <Segmented
-          label="Part of the admin page" value={tab} onChange={setTab}
-          options={[
-            { value: "review", label: <>To review <span className="tabular-nums opacity-60">{pending}</span></> },
-            { value: "changes", label: "Suggestions kept" },
-            { value: "status", label: "Status and progress" },
-            { value: "settings", label: "Settings" },
-          ]}
-        />
-        {tab === "review" && systems.length > 1 && (
+        {part === "review" && (
+          <Segmented
+            label="Part of the review page" value={tab} onChange={setTab}
+            options={[
+              { value: "review", label: <>To review <span className="tabular-nums opacity-60">{pending}</span></> },
+              { value: "changes", label: "Suggestions kept" },
+              { value: "status", label: "Status and progress" },
+            ]}
+          />
+        )}
+        {part === "review" && tab === "review" && (
+          <Segmented<Filter>
+            label="Show by status" value={filter} onChange={setFilter}
+            options={(["pending", "auto_approved", "approved", "rejected", "all"] as Filter[]).map((f) => ({
+              value: f, label: <>{LABEL[f]} <span className="tabular-nums opacity-60">{f === "all" ? everything.length : everything.filter((r) => r.status === f).length}</span></>,
+            }))}
+          />
+        )}
+        {part === "review" && tab === "review" && systems.length > 1 && (
           <select className="control-sm w-auto" aria-label="Show one source system" value={system} onChange={(e) => setSystem(e.target.value)}>
             <option value="">Every source system</option>
             {systems.map((s) => (
@@ -1329,7 +1380,7 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           </select>
         )}
         <span className="flex-1" />
-        <Button size="sm" icon={<RefreshCw className="h-4 w-4" aria-hidden />} onClick={train} loading={busy} disabled={approved === 0}
+        <Button size="sm" icon={<RefreshCw className="h-4 w-4" aria-hidden />} onClick={train} loading={busy} disabled={approved === 0 && waiting.length === 0}
                 title={`Learn from the ${n(approved, "approved mapping")}, so similar columns under other names are recognised too`}>
           Retrain the model
         </Button>
@@ -1338,16 +1389,47 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         </Button>
       </div>
       {banner}
-      {tab === "review" && (
-        <>
+      {waiting.length > 0 && (
+        <Alert tone="warning" action={<Button size="xs" disabled={busy} onClick={train}>Retrain now</Button>}>
+          <strong>Waiting for a retrain:</strong> {waiting.join(", ")}. These do nothing until the model is retrained.
+        </Alert>
+      )}
+      {part === "review" && (
+        <p className="flex flex-wrap items-center gap-x-1 gap-y-1 text-body-sm">
+          <span className="font-medium">Needs you:</span>
+          {pending === 0 && unfilled === 0 && <span className="caption">nothing right now.</span>}
+          {pending > 0 && (
+            <Button size="xs" variant="ghost" onClick={() => { setTab("review"); setFilter("pending"); setSystem(""); }}>
+              {pending} to decide
+            </Button>
+          )}
+          {unfilled > 0 && (
+            <Button size="xs" variant="ghost" onClick={() => setTab("status")}>
+              {n(unfilled, "table")} with a mandatory column not filled
+            </Button>
+          )}
+        </p>
+      )}
+      {part === "review" && tab === "review" && groups.size === 0 && (
+        <p className="caption card-base px-4 py-6">{everything.length === 0 ? "Nothing has been saved yet." : `Nothing ${filter === "all" ? "here" : LABEL[filter].toLowerCase()}.`}</p>
+      )}
+      {part === "review" && tab === "review" && [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([group, count]) => (
+        <details key={group} className="card-base">
+          <summary className="flex cursor-pointer items-center gap-3 px-4 py-3">
+            <span className="section-title ident !text-body">{group}</span>
+            <Badge tone={filter === "all" ? "neutral" : STATUS_TONE[filter]}>{count}{filter === "all" ? "" : ` ${LABEL[filter].toLowerCase()}`}</Badge>
+          </summary>
+          <div className="space-y-4 border-t border-edge-subtle p-4">
       <ReviewList
         title="Column mappings"
         help="An approved mapping is used whenever its source columns appear again from the same source system for the same table; a plain copy is also a hint for other systems. Auto-approved ones are already in effect: approve to confirm, reject to reverse. Rejecting stops a mapping being suggested for that system."
         {...reviewed("mapping", setStatusBulk, deleteMappings)}
         statuses={["pending", "auto_approved", "approved", "rejected"]}
-        rows={mapped}
+        filter={filter}
+        lead="Approved: used for this system's next file at once, and learned for other systems after a retrain."
+        rows={mapped.filter((m) => forTable(m) === group)}
         columns={[
-          { label: "Source system", cell: (m) => m.source_system, sub: (m) => m.source_file },
+          { label: "File", cell: (m) => m.source_file, muted: true },
           { label: "Target column", cell: (m) => m.target, strong: true },
           { label: "Filled by", cell: (m) => describe(m), sub: (m) => (m.note ? `Note: ${m.note}` : "") },
           { label: "Confidence", cell: (m) => (m.confidence == null ? "—" : pct(m.confidence)), sub: why },
@@ -1360,9 +1442,11 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         help="Each row says that a source column is deliberately not migrated. Once approved, the column is left out of that source system's next file without being asked about again."
         {...reviewed("left-out column", setStatusBulk, deleteMappings)}
         statuses={STATUSES}
-        rows={leftOut}
+        filter={filter}
+        lead="Approved: left out of this system's next file without being asked about. At once."
+        rows={leftOut.filter((m) => notMigrated(m) === group)}
         columns={[
-          { label: "Source system", cell: (m) => m.source_system, sub: (m) => m.source_file },
+          { label: "File", cell: (m) => m.source_file, muted: true },
           { label: "Source column", cell: (m) => m.sources.join(", "), strong: true },
         ]}
         describe={(m) => `${m.source_system} ${m.sources.join(", ")} left out`}
@@ -1373,9 +1457,11 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         help="Each row says that a source system's file feeds a target table, and which of its rows do. Once approved, the table is chosen and its rows routed the same way for that system's next file."
         {...reviewed("table choice", setStructureStatus, deleteStructures)}
         statuses={STATUSES}
-        rows={here(shapes)}
+        filter={filter}
+        lead="Approved: the table is chosen and its rows routed the same way for this system's next file. At once."
+        rows={here(shapes).filter((m) => forChoice(m) === group)}
         columns={[
-          { label: "Source system", cell: (m) => m.source_system, sub: (m) => m.source_file },
+          { label: "File", cell: (m) => m.source_file, muted: true },
           { label: "Target table", cell: (m) => m.table_name, strong: true },
           { label: "Rows that feed it", cell: (m) => describeRows(m) },
         ]}
@@ -1387,8 +1473,9 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         help="Each row says what one value means in one source system. Once approved, it is the suggestion for that value in every target column that uses the same code list. No retraining is needed."
         {...reviewed("code-value mapping", setValueStatus, deleteValueMappings)}
         statuses={STATUSES}
-        rows={here(values)}
-        group={(m) => `${m.source_system} · ${m.code_name}`}
+        filter={filter}
+        lead="Approved: suggested for this value wherever the same code list is used. At once."
+        rows={here(values).filter((m) => forCodes(m) === group)}
         columns={[
           { label: "Source value", cell: (m) => m.source_value, strong: true },
           { label: "Target code", cell: (m) => m.target_value, strong: true },
@@ -1397,12 +1484,33 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
         describe={(m) => `${m.source_system} ${m.code_name} ${m.source_value} to ${m.target_value}`}
         deleteNote=""
       />
-        </>
-      )}
-      {tab === "changes" && changes && <ChangesView data={changes} />}
-      {tab === "status" && status && <StatusView status={status} progress={progress} />}
-      {tab === "settings" && (
-        <>
+          </div>
+        </details>
+      ))}
+      {part === "review" && tab === "changes" && changes && <ChangesView data={changes} />}
+      {part === "review" && tab === "status" && status && <StatusView status={status} progress={progress} />}
+      {part === "setup" && (
+        <div className="grid gap-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
+          <nav aria-label="Admin panels" className="space-y-3 lg:sticky lg:top-28 lg:self-start">
+            {["Target", "Source", "Matching"].map((g) => (
+              <div key={g}>
+                <div className="caption px-2 pb-1 font-medium uppercase tracking-wide">{g}</div>
+                {PANELS.filter((x) => x.group === g).map((x) => (
+                  <button key={x.id} type="button" aria-current={panel === x.id ? "page" : undefined} onClick={() => setPanel(x.id)}
+                          className={cn("block w-full rounded-md px-2 py-1.5 text-left text-body-sm", panel === x.id ? "bg-surface-muted font-medium" : "hover:bg-surface-muted/50")}>
+                    {x.label}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
+          <div className="min-w-0 space-y-3">
+            {PANELS.filter((x) => x.id === panel).map((x) => (
+              <p key={x.id} className="flex flex-wrap items-center gap-2 text-body-sm">
+                {x.lead} <Badge tone={WHEN_TONE(x.when)}>{x.when}</Badge>
+              </p>
+            ))}
+      <Pane id="tables" now={panel}>
       {targets && (
         <TargetTables
           found={targets}
@@ -1436,6 +1544,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           onRetrain={train}
         />
       )}
+      </Pane>
+      <Pane id="drafts" now={panel}>
       <Drafts
         found={drafts}
         busy={busy}
@@ -1447,6 +1557,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           })
         }
       />
+      </Pane>
+      <Pane id="systems" now={panel}>
       <Systems
         systems={systems}
         busy={busy}
@@ -1459,6 +1571,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           if (deleted) train(); // so the model forgets what it learned from them
         }}
       />
+      </Pane>
+      <Pane id="glossary" now={panel}>
       <Glossary
         entries={glossary}
         busy={busy}
@@ -1475,6 +1589,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           })
         }
       />
+      </Pane>
+      <Pane id="names" now={panel}>
       {names && (
         <Names
           names={names}
@@ -1495,6 +1611,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           onRetrain={train}
         />
       )}
+      </Pane>
+      <Pane id="dictionaries" now={panel}>
       <Dictionaries
         found={dictionaries}
         busy={busy}
@@ -1519,6 +1637,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           })
         }
       />
+      </Pane>
+      <Pane id="examples" now={panel}>
       {examples && (
         <Examples
           tables={tables}
@@ -1538,6 +1658,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           }
         />
       )}
+      </Pane>
+      <Pane id="families" now={panel}>
       {families && (
         <FamiliesPanel
           tables={tables}
@@ -1552,6 +1674,8 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           }
         />
       )}
+      </Pane>
+      <Pane id="approval" now={panel}>
       <Thresholds
         tables={tables}
         waiting={rows.filter((m) => m.status === "pending" && m.rule !== "skip")}
@@ -1566,7 +1690,9 @@ export default function Review({ enabled, visible, tables, onTables }: Props) {
           })
         }
       />
-        </>
+      </Pane>
+          </div>
+        </div>
       )}
     </div>
   );

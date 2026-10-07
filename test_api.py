@@ -1298,4 +1298,10 @@ def test_an_admin_confirms_families_of_lookalike_columns_and_training_uses_them(
     assert got["groups"][0]["columns"] == ["loan.loan_id", "loan.customer_id"] and client.get(url, headers=auth).json()["families"]["loan"][0]["what"] == "two numbers"
     # used from the next training on
     assert [sorted(f["shapes"]) for f in main._train()["loan"].families] == [["loan.all_in_rate", "loan.principal_amount"]]
-    assert put([]).json()["families"] == {} and main._train()["loan"].families == []
+    # and until then they are listed as waiting for a retrain
+    waiting = lambda: client.get("/api/v1/waiting", headers=auth).json()
+    main._mappers = main._train()
+    assert client.get("/api/v1/waiting").status_code == 401 and "lookalike columns changed" not in waiting()
+    assert put([]).json()["families"] == {} and "lookalike columns changed" in waiting()
+    main._mappers = main._train()
+    assert main.get_mapper("loan").families == [] and "lookalike columns changed" not in waiting()

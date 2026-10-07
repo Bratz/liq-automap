@@ -97,8 +97,9 @@ def _train():
     # which training this is: when, and a mark of the glossary and the names it was trained with
     told = json.dumps([sorted(automap._glossary.items()), sorted(field_names.items()), sorted(table_names.items())])
     run = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{hashlib.sha256(told.encode()).hexdigest()[:8]}"
+    told = {"families": db.families(), "approved": db.approved_ids()}  # what else it was given: _waiting compares
     for m in mappers.values():
-        m.run = run
+        m.run, m.told = run, told
     article_model.save_tables(mappers, MODEL_DIR)
     return mappers
 
@@ -1211,15 +1212,27 @@ def _answers(url):
         return f"does not answer ({type(e).__name__})"
 
 
+@app.get("/api/v1/waiting", dependencies=[Depends(require_admin)])
+def _waiting():
+    """What an admin changed that counts only once the models are retrained, in words; none: nothing waits.
+    Target tables added or removed, logical names, lookalike columns, and approved mappings not learned from yet."""
+    told = next((getattr(m, "told", None) for m in get_mappers().values()), None) or {"families": {}}  # models saved before this was kept
+    out = [f"{t['table']} ({t['waiting']})" for t in _targets()["tables"] if t["waiting"]] + (["logical names changed"] if _names_listing()["pending"] else [])
+    if db.families() != told["families"]:
+        out.append("lookalike columns changed")
+    new = len(set(db.approved_ids()) ^ set(told.get("approved", db.approved_ids())))
+    return out + ([f"{new} approved mapping{'' if new == 1 else 's'} not learned from yet"] if new else [])
+
+
 @app.get("/api/v1/status", dependencies=[Depends(require_admin)])
 def status():
     """What the service is running on: the training in use and what waits for the next one, and whether the
     database and the two model servers answer."""
     counts = {s["source_system"]: s["mappings"] for s in db.source_systems()}  # the database answers, or there is no answer at all
-    run, targets = _run(), _targets()["tables"]
+    run = _run()
     return {"model_run": run, "trained": f"{run[:4]}-{run[4:6]}-{run[6:8]} {run[9:11]}:{run[11:13]} UTC" if re.match(r"\d{8}T\d{6}Z", run) else "",
             "tables": len(get_mappers()), "columns": sum(len(m.targets) for m in get_mappers().values()),
-            "waiting": [f"{t['table']} ({t['waiting']})" for t in targets if t["waiting"]] + (["logical names changed"] if _names_listing()["pending"] else []),
+            "waiting": _waiting(),
             "services": [{"name": "Database", "state": "answers"}, {"name": "Rule builder (language model)", "state": _answers(describe.LLM_URL)},
                          {"name": "Logical names (embedding model)", "state": _answers(names.EMBED_URL)}],
             "saving": ALLOW_WRITES, "source_systems": len(counts), "mappings": sum(counts.values()), "drafts": len(db.list_drafts())}
