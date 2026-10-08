@@ -481,7 +481,7 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
               )}
               <div className="overflow-x-auto">
               <table className="data">
-                <thead><tr><th scope="col" className="w-8" /><th scope="col">What happens</th><th scope="col">Table</th><th scope="col">Columns</th><th scope="col">Rows kept</th><th scope="col">Code lists</th><th scope="col" /></tr></thead>
+                <thead><tr><th scope="col" className="w-8" /><th scope="col">What happens</th><th scope="col">Table</th><th scope="col" /></tr></thead>
                 <tbody>
                   {[...zipRead.files].sort((a, b) => Number(!!b.problem) - Number(!!a.problem)).map((f) => (
                     <Fragment key={f.file}>
@@ -491,10 +491,14 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
                           {f.problem ? <Badge tone="error">Left out</Badge> : off.has(f.table) ? <Badge tone="neutral">Not added</Badge>
                             : f.replaces ? <Badge tone="warning">Will replace {f.table}</Badge> : <Badge tone="success">Will be added</Badge>}
                         </td>
-                        <td className={f.problem ? undefined : "font-mono text-[0.8125rem]"} title={f.file}>{f.problem ? f.file : f.table}</td>
-                        <td className="tabular-nums">{f.columns || ""}</td>
-                        <td className="tabular-nums">{f.problem || !f.rows ? "" : <>{f.kept}{f.rows > f.kept && <span className="caption"> of {f.rows}</span>}</>}</td>
-                        <td className="tabular-nums">{f.problem ? "" : f.code_lists}</td>
+                        <td title={f.file}>
+                          <span className={f.problem ? undefined : "font-mono text-[0.8125rem]"}>{f.problem ? f.file : f.table}</span>
+                          {!f.problem && (
+                            <div className="caption tabular-nums">
+                              {f.columns} columns · {f.rows > f.kept ? `${f.kept} of ${f.rows}` : f.kept} rows kept · {f.code_lists} {f.code_lists === 1 ? "code list" : "code lists"}
+                            </div>
+                          )}
+                        </td>
                         <td className="text-right">
                           {f.detail && (
                             <Button size="xs" variant="ghost" aria-expanded={inside.has(f.file)} onClick={() => setInside((now) => toggled(now, f.file))}>
@@ -504,23 +508,22 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
                         </td>
                       </tr>
                       {(f.problem || f.note) && (
-                        <tr className={f.problem ? "attention" : undefined}><td /><td colSpan={6} className={f.problem ? "!pt-0 text-body-sm" : "!pt-0 caption"}>{f.problem ? sentence(f.problem) : f.note}</td></tr>
+                        <tr className={f.problem ? "attention" : undefined}><td /><td colSpan={3} className={f.problem ? "!pt-0 text-body-sm" : "!pt-0 caption"}>{f.problem ? sentence(f.problem) : f.note}</td></tr>
                       )}
                       {inside.has(f.file) && f.detail && (
                         <tr>
                           <td />
-                          <td colSpan={6}>
-                            <table className="data">
-                              <thead><tr><th scope="col">Column</th><th scope="col">Logical name</th><th scope="col">Declared</th><th scope="col">Code list and its values</th></tr></thead>
-                              <tbody>
-                                {f.detail.columns.map((c) => (
-                                  <tr key={c.column}>
-                                    <td className="font-mono text-[0.8125rem]">{c.column}</td><td>{c.name}</td><td className="caption">{c.datatype}{c.length ? `(${c.length})` : ""}</td>
-                                    <td>{c.code && <><span className="font-mono text-[0.8125rem]">{c.code}</span> <span className="caption">{(f.detail!.codes[c.code] ?? []).join(", ")}</span></>}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
+                          <td colSpan={3}>
+                            <ul className="space-y-1.5" aria-label={`Columns of ${f.table}`}>
+                              {f.detail.columns.map((c) => (
+                                <li key={c.column} className="text-body-sm">
+                                  <span className="font-mono text-[0.8125rem] font-medium">{c.column}</span>{" "}
+                                  <span className="caption">{c.datatype}{c.length ? `(${c.length})` : ""}</span>
+                                  {c.name && <> · {c.name}</>}
+                                  {c.code && <span className="caption"> · {c.code}: {(f.detail!.codes[c.code] ?? []).join(", ")}</span>}
+                                </li>
+                              ))}
+                            </ul>
                           </td>
                         </tr>
                       )}
