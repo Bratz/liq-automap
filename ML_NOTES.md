@@ -1552,3 +1552,32 @@ Admin > Target tables > Add from files: one workbook, one CSV, or a zip of them.
 - In the local preview a table trained earlier and not in its fresh database is said to be "from the
   repository": the preview keeps its models and not its database. Not so on the live site.
 
+
+### The character-level CNN again, on top of the family step: not ahead on any start (2026-10-08)
+
+Asked for because the first comparison (2026-10-06) was made before the family step. The same CNN, the
+value model only changed, through the planner with the 35 groups of `bench/families.json`; six
+disguises, three seeds; the linear model through the same script. Experiment script only.
+
+| Value model | Single values, mean of 12 tables | Right of 2,484 | Wrong target | No-target placed (of 270) | Facility (14) | System A own / cryptic (17) |
+|---|---|---|---|---|---|---|
+| linear, as now | 0.823 | 2,454 | 2 | 18 | 12, 2 wrong | 16 / 16 |
+| CNN, start 0 | 0.829 | 2,453 | 2 | 24 | 12, 1 wrong | 16 / 16 |
+| CNN, start 1 | 0.828 | 2,453 | 2 | 21 | 12, 1 wrong | 16 / 16 |
+| CNN, start 2 | 0.828 | 2,445 | 11 | 20 | 12, 2 wrong | 16 / 15 |
+| CNN, start 3 | 0.829 | 2,450 | 1 | 26 | 12, 2 wrong | 16 / 16 |
+| CNN, start 4 | 0.829 | 2,448 | 6 | 24 | 14 | 16 / 15, 1 wrong |
+
+- **Fewer right on every start** (1 to 9 fewer), **more no-target columns placed on every start** (20 to
+  26 against 18). On a wrong target: one start better by one, two level, two worse (6 and 11).
+- Where it loses: the two sets whose headers say nothing (402 to 406 of 414 against 405, and 6 to 9
+  no-target columns placed against 5). With the header gone the family step leans on the votes to say
+  that a column is one of a family, and the CNN's votes take in more columns that have no target.
+- The edge it had before the family step, fewer columns on a wrong target, is gone: the family step
+  brought the linear model from 10 to 2.
+- It still reads single values a little better (0.828 to 0.829 against 0.823), the same on each start.
+  As before that does not carry into the mapping.
+- Sample files: one start puts both swapped amounts of the facility file right (14 of 14); two starts
+  lose a column of the System A file under cryptic headers. No pattern.
+- By the rule: fails on every start. **Not adopted; the linear model stays.** The linear figures are
+  the ones measured before (2,454 / 2 / 18), so the two were on the same footing.
