@@ -164,7 +164,7 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="LIQ column automapper", lifespan=lifespan)
+app = FastAPI(title="Dovetail", lifespan=lifespan)
 
 
 def _records(df):
@@ -1156,7 +1156,7 @@ def package(source_system: str, dialect: str = "ansi"):
                                                                "meaning": [means.get((name, str(v)), "") for v in pairs.values()]}).to_csv(index=False)
     waiting = int((mine.status == "pending").sum())
     files["README.txt"] = "\n".join([
-        f"Mapping package for source system {system}", f"Written {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())} by the column automapper; model {_run()}", "",
+        f"Mapping package for source system {system}", f"Written {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())} by Dovetail; model {_run()}", "",
         "Built from APPROVED mappings only." + (f" {waiting} saved mappings still wait for an admin and are not in here." if waiting else ""), "",
         "specification.xlsx   what fills each target column, the code values and the table choices",
         f"sql/                 one INSERT ... SELECT per target table, written as {sqlgen.DIALECTS[dialect]}: {sqlgen._RUN[dialect]}",

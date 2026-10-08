@@ -42,7 +42,7 @@ export default function App() {
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-900 text-white ring-1 ring-accent-500/60 dark:bg-primary-800">
             <ArrowRightLeft className="h-4 w-4" aria-hidden />
           </span>
-          <span className="text-body font-medium tracking-[-0.01em]">Column automapper</span>
+          <span className="text-body font-medium tracking-[-0.01em]">Dovetail</span>
         </div>
         <nav aria-label="Pages" className="flex shrink-0 flex-wrap gap-1 p-3 lg:flex-col lg:flex-nowrap">
           {PAGES.map((p) => (

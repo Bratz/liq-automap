@@ -1,4 +1,4 @@
-"""Shared helpers of the column automapper: name normalisation and abbreviation-aware header
+"""Shared helpers of Dovetail, the column automapper: name normalisation and abbreviation-aware header
 similarity, applying reviewer decisions to the model's ranking (suggest), reading source files and
 the target folder (tables, datatypes.csv, codes.csv), and disguising target data as source files
 for evaluation (simulate). The model itself is in article_model.py.

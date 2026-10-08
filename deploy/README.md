@@ -1,4 +1,4 @@
-# Deploying the LIQ automapper (OCI VM + Vercel)
+# Deploying Dovetail (OCI VM + Vercel)
 
 **Status: live since 2026-10-02** — https://liq-automap.vercel.app, API at
 https://liq.161-33-9-182.sslip.io. It serves the synthetic demo schema (no target data mounted),

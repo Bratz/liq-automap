@@ -1,4 +1,6 @@
-# LIQ column automapper
+# Dovetail
+
+Fits source files to target tables: a column automapper for LIQ migrations.
 
 Predicts which target-schema column each column of an arbitrary source file maps to, following [this article](https://mahimarnab.medium.com/automapping-of-column-names-and-datatypes-based-on-data-present-4d326d9227ff):
 each value becomes a row of character codes, a Keras network predicts the column it came from, and

@@ -1,4 +1,4 @@
-# LIQ automapper on the OCI VM shared with vam-portal and uc05. Caddy (owned by vam-portal) is the
+# Dovetail on the OCI VM shared with vam-portal and uc05. Caddy (owned by vam-portal) is the
 # only public entry point; nothing here publishes a port to the host.
 #
 # `name` is pinned: Compose otherwise names a project after its directory, and the siblings' compose
