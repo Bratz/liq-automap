@@ -1521,6 +1521,34 @@ Admin > Target tables > Add from files: one workbook, one CSV, or a zip of them.
 - `article_model.save_tables` now removes the folder of a table it was not given. After the fix was
   deployed and the model retrained, the live site has one table (run `20261008T014708Z`) and the family
   step still reports the two columns that fit no member.
-- Not yet seen on the live site: that it holds across a restart. The next deploy will show it.
+- Seen on the live site on 2026-10-08: after the next deploy restarted the server it still has one table,
+  on the same run.
 - Any figure read from the live site between a deploy and the next retrain before this fix may have
   been taken with the demo tables present; the BaNCS model itself was always the latest trained.
+
+### The upload tried on the live site, and what that turned up (2026-10-08)
+
+- **Read only, nothing stored**, with the fictitious zip chosen by hand in the page (the browser pane
+  does not let a public page read a file from this machine, and that was left as it is). All nine
+  headings found; the two files that do not fit on top with their reasons; four tables at 1,000 of
+  1,500 rows and one at all 40; code lists read both ways; a table unticked; a heading taken away and
+  put back; a CSV on its own with its note; an empty CSV and a text file refused. No sideways scroll at
+  a width of 570 px.
+- **Timing on the VM:** choosing another heading took 2.5 to 3 s four times, and more than 20 s once,
+  the first time. Not explained; it may have been the collision below.
+- Not tried on the live site: adding the tables, a real drag and drop, one workbook on its own.
+- **Requests that came together after tables were uploaded could fail** (found locally, fixed). The
+  uploaded tables are written out as folders the first time they are needed; two requests arriving
+  together both found no folder, and one failed with a server error, or could have read a folder half
+  written. The page asks for about fifteen things at once after a retrain, so it met this at once: the
+  banner of what waits kept a line that was no longer true. The folders are now written by one request
+  at a time (`_writing`); a test sends sixteen requests together, and fails without the fix.
+- **On the page:** everything is read again after a retrain (the list of target tables kept its marks
+  of what was waiting until the next sign-in); an answer about what waits is used only if it is the
+  answer to the last question asked; where nothing in an upload fits there is no button, and a line
+  says so.
+- Left as it is: the banner follows an action by a second or two, and until it has come "Retrain the
+  model" can still be greyed out where nothing is approved.
+- In the local preview a table trained earlier and not in its fresh database is said to be "from the
+  repository": the preview keeps its models and not its database. Not so on the live site.
+
