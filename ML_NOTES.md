@@ -1428,3 +1428,99 @@ Through the planner, six disguises, three seeds (right / wrong target / no-targe
 - Not verified: "Ask the model" through the page against the real model (locally there is none; the
   endpoint is tested with a stand-in, the prompt was run on the VM by the bench workflow).
 
+
+### The family step on the live site (2026-10-07)
+
+- **Switched on.** "Ask the model" was run through the page against the model on the VM for the first
+  time: about a minute, three groups for `IDS_GBP_BP_DOCUMNT`. Its "Document Details" group also held
+  `IMG_LOC`, `IMG_EXT`, `VRSN_NUM` and `DOC_TXN_NUM`, which are no lookalikes of the codes; the group
+  was cut to the four coded columns, as checked for the bench, and confirmed: identifiers (5), document
+  codes (4), `ROW_ID` and `OU_ID`. Then retrained. So the model's proposal needed a correction here too.
+- **Live against the bench, column by column**, System A file, 23 source columns (17 with a target):
+
+  | | Bench model | Live | Columns that differ |
+  |---|---|---|---|
+  | own headers | 20 right | 21 right | 1 |
+  | cryptic headers | 21 right | 21 right | 0 |
+
+  Of the 17 with a target both get 16 in both runs. The one difference: under own headers the bench
+  model places `LEVEL_REFERENCE` (no target) in `OLD_INSTRMNT_ID` at 0.31, just over the floor of 0.3;
+  live leaves it out. Confidences under own headers differ a little on several columns (`OU_CODE`
+  0.73 live, 0.88 bench); not traced, the likeliest cause is the embedding server (the local one is
+  not the VM's). Under cryptic headers every basis and confidence agrees to two decimals.
+- The same two errors on both: `PRPS_CODE` left out (`DCMNT_PRPS` takes `DOC_PRPS`), and
+  `REQ_BY_LAW_FLAG` (no target) placed in `IMG_EXT` on its values alone. Under cryptic headers both
+  report `PARTY_ID` and `LEVEL_REFERENCE` as fitting no member, rightly.
+- The file's rows are the invented sample: this shows that live behaves as the bench does, not how
+  either does on real data.
+
+### What waits for a retrain, in one place (2026-10-07)
+
+- `GET /api/v1/waiting`: target tables added or removed, logical names changed, lookalike columns
+  changed, approved mappings not learned from yet. A training marks its models with what it was
+  given (`told`: the confirmed families, the ids of the approved mappings) and the endpoint compares.
+  More than three tables added or removed are counted, not named.
+- A model saved before this has no mark: lookalike columns still compare (against none), approved
+  mappings are not counted until the next retrain.
+- The glossary is not in it: a change there is in force at once.
+
+### Review and Admin: two pages (2026-10-07)
+
+Asked for because the Review page was "too confusing" and a long scroll. Nothing in the matching changed.
+
+- **Review** is one queue: one status filter and one source-system filter for everything, in groups
+  of a source system and what it is for (`SYS-A → customer`), collapsed, pending first. A group shows
+  only the kinds it has. A line on top says what needs the admin; Suggestions kept and Status and
+  progress stay as tabs.
+- **Admin** is its own entry in the side rail, behind the same sign-in: one panel on screen at a time,
+  under Target (target tables, logical names, lookalike columns), Source (source systems, source
+  dictionaries, drafts) and Matching (glossary, rule builder examples, automatic approval). The names
+  were kept; each panel has a sentence saying what it is and a mark saying when a change counts.
+- One banner for what waits for a retrain, on both pages, and one retrain button, in the bar.
+- Not there: approving a whole group in one step; a form half filled in is lost when another panel is
+  opened. Not checked: phone width, dark mode.
+
+### Target tables from files (2026-10-07)
+
+Admin > Target tables > Add from files: one workbook, one CSV, or a zip of them.
+
+- **A workbook per table**, named after it. The dictionary is the sheet where most roles find a
+  heading, under a title line if there is one; the data is another sheet under the dictionary's column
+  names. Which heading is which is proposed once and applies to every file; an admin can change it.
+  Two roles were added to a target dictionary: the long description, and the values a column may take.
+- **Code lists are made from the dictionary**: the Code Value Domain is the list's name and the Code
+  Value Number its values, read either as `1=Active; 2=Dormant` or as `A, B, C`. This replaces the
+  earlier decision to keep the allowed values without using them: they now count as code lists do
+  (evidence for a column, offers in the code-value step). Allowed values without a domain are ignored.
+  The long description is kept in the stored dictionary and enters no score.
+- **A CSV is the data alone**: its columns are kept as text, with no key, mandatory columns, code
+  lists or logical names, and the page says so before adding. The SQL generated for such a table
+  treats every column as text.
+- Of a table's data at most 1,000 rows are kept (a fixed random sample). An uploaded table of the same
+  name is replaced. A file that does not fit is listed with the reason and left out; the rest are
+  added. At most 60 files and 40 MB. The tables are offered after a retrain.
+- The workbooks of the last few uploads are kept read in memory, so choosing another heading or adding
+  does not read them again (about 1 s against 4 to 5 s); a restart of the server reads again.
+- `samples/bulk/fictitious_target_tables.zip` (with `make.py` beside it): five invented tables, allowed
+  values written both ways, and two files that do not fit. **Invented**: it tests the upload and its
+  page, and says nothing about how the layout of a real dictionary will be read.
+- The page was reviewed as a user would meet it and ten things were changed: what happens to a file
+  comes first, left-out files on top with the reason on a line of its own, "Will be added" before
+  adding, a visible reading state, the nine heading choices behind one line when all are found, a look
+  inside a table (columns, declared types, code lists with values), a tick per table, errors beside
+  the drop area, a drop area that states the limits.
+- Not checked: a real drag and drop, a large zip, phone width, dark mode, keyboard-only use, and one
+  workbook on its own through the browser (the API test covers it).
+
+### Saved models of removed tables came back after a restart (2026-10-08, fixed)
+
+- A training saved the models it trained and left the folders of tables it no longer trained; a
+  restart loads every folder there is. So after each deploy the live site offered the 11 demo tables
+  again, with their old models, although they were switched off. This is also why it listed 12 tables
+  on 7 October.
+- `article_model.save_tables` now removes the folder of a table it was not given. After the fix was
+  deployed and the model retrained, the live site has one table (run `20261008T014708Z`) and the family
+  step still reports the two columns that fit no member.
+- Not yet seen on the live site: that it holds across a restart. The next deploy will show it.
+- Any figure read from the live site between a deploy and the next retrain before this fix may have
+  been taken with the demo tables present; the BaNCS model itself was always the latest trained.
