@@ -530,19 +530,22 @@ function TargetTables({ found, busy, onRead, onAdd, onReadZip, onAddZip, onDelet
               </table>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <Button size="xs" variant="accent" disabled={busy || !!working || chosen.length === 0}
-                        onClick={async () => {
-                          setWorking("Adding the tables…");
-                          const done = await onAddZip(zip, zipRead.roles, chosen.map((f) => f.table));
-                          setWorking("");
-                          if (done) closeZip();
-                        }}>
-                  Add {chosen.length} {chosen.length === 1 ? "table" : "tables"}
-                </Button>
+                {fit.length > 0 && (
+                  <Button size="xs" variant="accent" disabled={busy || !!working || chosen.length === 0}
+                          onClick={async () => {
+                            setWorking("Adding the tables…");
+                            const done = await onAddZip(zip, zipRead.roles, chosen.map((f) => f.table));
+                            setWorking("");
+                            if (done) closeZip();
+                          }}>
+                    {chosen.length === 0 ? "Tick a table to add it" : `Add ${chosen.length} ${chosen.length === 1 ? "table" : "tables"}`}
+                  </Button>
+                )}
                 <Button size="xs" variant="ghost" disabled={!!working} onClick={closeZip}>Cancel</Button>
                 <span className="caption">
-                  {zipRead.files.length - fit.length > 0 && `${zipRead.files.length - fit.length} of ${zipRead.files.length} files are left out. `}
-                  Of a table's data, at most {zipRead.sample_rows} rows are kept. The tables are offered once the model is retrained.
+                  {fit.length === 0 ? "Nothing here can be added: see why above, then choose another file."
+                    : <>{zipRead.files.length - fit.length > 0 && `${zipRead.files.length - fit.length} of ${zipRead.files.length} files are left out. `}
+                      Of a table's data, at most {zipRead.sample_rows} rows are kept. The tables are offered once the model is retrained.</>}
                 </span>
               </div>
             </>
@@ -1347,6 +1350,12 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
     } else setNote({ kind: "error", text });
   };
 
+  // Only the answer to the last question counts: one asked before a retrain can come back after one asked since.
+  const asked = useRef(0);
+  const askWaiting = () => {
+    const mine = ++asked.current;
+    getWaiting(token).then((w) => mine === asked.current && setWaiting(w)).catch(() => {});
+  };
   const load = () => {
     getMappings(token).then(setRows).catch(fail);
     getValueMappings(token).then(setValues).catch(fail);
@@ -1362,7 +1371,7 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
     getAllDrafts(token).then(setDrafts).catch(fail);
     getStatus(token).then(setStatus).catch(fail);
     getProgress(token).then(setProgress).catch(fail);
-    getWaiting(token).then(setWaiting).catch(fail);
+    askWaiting();
   };
   useEffect(() => {
     if (token && visible) load();
@@ -1390,7 +1399,7 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
       return false;
     } finally {
       setBusy(false);
-      getWaiting(token).then(setWaiting).catch(() => {}); // any action may have added to it, and a retrain empties it
+      askWaiting(); // any action may have added to it, and a retrain empties it
     }
   };
   const n = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -1422,8 +1431,8 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
     void act(async () => {
       const t = await retrain(token);
       onTables(t);
-      setNames(await getNames(token)); // nothing waits for a retrain any more
-      return `Retrained the models for ${t.length} tables.`;
+      load(); // the tables, the names and what waited are as the new models have them
+      return `Retrained the models for ${n(t.length, "table")}.`;
     });
   };
 

@@ -56,22 +56,26 @@ _lock = threading.Lock()
 UPLOADED = Path(tempfile.gettempdir()) / "liq-uploaded-targets"
 
 
+_writing = threading.Lock()
+
+
 def _extra_dirs():
     """Every target folder beside the main one: those under targets/, and the tables an admin uploaded, written
     out as folders of the same layout (one per table, under a name that changes with their content)."""
     found = db.targets()
     mark = hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:16]
     out = []
-    for table, t in found.items():
-        d = UPLOADED / mark / table
-        if not d.exists():
-            d.mkdir(parents=True)
-            files = {f"{table}.csv": t["data"], automap.DATATYPES_FILE: t["dictionary"], automap.CODES_FILE: t["codes"], f"{table}.txt": t["spec"],
-                     automap.TABLES_FILE: pd.DataFrame({"table": [table], "name": [t["name"]]}).to_csv(index=False) if t["name"] else ""}
-            for name, text in files.items():
-                if text:
-                    (d / name).write_text(text, encoding="utf-8", newline="\n")
-        out.append(d)
+    with _writing:  # one request at a time: two that came together both found no folder, and one failed or read a folder half written
+        for table, t in found.items():
+            d = UPLOADED / mark / table
+            if not d.exists():
+                d.mkdir(parents=True)
+                files = {f"{table}.csv": t["data"], automap.DATATYPES_FILE: t["dictionary"], automap.CODES_FILE: t["codes"], f"{table}.txt": t["spec"],
+                         automap.TABLES_FILE: pd.DataFrame({"table": [table], "name": [t["name"]]}).to_csv(index=False) if t["name"] else ""}
+                for name, text in files.items():
+                    if text:
+                        (d / name).write_text(text, encoding="utf-8", newline="\n")
+            out.append(d)
     return [*sorted(p for p in Path(EXTRA_TARGETS).glob("*") if p.is_dir()), *out]
 
 

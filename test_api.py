@@ -1354,6 +1354,10 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     d = pd.read_csv(io.StringIO(main.db.targets()["Safe_boxes"]["dictionary"]), dtype=str).fillna("")
     assert d.datatype.tolist() == ["VARCHAR(4000)"] * 2 and d.code_name.tolist() == ["", ""]
     assert alone("/read", "notes.txt", b"hello").status_code == 400 and alone("/read", "empty.csv", b"A,B\n").json()["files"][0]["problem"] == "has no data rows"
+    # requests that come together each need the uploaded table's folder: none fails, none reads it half written
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as pool:
+        assert {r.status_code for r in pool.map(lambda _: client.get("/api/v1/waiting", headers=auth), range(16))} == {200}
     assert client.delete("/api/v1/targets/Safe_boxes", headers=auth).status_code == 200
     # the same zip again replaces them; training takes them in
     assert all(f["replaces"] for f in send("/read").json()["files"] if not f["problem"])
