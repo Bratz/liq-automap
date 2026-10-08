@@ -1581,3 +1581,27 @@ disguises, three seeds; the linear model through the same script. Experiment scr
   lose a column of the System A file under cryptic headers. No pattern.
 - By the rule: fails on every start. **Not adopted; the linear model stays.** The linear figures are
   the ones measured before (2,454 / 2 / 18), so the two were on the same footing.
+
+### The character-level CNN in the code, behind an admin's choice (2026-10-08)
+
+Asked for although it did not pass the bench: so that it can be tried on real data without a change of
+code. Nothing about the default changes.
+
+- `charcnn.py`: the network that was measured (characters in order, 64 at most; a learned 32-number
+  embedding; 64 filters each over 2, 3, 4 and 5 characters; the strongest response of each; dropout
+  0.3; early stopping on a tenth of the values). One fixed start, so a training gives the same model
+  again. Saved as its characters and weights in plain numbers and built again when first asked.
+- `article_model.VALUE_MODEL` says which model the next training uses; `ValueModel` records which it
+  was trained as (`kind`). Admin > Value model sets it (`value_model` in the settings); the banner of
+  what waits for a retrain says "value model changed" until the models are trained with it.
+- **PyTorch is optional and is not on the VM.** Where it is missing the choice is shown and cannot be
+  made, and a training falls back to the linear model whatever the setting says. So on the live site
+  the CNN cannot be switched on until PyTorch is added to the server image, which is a decision for
+  the shared VM (several hundred MB, and training on its four cores).
+- Seen locally: chosen on the page, retrained in about 110 s for 12 tables (the linear model takes
+  about 20 s), shown as in use, a plan made with it, and set back.
+- The panel states the bench figures beside each choice, so that it is chosen knowing them.
+- The page: "Retrain the model" can now always be pressed. It was greyed out while nothing was
+  approved and nothing was known to wait, and a click made before the banner arrived was lost.
+- Not measured: the CNN as built in, against the experiment script (same network, the start fixed at
+  0, which in the script gave 2,453 right, 2 wrong, 24 no-target placed).

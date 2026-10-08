@@ -1,11 +1,11 @@
 import { Download, Loader2, LogOut, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getFamilies, getWaiting, getRuleExamples, getTargets, proposeFamilies, getProposed, setFamilies, keepDictionary,
+  addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getFamilies, getWaiting, getValueModel, setValueModel, getRuleExamples, getTargets, proposeFamilies, getProposed, setFamilies, keepDictionary,
   readDictionary, readTargetDictionary, readTargetZip, uploadTargetZip, setDemoTables, uploadTarget, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
-import type { Progress, ServiceStatus, ZipRead } from "./api";
+import type { Progress, ServiceStatus, ValueModels, ZipRead } from "./api";
 import type { Changes, Dictionary, Families, Family, DictionaryRead, DictionaryRow, DraftInfo, GlossaryEntry, TargetRead, Targets, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { LABEL as RULE_LABEL, describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, cn, Help, Segmented, type Tone } from "./ui";
@@ -22,6 +22,7 @@ const PANELS = [
   { id: "drafts", group: "Source", label: "Drafts", lead: "Unfinished work that reviewers kept on the server.", when: "Counts at once" },
   { id: "glossary", group: "Matching", label: "Glossary", lead: "Short forms and the words they stand for, used when column names are compared.", when: "Counts at once" },
   { id: "examples", group: "Matching", label: "Rule builder examples", lead: "Shows the model what an instruction written in words should turn into.", when: "Counts from the next instruction" },
+  { id: "model", group: "Matching", label: "Value model", lead: "How single values are read to say which target column they look like.", when: "Counts after a retrain" },
   { id: "approval", group: "Matching", label: "Automatic approval", lead: "The confidence from which a suggestion saved unchanged is approved without you.", when: "Counts from the next save" },
 ] as const;
 type PanelId = (typeof PANELS)[number]["id"];
@@ -1271,6 +1272,43 @@ function FamiliesPanel({ tables, found, busy, token, onSave }: { tables: TargetT
   );
 }
 
+// What the bench says of each value model, so the choice is made knowing it (ML_NOTES.md, 2026-10-08).
+const VALUE_MODEL_NOTE: Record<string, string> = {
+  linear: "Counts of one to three characters in a row, into a linear classifier. On the bench: 2,454 of 2,484 columns right, 18 columns with no target placed.",
+  cnn: "A neural network that reads a value's characters in order, with filters over two to five characters. On the bench, five starts: 2,445 to 2,453 right, 20 to 26 columns with no target placed. Slower to train.",
+};
+
+/** Which model reads single values. The linear one is the default; the CNN is there to be tried. */
+function ValueModelPanel({ found, busy, onSet }: { found: ValueModels; busy: boolean; onSet: (kind: string) => void }) {
+  return (
+    <section className="card-base">
+      <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+        <h2 className="section-title">Value model</h2>
+        <Help label="About the value model">
+          Each value of a source column is read by this model, which says which target column it looks like; the values of a column
+          then vote. It is one of the signals behind a suggestion, beside the column name and the logical names. The choice is used
+          from the next training on.
+        </Help>
+        <span className="flex-1" />
+        <span className="caption">In use: {found.models.find((m) => m.kind === found.in_use)?.name ?? found.in_use}</span>
+      </div>
+      <fieldset className="space-y-3 px-4 py-3" disabled={busy}>
+        <legend className="sr-only">The value model to train next</legend>
+        {found.models.map((m) => (
+          <label key={m.kind} className={cn("flex items-start gap-2.5", !m.available && "opacity-60")}>
+            <input type="radio" name="value-model" className="mt-1" checked={found.chosen === m.kind} disabled={!m.available} onChange={() => onSet(m.kind)} />
+            <span>
+              <span className="font-medium">{m.name}</span>{m.kind === "linear" && <span className="caption"> · the default</span>}
+              <span className="caption block">{VALUE_MODEL_NOTE[m.kind]}</span>
+              {!m.available && <span className="mt-1 block text-body-sm">Not available here: PyTorch is not installed on this server.</span>}
+            </span>
+          </label>
+        ))}
+      </fieldset>
+    </section>
+  );
+}
+
 /** Per table: the confidence from which an unchanged suggestion is approved on save. */
 function Thresholds({ tables, waiting, busy, onSet }: { tables: TargetTable[]; waiting: Mapping[]; busy: boolean; onSet: (table: string, value: number | null) => void }) {
   // of the suggestions now waiting for a table (saved unchanged, with a confidence), how many a level would have approved
@@ -1331,6 +1369,7 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
   const [names, setNames] = useState<LogicalNames | null>(null);
   const [examples, setExamples] = useState<RuleExamples | null>(null);
   const [families, setFamiliesFound] = useState<Families | null>(null);
+  const [valueModel, setValueModelFound] = useState<ValueModels | null>(null);
   const [dictionaries, setDictionaries] = useState<Dictionary[]>([]);
   const [changes, setChanges] = useState<Changes | null>(null);
   const [targets, setTargets] = useState<Targets | null>(null);
@@ -1368,6 +1407,7 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
     getNames(token).then(setNames).catch(fail);
     getRuleExamples(token).then(setExamples).catch(fail);
     getFamilies(token).then(setFamiliesFound).catch(fail);
+    getValueModel(token).then(setValueModelFound).catch(fail);
     getDictionaries(token).then(setDictionaries).catch(fail);
     getChanges(token).then(setChanges).catch(fail);
     getTargets(token).then(setTargets).catch(fail);
@@ -1531,7 +1571,7 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
           </select>
         )}
         <span className="flex-1" />
-        <Button size="sm" icon={<RefreshCw className="h-4 w-4" aria-hidden />} onClick={train} loading={busy} disabled={approved === 0 && waiting.length === 0}
+        <Button size="sm" icon={<RefreshCw className="h-4 w-4" aria-hidden />} onClick={train} loading={busy}
                 title={`Learn from the ${n(approved, "approved mapping")}, so similar columns under other names are recognised too`}>
           Retrain the model
         </Button>
@@ -1829,6 +1869,21 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
             void act(async () => {
               setFamiliesFound(await setFamilies(token, table, groups));
               return `The lookalike columns of ${table} are kept: retrain to use them.`;
+            })
+          }
+        />
+      )}
+      </Pane>
+      <Pane id="model" now={panel}>
+      {valueModel && (
+        <ValueModelPanel
+          found={valueModel}
+          busy={busy}
+          onSet={(kind) =>
+            void act(async () => {
+              const got = await setValueModel(token, kind);
+              setValueModelFound(got);
+              return `${got.models.find((m) => m.kind === kind)?.name} is chosen: retrain to use it.`;
             })
           }
         />

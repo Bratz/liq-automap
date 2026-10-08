@@ -3,8 +3,10 @@
 Fits source files to target tables: a column automapper for LIQ migrations.
 
 Predicts which target-schema column each column of an arbitrary source file maps to, following [this article](https://mahimarnab.medium.com/automapping-of-column-names-and-datatypes-based-on-data-present-4d326d9227ff):
-each value becomes a row of character codes, a Keras network predicts the column it came from, and
-the majority over a column's sampled values is the prediction. A header-name model is applied on top
+each value is classified into the target column it looks like, and the majority over a column's sampled
+values is the prediction. The classifier is counts of one to three characters into a linear model
+(scikit-learn), not the article's network: a character-level CNN (`charcnn.py`) can be chosen by an admin
+where PyTorch is installed, and on the bench it was not ahead. A header-name model is applied on top
 for files with headers. Each target table has its own model. One source file can fill several target
 tables: the tables are suggested from the column names and confirmed by the user, and each table says
 which rows of the file feed it (all of them, only those a record-type column selects, or one per set
@@ -18,7 +20,8 @@ approved mappings, with their columns from the stored uploaded files, go back in
 
 | File | What it is |
 |---|---|
-| `article_model.py` | The article's model: a character-code network for the column name, majority vote, header model |
+| `article_model.py` | The article's design: a value model for the column name, majority vote, header model, and how the signals become one score |
+| `charcnn.py` | The value model as a character-level convolutional network (PyTorch), behind an admin's choice; off by default |
 | `demo_schema.py` | The built-in demo target: an invented loan-servicing schema (11 tables, 130 columns) with seeded synthetic data |
 | `rules.py` | The rules a target column can be filled by: copy, tidy, split, join, date and number formats, a constant; each reports the rows it does not fit |
 | `planner.py` | Builds the target-centred plan: which source column(s) and rule fill each target column |

@@ -27,6 +27,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 
 import automap
+import charcnn
 import codemap
 import names
 import planner
@@ -48,16 +49,23 @@ W_HEADER = 0.9
 META = "model-3.joblib"
 
 
+VALUE_MODELS = {"linear": "Character n-grams, linear", "cnn": "Character-level CNN"}
+VALUE_MODEL = "linear"  # the one the next training uses: set from the admin's choice (api/main.py); "cnn" needs PyTorch
+
+
 class ValueModel:
-    """Which target a value looks like: counts of one to three characters in a row, weighted (TF-IDF),
-    into a linear classifier. A character is the same feature wherever it stands in the value."""
+    """Which target a value looks like. "linear": counts of one to three characters in a row, weighted
+    (TF-IDF), into a linear classifier; a character is the same feature wherever it stands in the value.
+    "cnn": a character-level convolutional network that reads the characters in order (charcnn.py)."""
 
     def fit(self, values, labels):
+        self.kind = VALUE_MODEL if VALUE_MODEL == "linear" or charcnn.available() else "linear"
         values = np.array([str(v).lower() for v in values], dtype=object)
         self.classes, y = np.unique(labels, return_inverse=True)
         order = np.random.default_rng(0).permutation(len(values))  # a fifth of the values is held back to measure accuracy
         test, train = order[:len(values) // 5], order[len(values) // 5:]
-        self.model = make_pipeline(TfidfVectorizer(analyzer="char", ngram_range=(1, 3), sublinear_tf=True), LogisticRegression(max_iter=1000))
+        self.model = (charcnn.CharCNN() if self.kind == "cnn" else
+                      make_pipeline(TfidfVectorizer(analyzer="char", ngram_range=(1, 3), sublinear_tf=True), LogisticRegression(max_iter=1000)))
         self.model.fit(values[train], y[train])
         self.accuracy = float(self.model.score(values[test], y[test])) if len(test) else 1.0  # per single value
         return self

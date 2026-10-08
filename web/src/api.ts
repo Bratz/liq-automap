@@ -263,6 +263,10 @@ export const deleteSourceSystems = (token: string, sourceSystems: string[]) =>
     "/source-systems/delete", json("POST", { source_systems: sourceSystems }, token));
 // Examples an admin gives the rule builder for a table: an instruction and the rule it should give
 export type RuleAnswer = { target: string; rule: string; sources: string[]; params: Params; then?: { rule: string; params: Params }[] };
+// How single values are read: the linear model on character n-grams, or a character-level CNN where PyTorch is installed.
+export type ValueModels = { chosen: string; in_use: string; models: { kind: string; name: string; available: boolean }[] };
+export const getValueModel = (token: string) => call<ValueModels>("/value-model", { headers: auth(token) });
+export const setValueModel = (token: string, kind: string) => call<ValueModels>("/value-model", json("PUT", { kind }, token));
 export type Family = { what: string; columns: string[] };
 export type Families = { families: Record<string, Family[]>; model: boolean };
 export const getFamilies = (token: string) => call<Families>("/families", { headers: auth(token) });

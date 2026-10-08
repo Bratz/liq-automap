@@ -1364,3 +1364,16 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     assert {"ACCOUNT_MASTER", "TXN_LEDGER"} <= set(main._train())
     for t in kept["added"]:
         assert client.delete(f"/api/v1/targets/{t}", headers=auth).status_code == 200
+
+
+def test_an_admin_chooses_the_value_model(monkeypatch):
+    auth, url = _admin(monkeypatch), "/api/v1/value-model"
+    put = lambda kind: client.put(url, json={"kind": kind}, headers=auth)
+    assert client.get(url).status_code == 401 and client.put(url, json={"kind": "linear"}).status_code == 401
+    monkeypatch.setattr(main.charcnn, "available", lambda: False)
+    got = client.get(url, headers=auth).json()
+    assert got["chosen"] == got["in_use"] == "linear" and [(m["kind"], m["available"]) for m in got["models"]] == [("linear", True), ("cnn", False)]
+    assert put("cnn").status_code == 422 and put("forest").status_code == 422              # no PyTorch here; no such model
+    monkeypatch.setattr(main.charcnn, "available", lambda: True)
+    assert put("cnn").json()["chosen"] == "cnn" and "value model changed" in client.get("/api/v1/waiting", headers=auth).json()
+    assert put("linear").json()["chosen"] == "linear" and "value model changed" not in client.get("/api/v1/waiting", headers=auth).json()

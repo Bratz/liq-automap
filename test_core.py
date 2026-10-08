@@ -418,3 +418,20 @@ def test_a_table_no_longer_trained_does_not_come_back_from_its_saved_model(tmp_p
     assert sorted(article_model.load_tables(tmp_path)) == ["covenant", "fee"]
     article_model.save_tables({"fee": mappers["fee"]}, tmp_path)   # a training without the other table
     assert sorted(article_model.load_tables(tmp_path)) == ["fee"]
+
+
+def test_the_character_level_cnn_stands_in_for_the_linear_value_model(tmp_path, monkeypatch):
+    pytest = __import__("pytest")
+    pytest.importorskip("torch")   # not installed everywhere: the linear model is the one in use
+    import article_model, automap
+    tables = {"fee": automap.synthetic()["fee"]}
+    monkeypatch.setattr(article_model, "VALUE_MODEL", "cnn")
+    mapper = article_model.fit_tables(tables, automap.SYNTHETIC_DATATYPES)["fee"]
+    assert mapper.name_model.kind == "cnn" and mapper.name_model.accuracy > 0.5           # single values, a fifth held back
+    plain = lambda m: {a["target"]: a["sources"] for a in __import__("planner").plan(m, tables["fee"].head(80), __import__("bench").LOG, "s")["assignments"]}
+    first = plain(mapper)
+    assert sum(t.split(".")[1] in s for t, s in first.items()) >= len(tables["fee"].columns) - 1   # its own table, under its own names
+    article_model.save_tables({"fee": mapper}, tmp_path)                                  # saved as plain numbers, built again when asked
+    assert plain(article_model.load_tables(tmp_path)["fee"]) == first
+    monkeypatch.setattr(article_model.charcnn, "available", lambda: False)                # chosen where there is no PyTorch: the linear model is trained
+    assert article_model.fit_tables(tables, automap.SYNTHETIC_DATATYPES)["fee"].name_model.kind == "linear"

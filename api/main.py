@@ -24,6 +24,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 import article_model
 import automap
+import charcnn
 import codemap
 import db
 import describe
@@ -97,11 +98,12 @@ def _train():
         for into, part in zip((tables, datatypes, code_links, codes, mandatory, keys, names), folder(extra) or ()):
             into.update(part) if isinstance(into, dict) else into.extend(part)
     field_names, table_names = _target_names()
+    article_model.VALUE_MODEL = db.setting("value_model", "linear")  # the admin's choice; without PyTorch the linear model is trained all the same
     mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, field_names, table_names, db.families())
     # which training this is: when, and a mark of the glossary and the names it was trained with
     told = json.dumps([sorted(automap._glossary.items()), sorted(field_names.items()), sorted(table_names.items())])
     run = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{hashlib.sha256(told.encode()).hexdigest()[:8]}"
-    told = {"families": db.families(), "approved": db.approved_ids()}  # what else it was given: _waiting compares
+    told = {"families": db.families(), "approved": db.approved_ids(), "value_model": db.setting("value_model", "linear")}  # what else it was given: _waiting compares
     for m in mappers.values():
         m.run, m.told = run, told
     article_model.save_tables(mappers, MODEL_DIR)
@@ -1228,6 +1230,8 @@ def _waiting():
     out += ["logical names changed"] if _names_listing()["pending"] else []
     if db.families() != told["families"]:
         out.append("lookalike columns changed")
+    if db.setting("value_model", "linear") != told.get("value_model", "linear"):
+        out.append("value model changed")
     new = len(set(db.approved_ids()) ^ set(told.get("approved", db.approved_ids())))
     return out + ([f"{new} approved mapping{'' if new == 1 else 's'} not learned from yet"] if new else [])
 
@@ -1764,6 +1768,30 @@ def add_rule_example(req: RuleExample):
 def delete_rule_example(example_id: int):
     db.delete_examples([example_id])
     return rule_examples()
+
+
+def _value_model():
+    """The value model an admin chose, the one the models in use were trained with, and which can be chosen here."""
+    used = next((getattr(m.name_model, "kind", "linear") for m in get_mappers().values()), "linear")
+    return {"chosen": db.setting("value_model", "linear"), "in_use": used,
+            "models": [{"kind": k, "name": n, "available": k == "linear" or charcnn.available()} for k, n in article_model.VALUE_MODELS.items()]}
+
+
+@app.get("/api/v1/value-model", dependencies=[Depends(require_admin)])
+def value_model():
+    return _value_model()
+
+
+@app.put("/api/v1/value-model", dependencies=[Depends(require_admin)])
+def set_value_model(kind: str = Body(..., embed=True)):
+    """Choose how single values are read: "linear" (character n-grams) or "cnn" (a character-level convolutional
+    network, where PyTorch is installed). Used from the next training on."""
+    if kind not in article_model.VALUE_MODELS:
+        raise HTTPException(422, f"the value model is one of {', '.join(article_model.VALUE_MODELS)}")
+    if kind == "cnn" and not charcnn.available():
+        raise HTTPException(422, "the character-level CNN needs PyTorch, which is not installed on this server")
+    db.set_setting("value_model", kind)
+    return _value_model()
 
 
 class Families(BaseModel):
