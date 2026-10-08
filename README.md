@@ -2,42 +2,129 @@
 
 Fits source files to target tables: a column automapper for LIQ migrations.
 
-Predicts which target-schema column each column of an arbitrary source file maps to, following [this article](https://mahimarnab.medium.com/automapping-of-column-names-and-datatypes-based-on-data-present-4d326d9227ff):
-each value is classified into the target column it looks like, and the majority over a column's sampled
-values is the prediction. The classifier is counts of one to three characters into a linear model
-(scikit-learn), not the article's network: a character-level CNN (`charcnn.py`) can be chosen by an admin
-where PyTorch is installed, and on the bench it was not ahead. A header-name model is applied on top
-for files with headers. Each target table has its own model. One source file can fill several target
-tables: the tables are suggested from the column names and confirmed by the user, and each table says
-which rows of the file feed it (all of them, only those a record-type column selects, or one per set
-of a repeating group of columns) and holds one row per key. Beyond the article, each target column is filled by a rule: a copy, a
-split (full name into first, middle and last), a join (address lines into one field) or a reformat
-(dates, numbers, case, padding); the rule is suggested, shown with its output and the rows it does
-not fit, and can be changed. Suggestions and approvals are kept per source system: a suggestion the
-user leaves unchanged, at or above the level an admin set for the table and backed by both the column
-name and the values, is approved on save and listed for the admin to spot-check; the rest waits. Users save their mappings; an admin signs in to approve or reject them;
-approved mappings, with their columns from the stored uploaded files, go back into training.
+For every column of a target table Dovetail suggests which source column fills it and by what rule,
+shows what the suggestion rests on, and leaves the decision with a person. Reviewers save their
+mappings per source system; an admin approves or rejects them; approved mappings are handed to the ETL
+team as SQL and a specification, and go back into training.
+
+It started from [this article](https://mahimarnab.medium.com/automapping-of-column-names-and-datatypes-based-on-data-present-4d326d9227ff)
+(classify each value into the target column it looks like, and let a column's values vote) and has grown
+well beyond it. What was tried, measured, kept and left out is recorded in [ML_NOTES.md](ML_NOTES.md).
+
+Live: page at <https://liq-automap.vercel.app>, API on an OCI VM. The repository and the addresses keep
+their earlier name, `liq-automap`.
+
+## What it does
+
+- **One file, several tables.** The tables a file fills are suggested from its column names and
+  confirmed. Each table takes every row, the rows a record-type column selects, or one row per set of a
+  repeating group of columns, and holds one row per key.
+- **Several files as one source.** Files are joined only where the source dictionaries say how one
+  points at another; files with no such link are refused.
+- **A rule per target column.** Copy, tidy (trim, case, padding), split, join, date and number formats,
+  one value or another by a test, a constant, a running number; up to two further rules can follow.
+  Each rule shows a few outputs and counts the rows it does not fit. A rule can be written in words.
+- **Code values.** A source column's values are matched to the target's code list by their meaning.
+- **Review.** A suggestion left unchanged, at or above the level an admin set for its table and
+  backed by both the column name and the values, is approved on save; everything else waits in the
+  admin's queue. A suggestion resting on one kind of evidence, a generated number, and a column chosen
+  among lookalikes are never approved automatically.
+- **Hand-over.** The mapped file; `INSERT ... SELECT` from a staging table in generic ANSI SQL,
+  PostgreSQL, Oracle or DB2; a specification workbook that can be edited and read back; a package per
+  source system; a reconciliation. The SQL is for review and is never run by the app.
+- **Set-up by an admin.** Target tables from an Excel workbook, a CSV or a zip of them; logical names;
+  lookalike columns; source dictionaries; the glossary; examples for rules in words; the value model;
+  the level for automatic approval. One banner says what waits for a retrain.
+
+## How a suggestion is made
+
+Six signals are weighed into one score per source and target column
+(`article_model.score`, `names.combine`):
+
+| Signal | How |
+|---|---|
+| The values vote | Counts of one to three characters (TF-IDF) into a logistic regression, one model per target table, trained on up to 500 values of each column |
+| The column name | Spelling against every name known for a target, short forms written out first (`dcmnt` = document) |
+| Code labels | The share of values found among a code list's descriptions |
+| Field and table logical names | What the columns and tables are called in business words, compared by meaning with an embedding model |
+| What the values say | About 30 distinct values of each text column, compared by meaning; never dates, numbers or identifiers |
+
+The planner (`planner.plan`) then decides in a fixed order: rules approved for this source system,
+joins of numbered sibling columns, splits, a generated key, the best pair first, lookalikes, and
+reformat rules. Lookalike columns are told apart by how they stand together: dates by which comes
+first in a row, how far apart they are and how often each is filled; families an admin confirmed
+(several amounts, identifiers, flags) by fill, distinct values and value shares. An unplaced column that
+fits no member of a family is reported as possibly having no place in the target.
+
+The weights are set by hand. Weights learned from the bench, a feed-forward network and per-column
+distribution matching were measured and left out; a character-level CNN (`charcnn.py`) was not ahead
+either and sits behind an admin's choice, off by default and only where PyTorch is installed.
+
+### The models, and where they run
+
+| Model | Job | Runs |
+|---|---|---|
+| TF-IDF and logistic regression (scikit-learn) | The value model, the default | In the API |
+| Character-level CNN (PyTorch), optional | The value model, if an admin chooses it | In the API, where PyTorch is installed; not on the VM |
+| bge-small-en-v1.5, through llama.cpp | Names and text values compared by meaning | `liq-embed` on the VM |
+| Qwen2.5-Coder 7B, through llama.cpp | A rule from an instruction in words; proposals for lookalike columns | `liq-llm` on the VM |
+
+No hosted AI service is called. The rule builder shows the language model four sample values of every
+source column; the embedding model is given values of text columns only.
+
+## Measured, and what that is worth
+
+`python bench.py` scores everything through the planner, as the site does it: 12 target tables, six
+ways of disguising the source headers, three seeds.
+
+| | Right of 2,484 | On a wrong target | No-target columns placed, of 270 |
+|---|---|---|---|
+| As it stands | 2,454 | 2 | 18 |
+
+On the System A sample for the BaNCS document table: 16 of the 17 columns that have a target, with its
+own headers and with headers that say nothing.
+
+**These are simulated sources and an invented sample, not real data.** Nothing has yet been measured
+on a real source file against a real target dictionary.
+
+## Before real data goes in
+
+Accepted for the demo only, and to be settled first:
+
+- one shared admin password;
+- saving a mapping needs no sign-in;
+- uploaded files are stored whole;
+- drafts kept on the server are open to anyone who names the source system.
+
+Also open: the Oracle and DB2 SQL has been generated and read but never run; the real target
+dictionary has not arrived, so its long description is kept and not used.
+
+## The files
 
 | File | What it is |
 |---|---|
-| `article_model.py` | The article's design: a value model for the column name, majority vote, header model, and how the signals become one score |
+| `article_model.py` | The value model, the header model, and how the signals become one score; one model per target table |
 | `charcnn.py` | The value model as a character-level convolutional network (PyTorch), behind an admin's choice; off by default |
-| `demo_schema.py` | The built-in demo target: an invented loan-servicing schema (11 tables, 130 columns) with seeded synthetic data |
-| `rules.py` | The rules a target column can be filled by: copy, tidy, split, join, date and number formats, a constant; each reports the rows it does not fit |
-| `planner.py` | Builds the target-centred plan: which source column(s) and rule fill each target column |
+| `planner.py` | The target-centred plan: which source column(s) and rule fill each target column; lookalike dates and families |
+| `rules.py` | The rules a target column can be filled by; each reports the rows it does not fit |
 | `structure.py` | One file to several tables: which tables a file feeds, row filters, repeating groups, one row per key |
-| `sqlgen.py` | The mapping as generic ANSI SQL (`INSERT ... SELECT` from a staging table), for the ETL team to review |
-| `codemap.py` | Code-value mapping: matches a source column's values to a target code list's descriptions |
-| `automap.py` | Shared helpers: header similarity, applying reviewer decisions, reading source files and the target folder, simulated sources for evaluation |
-| `db.py` | Column mappings per source system (`mapping_rules`), code-value crosswalks (`value_mappings`), which tables a system's file feeds and how its rows are routed (`table_structures`), per-table auto-approval levels (`table_settings`) and the saved uploaded files (`uploads`); `DATABASE_URL` from `.env` |
-| `names.py` | Logical names: what a table or column is called in words, on both sides. Two terms are added to a pair's score, each with its own weight: how alike the field names are, and how alike the table names are, by meaning (an embedding model, `liq-embed` in the compose file). Target names come from `datatypes.csv` (`name`) and `tables.csv`; source names from `dictionaries/<object>.csv` and `dictionaries/objects.csv`; an admin can change any of them on the Review page, and a change counts after a retrain. A pair with a name missing leaves the term out. Off unless `LIQ_EMBED_URL` is set |
-| `describe.py` | A rule from an instruction in words ("Issue date from ISSUE_DATE"), by a language model on the same machine (llama.cpp's server, Qwen2.5-Coder 7B; `liq-llm` in the compose file). The answer is held to the rule catalogue by a JSON schema; formats and delimiters are read from the data, not asked of the model. It fills the reviewer's rule editor and is never approved by itself. A table's specification goes into the prompt whole: `<TABLE>.txt` beside its data. `LIQ_LLM_DOMAIN` is one sentence saying what the data is about (banking, by default on the VM). Off unless `LIQ_LLM_URL` is set |
-| `glossary.csv`, `glossary.py` | Short forms and what they stand for (`dcmnt` = document), written out before column names are compared. `glossary.py` mines them from the logical names in `targets/*/datatypes.csv` (`name` column) and `dictionaries/*.csv`; rows added by hand are kept. An admin can add, change or switch off entries on the Review page; those edits live in the database |
-| `targets/` | Further targets beside the main one, one folder each in the target-folder layout. `ids_gbp_bp_documnt/` is a BaNCS document table built from its interface specification, with synthetic rows (`generate.py` rewrites it) |
-| `samples/` | Three source files to try: wide rows (loans with their customers), record types (loan and payment rows), a repeating group (facilities with up to three collaterals) |
-| `api/main.py` | FastAPI over the same code — deployed to the OCI VM |
-| `web/` | React page (Vite + TypeScript) that calls the API — deployed to Vercel. The plan is shown as a source-to-target picture (drag to connect) or as a table (edit the rules); a read-only page looks up a source system's saved mappings |
+| `joins.py` | Several source files read as one, joined by what the source dictionaries declare |
+| `codemap.py` | Code values: a source column's values matched to a target code list's descriptions |
+| `names.py` | Logical names and what values say, compared by meaning (an embedding model, `liq-embed`). Off unless `LIQ_EMBED_URL` is set |
+| `describe.py` | A rule from an instruction in words, and proposals for lookalike columns, by a language model on the same machine (`liq-llm`). The answer is held to the rule catalogue by a JSON schema and is never approved by itself. Off unless `LIQ_LLM_URL` is set |
+| `sqlgen.py` | The mapping as `INSERT ... SELECT` from a staging table, in four dialects, for the ETL team to review |
+| `automap.py` | Shared helpers: header similarity, reading source files, dictionaries and the target folder, simulated sources |
+| `glossary.csv`, `glossary.py` | Short forms and what they stand for, written out before names are compared; an admin's edits live in the database |
+| `db.py` | What is kept: mappings, code values, table choices, uploads, drafts, dictionaries, settings; `DATABASE_URL` from `.env` |
+| `demo_schema.py` | The built-in demo target: an invented loan-servicing schema (11 tables, 130 columns) with seeded synthetic data |
+| `targets/` | Further targets, one folder each. `ids_gbp_bp_documnt/` is a BaNCS document table built from its interface specification, with synthetic rows |
+| `dictionaries/` | Source dictionaries: what a source object says of its own columns |
+| `samples/` | Source files to try: wide rows, record types, a repeating group, the System A file for the BaNCS table, files to join (`join/`), and a fictitious zip of target tables for the upload (`bulk/`) |
+| `bench.py`, `bench/` | The measurement, and what it needs that was checked by a person: the truth for the sample files, other names for columns, instructions, families |
+| `api/main.py` | FastAPI over the same code, deployed to the OCI VM |
+| `web/` | The page (React, Vite, TypeScript), deployed to Vercel: Map a file, Saved mappings, Review, Admin, How this works |
 | `deploy/` | Compose file, Caddy block and the deployment guide |
+| `ML_NOTES.md` | The record of every experiment and decision, with figures |
 
 ## Local setup
 ```bash
@@ -46,6 +133,7 @@ pip install -r api/requirements.txt pytest==9.0.2 httpx==0.28.1 duckdb==1.5.6
 psql -U postgres -h localhost -f bootstrap.sql    # once: creates liq_user / liq_db
 cp .env.example .env
 ```
+PyTorch is not needed; install it only to try the character-level CNN.
 
 ## Run
 ```bash
@@ -54,24 +142,29 @@ python article_model.py TARGET_DIR        # accuracy on simulated sources cut fr
 uvicorn api.main:app --port 8070          # API (saving and the admin password come from .env)
 (cd web && npm run dev)                   # page at http://localhost:3020, /api proxied to 8070
 python -m pytest -q                       # tests (SQLite, no Postgres needed)
+python bench.py --fast                    # the measurement, one seed; needs LIQ_EMBED_URL for the meaning terms
 ```
 
-Target data is one CSV per table, plus `datatypes.csv` (columns `table,column,datatype`) giving the
-declared datatype of every target column, used for the casts in the generated SQL. Coded
-columns are optional: add a `code_name` column to `datatypes.csv` naming the code list a column uses,
-and a `codes.csv` (`code_name,code_value,description`) with the lists. Source values are then mapped
-to target codes per source system, and the mapped file can be downloaded with the codes translated.
-Mandatory columns are optional too: a `mandatory` column in `datatypes.csv` (`Y` / blank) marks the
-target columns that must be filled before a mapping can be saved; where the file has nothing for one,
-the reviewer gives it a constant. A `key` column (`Y` / blank) marks the columns that identify a row of
-their table: the table's output then holds one row per key (identical rows are collapsed, a row with a
-blank key gives none, and rows that share a key but differ block the save until the mapping or the file
-is corrected). The finished mapping can be downloaded as the transformed file or as
-one `INSERT ... SELECT` per target table in generic ANSI SQL reading from a staging table; the SQL is a specification
-for the ETL team to review, with notes on what needs a dialect-specific function, and is never run by the app. The API reads it from `./target` (`LIQ_TARGET_DIR`); with none
-there it uses the built-in demo schema (`python demo_schema.py OUT_DIR` writes it out in that same layout). The first start trains one model per table and saves them to `./model`
-(`LIQ_MODEL_DIR`); later starts load it. A target's date columns may use any one of the formats the date rule knows (the BaNCS table writes
-`YYYYMMDD`): the format is read from the target data, and date rules write it. After changing the target data, retrain from the Admin
-page or delete `./model`.
+## Target data
+
+Target tables are added on the Admin page (Target tables, Add from files), or kept as folders.
+
+A folder holds one CSV per table, plus `datatypes.csv` (columns `table,column,datatype`) giving the
+declared datatype of every target column, used for the casts in the generated SQL. Optional in
+`datatypes.csv`: `name` (the logical name), `code_name` (the code list a column uses, with a `codes.csv`
+of `code_name,code_value,description`), `mandatory` (`Y` / blank: must be filled before a mapping can
+be saved) and `key` (`Y` / blank: the columns that identify a row; the output then holds one row per
+key). `tables.csv` (`table,name`) names the tables in words, and `<TABLE>.txt` is a specification the
+rule builder reads.
+
+An uploaded workbook is named after its table and has one sheet with the dictionary and one with the
+data; its code lists are made from the dictionary's Code Value Domain and Code Value Number. A CSV on
+its own is the data alone, and its columns are kept as text.
+
+The API reads the main target from `./target` (`LIQ_TARGET_DIR`); with none there it uses the built-in
+demo schema unless an admin switched it off. The first start trains one model per table and saves them
+to `./model` (`LIQ_MODEL_DIR`); later starts load them. A target's date columns may use any one of the
+formats the date rule knows (the BaNCS table writes `YYYYMMDD`): the format is read from the target
+data, and date rules write it. After changing the target data, retrain from the Admin page.
 
 Deployment: see [deploy/README.md](deploy/README.md).
