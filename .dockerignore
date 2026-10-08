@@ -4,6 +4,7 @@
 !api/main.py
 !automap.py
 !article_model.py
+!charcnn.py
 !demo_schema.py
 !codemap.py
 !db.py
