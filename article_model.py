@@ -58,10 +58,16 @@ class ValueModel:
     (TF-IDF), into a linear classifier; a character is the same feature wherever it stands in the value.
     "cnn": a character-level convolutional network that reads the characters in order (charcnn.py)."""
 
-    def fit(self, values, labels):
+    def fit(self, values, labels, classes=None):
+        """classes: every target, those with no values among them (a table added from its metadata alone):
+        they are still scored on their names, and no value votes for them."""
         self.kind = VALUE_MODEL if VALUE_MODEL == "linear" or charcnn.available() else "linear"
         values = np.array([str(v).lower() for v in values], dtype=object)
-        self.classes, y = np.unique(labels, return_inverse=True)
+        self.classes = np.array(sorted(set(classes or []) | set(labels)), dtype=object)
+        y = np.searchsorted(self.classes, np.array(labels, dtype=object)) if len(labels) else np.array([], dtype=int)
+        if len(set(y)) < 2:  # nothing to tell apart: no value votes
+            self.model, self.accuracy = None, 0.0
+            return self
         order = np.random.default_rng(0).permutation(len(values))  # a fifth of the values is held back to measure accuracy
         test, train = order[:len(values) // 5], order[len(values) // 5:]
         self.model = (charcnn.CharCNN() if self.kind == "cnn" else
@@ -72,7 +78,7 @@ class ValueModel:
 
     def votes(self, values):
         """Share of the values given to each label, in self.classes order."""
-        if len(values) == 0:
+        if len(values) == 0 or self.model is None:
             return np.zeros(len(self.classes))
         picked = self.model.predict([str(v).lower() for v in values])
         return np.bincount(picked, minlength=len(self.classes)) / len(values)
@@ -136,7 +142,7 @@ class ArticleMapper:
                 labels += [target] * len(vals)
                 if header:  # a plain copy teaches the header too; a split or join only teaches the values
                     known.append((_name(header), target))
-        self.name_model = ValueModel().fit(values, labels)
+        self.name_model = ValueModel().fit(values, labels, self.targets)
         # header-name model: the names known for each target (its own, plus approved source headers)
         self.known = known
         return self

@@ -67,13 +67,18 @@ TABLES = {
 }
 
 
-def workbook(table, columns, drop_from_data=()):
+def data(table, columns, drop_from_data=()):
+    n = 40 if table == "BRANCH_REF" else N
+    return pd.DataFrame({c[0]: [c[9](i) for i in range(n)] for c in columns if c[0] not in drop_from_data})
+
+
+def workbook(table, columns, drop_from_data=(), with_data=True):
     book = io.BytesIO()
     with pd.ExcelWriter(book, engine="openpyxl") as w:
         rows = [[f"Data dictionary: {table} (fictitious)"] + [None] * (len(HEAD) - 1), [None] * len(HEAD), HEAD] + [list(c[:9]) for c in columns]
         pd.DataFrame(rows).to_excel(w, sheet_name="Dictionary", header=False, index=False)
-        n = 40 if table == "BRANCH_REF" else N
-        pd.DataFrame({c[0]: [c[9](i) for i in range(n)] for c in columns if c[0] not in drop_from_data}).to_excel(w, sheet_name="Data", index=False)
+        if with_data:
+            data(table, columns, drop_from_data).to_excel(w, sheet_name="Data", index=False)
     return book.getvalue()
 
 
@@ -86,3 +91,20 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("LOAN_SCHEDULE.xlsx", workbook("LOAN_SCHEDULE", TABLES["TXN_LEDGER"], drop_from_data=("VALUE_DT", "NARRATIVE")))
     z.writestr("READ_ME.txt", "Fictitious target tables for trying the upload. Nothing in here is real.\n")
 print(out, out.stat().st_size // 1024, "KB")
+
+# The same tables as they usually come: a zip of metadata workbooks, and later a zip of data CSVs, paired by name
+rng.seed(11)
+with zipfile.ZipFile(out.parent / "fictitious_metadata.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    for table, columns in TABLES.items():
+        z.writestr(f"{table}_metadata.xlsx", workbook(table, columns, with_data=False))
+    z.writestr("LOAN_SCHEDULE_metadata.xlsx", workbook("LOAN_SCHEDULE", TABLES["TXN_LEDGER"], with_data=False))
+    z.writestr("ACCOUNT_MASTER.csv", data("ACCOUNT_MASTER", TABLES["ACCOUNT_MASTER"]).to_csv(index=False))  # a data file in the wrong upload
+with zipfile.ZipFile(out.parent / "fictitious_data.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    for table in ("ACCOUNT_MASTER", "BRANCH_REF", "CUSTOMER_PROFILE"):
+        z.writestr(f"{table}.csv", data(table, TABLES[table]).to_csv(index=False))
+    z.writestr("TXN_LEDGER_data.csv", data("TXN_LEDGER", TABLES["TXN_LEDGER"]).to_csv(index=False))   # named with a suffix
+    z.writestr("LOAN_SCHEDULE.csv", data("LOAN_SCHEDULE", TABLES["TXN_LEDGER"], drop_from_data=("VALUE_DT", "NARRATIVE")).to_csv(index=False))  # short of two columns
+    z.writestr("STANDING_ORDERS.csv", "SO_ID,AMOUNT" + chr(10) + "S1,10.00" + chr(10))                                  # no metadata for it
+    # CARD_DETAILS has no data file: it stays on its names
+for f in ("fictitious_metadata.zip", "fictitious_data.zip"):
+    print(out.parent / f, (out.parent / f).stat().st_size // 1024, "KB")

@@ -1321,7 +1321,7 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     assert detail["columns"][2] == {"column": "ACCT_STAT", "name": "Account status", "datatype": "CHAR", "length": "1", "code": "d_AccountStatus"}
     assert detail["codes"]["d_AccountStatus"] == ["1 = Active", "2 = Dormant", "9 = Closed"] and detail["codes"]["d_YesNo"] == ["Y", "N"]
     assert files["ACCOUNT_MASTER.xlsx"] == {"file": "ACCOUNT_MASTER.xlsx", "table": "ACCOUNT_MASTER", "columns": 10, "rows": 1500, "kept": 1000, "code_lists": 4, "replaces": False, "problem": "", "note": ""}
-    assert files["BRANCH_REF.xlsx"]["kept"] == 40 and files["READ_ME.txt"]["problem"] == "not an Excel workbook (.xlsx) or a CSV"
+    assert files["BRANCH_REF.xlsx"]["kept"] == 40 and files["READ_ME.txt"]["problem"] == "not an Excel workbook (.xlsx)"
     assert "not in the data: VALUE_DT, NARRATIVE" in files["LOAN_SCHEDULE.xlsx"]["problem"]
     assert "ACCOUNT_MASTER" not in {t["table"] for t in client.get("/api/v1/targets", headers=auth).json()["tables"]}   # reading keeps nothing
     # a heading the admin points elsewhere is applied to every file
@@ -1341,24 +1341,17 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     codes = pd.read_csv(io.StringIO(stored["codes"]), dtype=str).fillna("")
     assert codes[codes.code_name == "d_AccountStatus"][["code_value", "description"]].values.tolist() == [["1", "Active"], ["2", "Dormant"], ["9", "Closed"]]   # values with meanings
     assert codes[codes.code_name == "d_Currency"].code_value.tolist() == ["GBP", "EUR", "USD"]                                                                 # values only
-    # one workbook on its own is read like a zip of one; a CSV on its own is the data alone, kept as text
+    # one workbook on its own is read like a zip of one; a CSV is not metadata
     import zipfile
     book = zipfile.ZipFile(io.BytesIO(raw)).read("BRANCH_REF.xlsx")
     alone = lambda path, name, content, **data: client.post(f"/api/v1/targets/zip{path}", files={"file": (name, content)}, data=data, headers=auth)
     got = alone("/read", "BRANCH_REF.xlsx", book).json()
     assert [(f["file"], f["table"], f["columns"], f["code_lists"], f["problem"], f["replaces"]) for f in got["files"]] == [("BRANCH_REF.xlsx", "BRANCH_REF", 5, 1, "", True)]
-    plain = pd.DataFrame({"BOX_ID": ["B1", "B2", "B3"], "OPENED_ON": ["2020-01-01", "2021-02-02", "2022-03-03"]}).to_csv(index=False).encode()
-    got = alone("/read", "Safe boxes.csv", plain).json()
-    assert got["files"][0]["table"] == "Safe_boxes" and got["files"][0]["note"].startswith("Data only") and got["files"][0]["kept"] == 3 and got["roles"]["column"] == ""
-    assert alone("", "Safe boxes.csv", plain, roles="{}").json()["added"] == ["Safe_boxes"]
-    d = pd.read_csv(io.StringIO(main.db.targets()["Safe_boxes"]["dictionary"]), dtype=str).fillna("")
-    assert d.datatype.tolist() == ["VARCHAR(4000)"] * 2 and d.code_name.tolist() == ["", ""]
-    assert alone("/read", "notes.txt", b"hello").status_code == 400 and alone("/read", "empty.csv", b"A,B\n").json()["files"][0]["problem"] == "has no data rows"
+    assert alone("/read", "notes.txt", b"hello").status_code == 400 and alone("/read", "boxes.csv", b"A,B\n1,2\n").status_code == 400
     # requests that come together each need the uploaded table's folder: none fails, none reads it half written
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(8) as pool:
         assert {r.status_code for r in pool.map(lambda _: client.get("/api/v1/waiting", headers=auth), range(16))} == {200}
-    assert client.delete("/api/v1/targets/Safe_boxes", headers=auth).status_code == 200
     # the same zip again replaces them; training takes them in
     assert all(f["replaces"] for f in send("/read").json()["files"] if not f["problem"])
     assert {"ACCOUNT_MASTER", "TXN_LEDGER"} <= set(main._train())
@@ -1377,3 +1370,42 @@ def test_an_admin_chooses_the_value_model(monkeypatch):
     monkeypatch.setattr(main.charcnn, "available", lambda: True)
     assert put("cnn").json()["chosen"] == "cnn" and "value model changed" in client.get("/api/v1/waiting", headers=auth).json()
     assert put("linear").json()["chosen"] == "linear" and "value model changed" not in client.get("/api/v1/waiting", headers=auth).json()
+
+
+def test_target_tables_from_their_metadata_and_later_their_data(monkeypatch):
+    auth = _admin(monkeypatch)
+    meta, data = (open(f"samples/bulk/fictitious_{n}.zip", "rb").read() for n in ("metadata", "data"))
+    send = lambda path, raw, **form: client.post(f"/api/v1/targets/{path}", files={"file": ("f.zip", raw)}, data=form, headers=auth)
+    assert client.post("/api/v1/targets/data/read", files={"file": ("d.zip", data)}).status_code == 401
+    # metadata first: named after the table with or without _metadata; no data yet, so added on its names
+    read = send("zip/read", meta).json()
+    files = {f["file"]: f for f in read["files"]}
+    assert files["ACCOUNT_MASTER_metadata.xlsx"]["table"] == "ACCOUNT_MASTER" and files["ACCOUNT_MASTER_metadata.xlsx"]["note"].startswith("No data yet")
+    assert files["ACCOUNT_MASTER_metadata.xlsx"]["rows"] == 0 and files["ACCOUNT_MASTER_metadata.xlsx"]["code_lists"] == 4
+    assert files["ACCOUNT_MASTER.csv"]["problem"].startswith("a CSV: data files are added under Data")
+    # data before its metadata is refused, file by file
+    early = {f["file"]: f["problem"] for f in send("data/read", data).json()["files"]}
+    assert early["ACCOUNT_MASTER.csv"] == "no uploaded target table is called ACCOUNT_MASTER: add its metadata first"
+    kept = send("zip", meta, roles=json.dumps(read["roles"])).json()
+    assert sorted(kept["added"]) == ["ACCOUNT_MASTER", "BRANCH_REF", "CARD_DETAILS", "CUSTOMER_PROFILE", "LOAN_SCHEDULE", "TXN_LEDGER"]
+    listed = {t["table"]: t for t in kept["tables"]}
+    assert listed["CARD_DETAILS"]["data"] is False and listed["IDS_GBP_BP_DOCUMNT"]["data"] is True
+    # then the data, paired by name: TXN_LEDGER_data.csv is TXN_LEDGER's
+    got = {f["file"]: f for f in send("data/read", data).json()["files"]}
+    assert (got["ACCOUNT_MASTER.csv"]["table"], got["ACCOUNT_MASTER.csv"]["kept"], got["ACCOUNT_MASTER.csv"]["replaces"], got["ACCOUNT_MASTER.csv"]["problem"]) == ("ACCOUNT_MASTER", 1000, False, "")
+    assert got["TXN_LEDGER_data.csv"]["table"] == "TXN_LEDGER" and got["BRANCH_REF.csv"]["kept"] == 40
+    assert "not in the data: VALUE_DT, NARRATIVE" in got["LOAN_SCHEDULE.csv"]["problem"] and "STANDING_ORDERS" in got["STANDING_ORDERS.csv"]["problem"]
+    added = send("data", data, tables=json.dumps(["ACCOUNT_MASTER", "TXN_LEDGER"])).json()
+    assert added["added"] == ["ACCOUNT_MASTER", "TXN_LEDGER"] and {"file": "BRANCH_REF.csv", "problem": "not chosen"} in added["left_out"]
+    stored = main.db.targets()
+    assert len(pd.read_csv(io.StringIO(stored["ACCOUNT_MASTER"]["data"]))) == 1000 and len(pd.read_csv(io.StringIO(stored["CARD_DETAILS"]["data"]))) == 0
+    assert stored["ACCOUNT_MASTER"]["codes"] and "d_AccountStatus" in stored["ACCOUNT_MASTER"]["dictionary"]   # the metadata is left as it was
+    assert send("data/read", data).json()["files"][0]["replaces"] is True
+    # the metadata again keeps the data it has
+    again = {f["file"]: f for f in send("zip/read", meta).json()["files"]}
+    assert again["ACCOUNT_MASTER_metadata.xlsx"]["note"] == "Keeps the data it has." and again["ACCOUNT_MASTER_metadata.xlsx"]["kept"] == 1000
+    # a table on its names is trained, and its columns are offered on their names
+    mappers = main._train()
+    assert "CARD_DETAILS.CARD_ID" in mappers["CARD_DETAILS"].name_model.classes and mappers["CARD_DETAILS"].name_model.model is None
+    for t in kept["added"]:
+        assert client.delete(f"/api/v1/targets/{t}", headers=auth).status_code == 200

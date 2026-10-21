@@ -1605,3 +1605,29 @@ code. Nothing about the default changes.
   approved and nothing was known to wait, and a click made before the banner arrived was lost.
 - Not measured: the CNN as built in, against the experiment script (same network, the start fixed at
   0, which in the script gave 2,453 right, 2 wrong, 24 no-target placed).
+
+### Target tables from their metadata, and their data later (2026-10-21)
+
+How the files really come: one Excel metadata workbook per table and one data CSV per table, uploaded
+separately and at different times. Admin > Target tables now has **Add metadata** (a workbook or a zip of
+them) and **Add data** (a CSV or a zip of them) in place of Add from files.
+
+- **Pairing by name.** A workbook is for the table its name gives, without a suffix such as _metadata,
+  _dictionary or _schema; a CSV for the table of its own name, else without _data. A CSV whose table has
+  not been added from its metadata is refused, with the reason. A CSV in the metadata upload, or a
+  workbook in the data upload, is pointed to the other.
+- **A table with no data is added on its names.** Its columns, types, logical names and code lists are
+  kept and trained on; no value votes for it. `ValueModel` now keeps every target among its classes,
+  those with no values too: before, a target column with no values was not scored at all. Its
+  suggestions rest on names and code labels and are marked "header only", so they are never approved
+  automatically. Seen locally: a file planned against such a table placed four columns on their names,
+  one (a status code) on its code list's labels.
+- **Data later** replaces what a table had and is checked against its metadata (same columns). Metadata
+  uploaded again keeps the data a table has where the columns are the same. A workbook that also holds
+  a data sheet is still read with it.
+- The list of target tables marks a table "Names only, no data yet".
+- `samples/bulk/fictitious_metadata.zip` and `fictitious_data.zip`: the same invented tables in this form,
+  with a CSV in the wrong upload, a table with no data file, a data file named with _data, one short of
+  two columns, and one with no metadata.
+- Not done: the single-table form (Add a table) is unchanged. Not measured: how well a table on its
+  names alone is matched.
