@@ -1133,22 +1133,23 @@ def test_a_target_table_is_added_on_the_page(monkeypatch):
     assert client.get("/api/v1/targets").status_code == 401 and listed["demo"] is True
     assert {t["table"]: t["origin"] for t in listed["tables"]}["loan"] == "demo" and {t["table"]: t["origin"] for t in listed["tables"]}["IDS_GBP_BP_DOCUMNT"] == "repository"
 
-    # its dictionary as it came, read like a source dictionary, with the code list a column takes its values from
-    sheet = "Field,Meaning,Type,Size,Required,PK,Code list\nINV_ID,Invoice id,VARCHAR2,12,Y,Y,\nINV_DT,Invoice date,DATE,,Y,,\nAMT,Amount,NUMBER,12,,,\nSTAT,Invoice status,NUMBER,1,,,d_InvStat\n"
-    read = client.post("/api/v1/targets/read", files={"file": ("d.csv", sheet.encode(), "text/csv")}, data={"roles": json.dumps({"column": "Field", "name": "Meaning", "datatype": "Type", "length": "Size", "mandatory": "Required", "key": "PK"})}, headers=auth).json()
-    assert read["roles"]["code"] == "Code list" and read["rows"][3] == {"column": "STAT", "name": "Invoice status", "key": "", "mandatory": "", "datatype": "NUMBER", "length": "1", "code": "d_InvStat", "long": "", "allowed": ""}
+    # its metadata as it came, with the code list a column takes its values from and the values in the list
+    import io as _io
+    meta = pd.DataFrame([["INV_ID", "Invoice id", "VARCHAR2", "12", "Y", "Y", "", ""], ["INV_DT", "Invoice date", "DATE", "", "Y", "", "", ""],
+                         ["AMT", "Amount", "NUMBER", "12", "", "", "", ""], ["STAT", "Invoice status", "NUMBER", "1", "", "", "d_InvStat", "1=Open; 2=Paid"]],
+                        columns=["Field", "Meaning", "Type", "Size", "Required", "PK", "Code list", "Allowed"])
+    book = _io.BytesIO()
+    meta.to_excel(book, index=False)
+    roles = json.dumps({"column": "Field", "name": "Meaning", "datatype": "Type", "length": "Size", "mandatory": "Required", "key": "PK", "code": "Code list", "allowed": "Allowed"})
     data = pd.DataFrame({"INV_ID": [f"INV-{i:06d}" for i in range(40)], "INV_DT": [f"2024-{1 + i % 12:02d}-{1 + i % 27:02d}" for i in range(40)],
                          "AMT": [str(1000 + 37 * i) for i in range(40)], "STAT": [str(1 + i % 2) for i in range(40)]})
-    lists = "code_name,code_value,description\nd_InvStat,1,Open\nd_InvStat,2,Paid\n"
-
-    def give(table="T_INVOICE", rows=read["rows"], frame=data, codes=lists):
-        files = {"data": ("t.csv", frame.to_csv(index=False).encode(), "text/csv"), **({"codes": ("c.csv", codes.encode(), "text/csv")} if codes else {})}
-        return client.post("/api/v1/targets", files=files, data={"table": table, "rows": json.dumps(rows), "name": "Invoice", "spec": "One row per invoice."}, headers=auth)
-    assert give(table="bad name").status_code == 422 and give(table="loan").status_code == 422                      # a name already taken
-    assert give(frame=data.drop(columns="AMT")).status_code == 422 and give(frame=data.assign(EXTRA="x")).status_code == 422
-    assert give(codes="").status_code == 422 and give(rows=[]).status_code == 422                                   # a code list named and not given
-    added = {t["table"]: t for t in give().json()["tables"]}["T_INVOICE"]
-    assert (added["origin"], added["columns"], added["waiting"]) == ("uploaded", 4, "added")                        # not offered until the model is retrained
+    up = lambda path, name, raw, **form: client.post(f"/api/v1/targets/{path}", files={"file": (name, raw)}, data=form, headers=auth)
+    assert client.post("/api/v1/targets/read").status_code in (404, 405) and client.post("/api/v1/targets").status_code in (404, 405)   # the one-table form is gone
+    added = {t["table"]: t for t in up("zip", "T_INVOICE_metadata.xlsx", book.getvalue(), roles=roles).json()["tables"]}["T_INVOICE"]
+    assert (added["origin"], added["columns"], added["waiting"], added["data"]) == ("uploaded", 4, "added", False)  # not offered until the model is retrained
+    give = lambda frame: up("data", "invoices.csv", frame.to_csv(index=False).encode(), pairs=json.dumps({"invoices.csv": "T_INVOICE"})).json()
+    assert give(data.drop(columns="AMT"))["left_out"][0]["problem"].endswith("not in the data: AMT") and "not in the dictionary: EXTRA" in give(data.assign(EXTRA="x"))["left_out"][0]["problem"]
+    assert give(data)["added"] == ["T_INVOICE"]
     try:
         assert "T_INVOICE" not in {t["table"] for t in client.get("/api/v1/tables").json()}
         trained = {t["table"]: t for t in client.post("/api/v1/train", headers=auth).json()}
@@ -1329,7 +1330,7 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     assert wrong["roles"]["column"] == "Short Description" and all("the data and the dictionary must have the same columns" in f["problem"] for f in wrong["files"] if f["file"] != "READ_ME.txt")
     assert "none has the heading No Such" in send("/read", roles=json.dumps({"column": "No Such"})).json()["files"][0]["problem"]
     one = send("", roles=json.dumps(read["roles"]), tables=json.dumps(["BRANCH_REF"])).json()   # only the ones chosen
-    assert one["added"] == ["BRANCH_REF"] and {"file": "TXN_LEDGER.xlsx", "problem": "not chosen"} in one["left_out"] and one["zip"] == {"files": 60, "mb": 40}
+    assert one["added"] == ["BRANCH_REF"] and {"file": "TXN_LEDGER.xlsx", "problem": "not chosen"} in one["left_out"] and one["zip"] == {"files": 60, "mb": 50}
     kept = send("", roles=json.dumps(read["roles"])).json()
     assert kept["added"] == ["ACCOUNT_MASTER", "BRANCH_REF", "CARD_DETAILS", "CUSTOMER_PROFILE", "TXN_LEDGER"] and [f["file"] for f in kept["left_out"]] == ["LOAN_SCHEDULE.xlsx", "READ_ME.txt"]
     assert {t["table"]: t["waiting"] for t in kept["tables"] if t["origin"] == "uploaded"} == dict.fromkeys(kept["added"], "added")
@@ -1382,25 +1383,25 @@ def test_target_tables_from_their_metadata_and_later_their_data(monkeypatch):
     files = {f["file"]: f for f in read["files"]}
     assert files["ACCOUNT_MASTER_metadata.xlsx"]["table"] == "ACCOUNT_MASTER" and files["ACCOUNT_MASTER_metadata.xlsx"]["note"].startswith("No data yet")
     assert files["ACCOUNT_MASTER_metadata.xlsx"]["rows"] == 0 and files["ACCOUNT_MASTER_metadata.xlsx"]["code_lists"] == 4
-    assert files["ACCOUNT_MASTER.csv"]["problem"].startswith("a CSV: data files are added under Data")
-    # data before its metadata is refused, file by file
-    early = {f["file"]: f["problem"] for f in send("data/read", data).json()["files"]}
-    assert early["ACCOUNT_MASTER.csv"] == "no uploaded target table is called ACCOUNT_MASTER: add its metadata first"
+    assert files["ACCOUNT_MASTER.csv"]["problem"].startswith("a CSV: data files are added under Add data")
+    # the data is read with the table each file's name suggests; the admin pairs them
     kept = send("zip", meta, roles=json.dumps(read["roles"])).json()
     assert sorted(kept["added"]) == ["ACCOUNT_MASTER", "BRANCH_REF", "CARD_DETAILS", "CUSTOMER_PROFILE", "LOAN_SCHEDULE", "TXN_LEDGER"]
     listed = {t["table"]: t for t in kept["tables"]}
     assert listed["CARD_DETAILS"]["data"] is False and listed["IDS_GBP_BP_DOCUMNT"]["data"] is True
-    # then the data, paired by name: TXN_LEDGER_data.csv is TXN_LEDGER's
-    got = {f["file"]: f for f in send("data/read", data).json()["files"]}
-    assert (got["ACCOUNT_MASTER.csv"]["table"], got["ACCOUNT_MASTER.csv"]["kept"], got["ACCOUNT_MASTER.csv"]["replaces"], got["ACCOUNT_MASTER.csv"]["problem"]) == ("ACCOUNT_MASTER", 1000, False, "")
-    assert got["TXN_LEDGER_data.csv"]["table"] == "TXN_LEDGER" and got["BRANCH_REF.csv"]["kept"] == 40
-    assert "not in the data: VALUE_DT, NARRATIVE" in got["LOAN_SCHEDULE.csv"]["problem"] and "STANDING_ORDERS" in got["STANDING_ORDERS.csv"]["problem"]
-    added = send("data", data, tables=json.dumps(["ACCOUNT_MASTER", "TXN_LEDGER"])).json()
-    assert added["added"] == ["ACCOUNT_MASTER", "TXN_LEDGER"] and {"file": "BRANCH_REF.csv", "problem": "not chosen"} in added["left_out"]
+    read_data = send("data/read", data).json()
+    got = {f["file"]: f for f in read_data["files"]}
+    assert (got["ACCOUNT_MASTER.csv"]["guess"], got["ACCOUNT_MASTER.csv"]["kept"], got["TXN_LEDGER_data.csv"]["guess"], got["STANDING_ORDERS.csv"]["guess"]) == ("ACCOUNT_MASTER", 1000, "TXN_LEDGER", "")
+    assert got["BRANCH_REF.csv"]["columns"][:2] == ["BRANCH_CD", "BRANCH_NM"] and read_data["tables"]["CARD_DETAILS"] == {"columns": read_data["tables"]["CARD_DETAILS"]["columns"], "data": False}
+    pairs = {"ACCOUNT_MASTER.csv": "ACCOUNT_MASTER", "TXN_LEDGER_data.csv": "TXN_LEDGER", "LOAN_SCHEDULE.csv": "LOAN_SCHEDULE", "STANDING_ORDERS.csv": ""}
+    added = send("data", data, pairs=json.dumps(pairs)).json()
+    assert added["added"] == ["ACCOUNT_MASTER", "TXN_LEDGER"] and {f["file"]: f["problem"] for f in added["left_out"]} == {
+        "LOAN_SCHEDULE.csv": "the data and the dictionary must have the same columns; not in the data: VALUE_DT, NARRATIVE", "STANDING_ORDERS.csv": "no table chosen for it"}
+    assert send("data", data, pairs=json.dumps({"ACCOUNT_MASTER.csv": "CARD_DETAILS"})).json()["left_out"][0]["problem"].startswith("the data and the dictionary must have the same columns")
+    assert send("data", data, pairs=json.dumps({"ACCOUNT_MASTER.csv": "BRANCH_REF", "BRANCH_REF.csv": "BRANCH_REF"})).status_code == 422   # one file per table
     stored = main.db.targets()
     assert len(pd.read_csv(io.StringIO(stored["ACCOUNT_MASTER"]["data"]))) == 1000 and len(pd.read_csv(io.StringIO(stored["CARD_DETAILS"]["data"]))) == 0
     assert stored["ACCOUNT_MASTER"]["codes"] and "d_AccountStatus" in stored["ACCOUNT_MASTER"]["dictionary"]   # the metadata is left as it was
-    assert send("data/read", data).json()["files"][0]["replaces"] is True
     # the metadata again keeps the data it has
     again = {f["file"]: f for f in send("zip/read", meta).json()["files"]}
     assert again["ACCOUNT_MASTER_metadata.xlsx"]["note"] == "Keeps the data it has." and again["ACCOUNT_MASTER_metadata.xlsx"]["kept"] == 1000
@@ -1409,3 +1410,23 @@ def test_target_tables_from_their_metadata_and_later_their_data(monkeypatch):
     assert "CARD_DETAILS.CARD_ID" in mappers["CARD_DETAILS"].name_model.classes and mappers["CARD_DETAILS"].name_model.model is None
     for t in kept["added"]:
         assert client.delete(f"/api/v1/targets/{t}", headers=auth).status_code == 200
+
+
+def test_a_table_that_comes_with_the_application_is_replaced_by_its_uploaded_metadata(monkeypatch):
+    import io as _io
+    auth, T = _admin(monkeypatch), "IDS_GBP_BP_DOCUMNT"
+    meta = pd.DataFrame([["DOC_TXN_NUM", "Document transaction number", "VARCHAR2", "20", "Y", "Y"], ["DOC_STAT", "Document status", "CHAR", "1", "", ""]],
+                        columns=["Column Name", "Short Description", "Data Type", "Length", "Mandatory", "Primary Key"])
+    book = _io.BytesIO()
+    meta.to_excel(book, index=False)
+    up = lambda path, **form: client.post(f"/api/v1/targets/zip{path}", files={"file": (f"{T}_metadata.xlsx", book.getvalue())}, data=form, headers=auth)
+    read = up("/read").json()
+    assert read["files"][0]["replaces"] == "repository" and read["files"][0]["problem"] == ""                     # the page asks before replacing it
+    try:
+        assert up("", roles=json.dumps(read["roles"])).json()["added"] == [T]
+        trained = main._train()[T]
+        assert trained.targets == [f"{T}.DOC_TXN_NUM", f"{T}.DOC_STAT"] and trained.mandatory == [f"{T}.DOC_TXN_NUM"]   # nothing of the repository's table stays
+        assert trained.logical[f"{T}.DOC_STAT"] == "Document status"
+    finally:
+        assert client.delete(f"/api/v1/targets/{T}", headers=auth).status_code == 200
+    assert len(main._train()[T].targets) == 23                                                                 # back to the repository's own

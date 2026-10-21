@@ -32,7 +32,7 @@ their earlier name, `liq-automap`.
 - **Hand-over.** The mapped file; `INSERT ... SELECT` from a staging table in generic ANSI SQL,
   PostgreSQL, Oracle or DB2; a specification workbook that can be edited and read back; a package per
   source system; a reconciliation. The SQL is for review and is never run by the app.
-- **Set-up by an admin.** Target tables from an Excel workbook, a CSV or a zip of them; logical names;
+- **Set-up by an admin.** Target tables from their metadata workbooks, and their data CSVs later; logical names;
   lookalike columns; source dictionaries; the glossary; examples for rules in words; the value model;
   the level for automatic approval. One banner says what waits for a retrain.
 
@@ -147,7 +147,7 @@ python bench.py --fast                    # the measurement, one seed; needs LIQ
 
 ## Target data
 
-Target tables are added on the Admin page (Target tables, Add from files), or kept as folders.
+Target tables are added on the Admin page (Target tables: Add metadata, then Add data), or kept as folders.
 
 A folder holds one CSV per table, plus `datatypes.csv` (columns `table,column,datatype`) giving the
 declared datatype of every target column, used for the casts in the generated SQL. Optional in
@@ -157,9 +157,12 @@ be saved) and `key` (`Y` / blank: the columns that identify a row; the output th
 key). `tables.csv` (`table,name`) names the tables in words, and `<TABLE>.txt` is a specification the
 rule builder reads.
 
-An uploaded workbook is named after its table and has one sheet with the dictionary and one with the
-data; its code lists are made from the dictionary's Code Value Domain and Code Value Number. A CSV on
-its own is the data alone, and its columns are kept as text.
+Uploaded tables come in two steps (Admin > Target tables). **Add metadata**: one Excel workbook per table,
+or a zip of them, named after the table (`ACCOUNT_MASTER_metadata.xlsx`); the table is added with its
+columns, types, names and code lists (made from the Code Value Domain and Code Value Number), and is
+matched on its names until data comes. **Add data**: one CSV per table, or a zip of them, at any later
+time; each file is paired with its table on screen (pre-selected by name) and must have exactly the
+table's columns. An upload may replace a table that comes with the application, once ticked.
 
 The API reads the main target from `./target` (`LIQ_TARGET_DIR`); with none there it uses the built-in
 demo schema unless an admin switched it off. The first start trains one model per table and saves them

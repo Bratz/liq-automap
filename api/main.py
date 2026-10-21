@@ -95,8 +95,16 @@ def _train():
         demo = [{}, {}, {}, {}, [], [], {}]
     tables, datatypes, code_links, codes, mandatory, keys, names = [type(part)(part) for part in folder(TARGET_DIR) or demo]  # copies: merged into below
     for extra in _extra_dirs():
-        for into, part in zip((tables, datatypes, code_links, codes, mandatory, keys, names), folder(extra) or ()):
-            into.update(part) if isinstance(into, dict) else into.extend(part)
+        part = folder(extra)
+        if not part:
+            continue
+        mine = lambda k: str(k).split(".", 1)[0] in part[0]  # a table defined again replaces it whole: nothing of the earlier one stays
+        for into in (datatypes, code_links, names):
+            for k in [k for k in into if mine(k)]:
+                del into[k]
+        mandatory[:], keys[:] = [k for k in mandatory if not mine(k)], [k for k in keys if not mine(k)]
+        for into, add in zip((tables, datatypes, code_links, codes, mandatory, keys, names), part):
+            into.update(add) if isinstance(into, dict) else into.extend(add)
     field_names, table_names = _target_names()
     article_model.VALUE_MODEL = db.setting("value_model", "linear")  # the admin's choice; without PyTorch the linear model is trained all the same
     mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, field_names, table_names, db.families())
@@ -115,6 +123,11 @@ def _target_names():
     fields, tables = {}, {}
     for d in [TARGET_DIR, *_extra_dirs()]:
         if (Path(d) / automap.DATATYPES_FILE).exists():
+            again = set(automap.load_tables(d))  # a table defined again: its earlier names go with it
+            for k in [k for k in fields if k.split(".", 1)[0] in again]:
+                del fields[k]
+            for t in again & set(tables):
+                del tables[t]
             fields.update(automap.load_names(d))
             tables.update(automap.load_table_names(d))
     for (side, table, column), name in db.name_edits().items():
@@ -1481,50 +1494,11 @@ def _targets():
             row["waiting"] = "removed"
         if row["origin"] == "demo" and db.setting("demo_schema", "on") != "on":
             row["waiting"] = "removed"
-    return {"demo": db.setting("demo_schema", "on") == "on", "tables": listed, "zip": {"files": MAX_ZIP_FILES, "mb": 8 * MAX_UPLOAD // 2**20}}
+    return {"demo": db.setting("demo_schema", "on") == "on", "tables": listed, "zip": {"files": MAX_ZIP_FILES, "mb": UPLOAD_MB}}
 
 
 @app.get("/api/v1/targets", dependencies=[Depends(require_admin)])
 def target_tables():
-    return _targets()
-
-
-@app.post("/api/v1/targets/read", dependencies=[Depends(require_admin)])
-def read_target_dictionary(file: UploadFile, roles: str = Form(""), sheet: str = Form("")):
-    """A target table's dictionary in whatever layout it came, read for the admin to confirm: as for a source
-    dictionary, with the code list a column takes its values from in place of what it refers to."""
-    return _read_dictionary(file, roles, sheet, automap.TARGET_ROLES)
-
-
-@app.post("/api/v1/targets", dependencies=[Depends(require_admin)])
-def upload_target(data: UploadFile, table: str = Form(...), rows: str = Form(...), name: str = Form(""), spec: str = Form(""), codes: UploadFile | None = None):
-    """Add a target table: a sample of its data (CSV, the columns under their names), its dictionary as rows
-    of the kept form (what read_target_dictionary proposed and the admin confirmed), and optionally its code
-    lists (CSV: code_name, code_value, description) and a specification text for the rule builder. It is
-    learned from, and offered, once the model is retrained."""
-    table = table.strip()
-    if not re.fullmatch(r"[A-Za-z0-9_]+", table):
-        raise HTTPException(422, "the table's name must be letters, digits and underscores")
-    if _origin(table) != "uploaded" and table in get_mappers():
-        raise HTTPException(422, f"{table} is already a target table from the {_origin(table)}: choose another name")
-    try:
-        said = pd.DataFrame(TypeAdapter(list[dict[str, str]]).validate_json(rows), dtype=str).fillna("")
-    except ValidationError:
-        raise HTTPException(422, "rows is not valid")
-    frame, _ = _read_csv(data)
-    listed = None
-    if codes is not None:
-        raw = codes.file.read(MAX_UPLOAD + 1)
-        try:
-            listed = pd.read_csv(io.BytesIO(raw), dtype=str).fillna("")
-        except Exception:
-            raise HTTPException(400, "could not read the code lists as CSV")
-        if len(raw) > MAX_UPLOAD or not {"code_name", "code_value", "description"} <= set(listed.columns):
-            raise HTTPException(422, "the code lists need the columns code_name, code_value and description")
-    try:
-        db.set_target(table, _target(table, name, said, frame, listed, spec))
-    except ValueError as e:
-        raise HTTPException(422, str(e))
     return _targets()
 
 
@@ -1549,6 +1523,7 @@ def _target(table, name, said, frame, codes, spec=""):
 
 
 MAX_ZIP_FILES, SAMPLE_ROWS = 60, 1000  # a zip holds at most this many files; of a table's data this many rows are kept
+UPLOAD_MB = 50  # an upload of target tables, and each file in it: to be confirmed with a real file through Vercel (ML_NOTES.md)
 _zip_sheets = {}  # ponytail: the sheets of the last few zips read, by what the zip is; in this process only, so a restart reads again
 
 
@@ -1578,7 +1553,7 @@ def _table_of(name, suffix):
 def _upload_files(file, kind):
     """(the upload's bytes, [(name, size, read)]): the file itself, or the files of a zip of them. kind: ".xlsx"
     or ".csv", what the upload is for, said in the refusal."""
-    raw = file.file.read(8 * MAX_UPLOAD + 1)
+    raw = file.file.read(UPLOAD_MB * 2**20 + 1)
     refuse = HTTPException(400, f"could not read the file: it must be {'an Excel workbook (.xlsx)' if kind == '.xlsx' else 'a CSV'}, or a zip of them")
     alone = [(Path(file.filename or "").name, len(raw), lambda: raw)]
     if raw[:2] != b"PK":  # no zip, and so no workbook either
@@ -1593,8 +1568,8 @@ def _upload_files(file, kind):
         inside = [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename and not Path(i.filename).name.startswith((".", "~$"))]
         # a workbook is itself a zip: it is one file, not the parts it is made of
         members = alone if "[Content_Types].xml" in z.namelist() else [(i.filename, i.file_size, lambda i=i: z.read(i)) for i in inside]
-    if len(raw) > 8 * MAX_UPLOAD or len(members) > MAX_ZIP_FILES or sum(size for _, size, _ in members) > 16 * MAX_UPLOAD:  # sizes as the zip declares them: nothing is unpacked before this
-        raise HTTPException(413, f"the upload is too large: at most {MAX_ZIP_FILES} files and {8 * MAX_UPLOAD // 2**20} MB")
+    if len(raw) > UPLOAD_MB * 2**20 or len(members) > MAX_ZIP_FILES or sum(size for _, size, _ in members) > 4 * UPLOAD_MB * 2**20:  # sizes as the zip declares them: nothing is unpacked before this
+        raise HTTPException(413, f"the upload is too large: at most {UPLOAD_MB} MB and {MAX_ZIP_FILES} files")
     return raw, sorted(members, key=lambda m: m[0])
 
 
@@ -1623,15 +1598,15 @@ def _zip_tables(file, roles):
         out.append(row)
         try:
             if name.lower().endswith(".csv"):
-                raise ValueError("a CSV: data files are added under Data, once the table's metadata is here")
+                raise ValueError("a CSV: data files are added under Add data, once the table's metadata is here")
             if not name.lower().endswith(".xlsx"):
                 raise ValueError("not an Excel workbook (.xlsx)")
-            if size > MAX_UPLOAD:
-                raise ValueError(f"larger than {MAX_UPLOAD // 2**20} MB")
+            if size > UPLOAD_MB * 2**20:
+                raise ValueError(f"larger than {UPLOAD_MB} MB")
             if not table:
                 raise ValueError("its name gives no table name")
             if _origin(table) != "uploaded" and table in get_mappers():
-                raise ValueError(f"{table} is already a target table from the {_origin(table)}")
+                row["replaces"] = _origin(table)  # "repository" or "demo": the page asks before replacing it
             sheets = _workbook(path, read, mark)
             found = {s: {**automap.dictionary_roles(d, automap.TARGET_ROLES), **{r: h for r, h in given.items() if r in automap.TARGET_ROLES and (h in d.columns or h == "")}}
                      for s, d in sheets.items() if not d.empty}
@@ -1651,7 +1626,12 @@ def _zip_tables(file, roles):
             elif kept is not None and list(kept.columns) == list(said["column"]) and len(kept):
                 data, row["note"] = kept, "Keeps the data it has."
             else:
-                data, row["note"] = pd.DataFrame(columns=list(said["column"])), NO_DATA
+                gone = kept is not None and len(kept)
+                data, row["note"] = pd.DataFrame(columns=list(said["column"])), ("Its data does not fit the new columns and is dropped: add it again. " if gone else "") + NO_DATA
+            log = db.load_log()
+            lost = sorted({t.split(".", 1)[1] for t in (log.target if len(log) else []) if t.startswith(table + ".")} - set(said["column"]))
+            if lost:
+                row["note"] += f" Saved mappings fill columns this metadata does not have: {', '.join(lost[:6])}."
             row["rows"], row["kept"] = len(data), min(len(data), SAMPLE_ROWS)
             codes = pd.DataFrame([(c, v, means) for c, text in zip(said["code"], said["allowed"]) if c for v, means in automap.allowed_values(text)],
                                  columns=["code_name", "code_value", "description"]).drop_duplicates(["code_name", "code_value"])
@@ -1663,35 +1643,39 @@ def _zip_tables(file, roles):
     return given or proposed, headings, out
 
 
-def _data_tables(file):
-    """Data for target tables already kept, read: one row per CSV of the upload (a CSV, or a zip of them). A CSV
-    is named after its table (ACCOUNT_MASTER.csv, ACCOUNT_MASTER_data.csv) and holds its rows under the
-    dictionary's column names. "replaces": the table had data already. Of the rows SAMPLE_ROWS are kept."""
+def _data_tables(file, pairs=None):
+    """Data for target tables already kept: one row per CSV of the upload (a CSV, or a zip of them), with its
+    columns and the table it is guessed to be for, by name (ACCOUNT_MASTER.csv, ACCOUNT_MASTER_data.csv;
+    "" when none fits). pairs: {file: table} as the admin confirmed them; a file is then checked against its
+    table's metadata (exactly the same columns) and "keep" is what is stored. Of the rows SAMPLE_ROWS are kept."""
     _, members = _upload_files(file, ".csv")
     existing, out = db.targets(), []
     for path, size, read in members:
         name = Path(path).name
         plain = _table_of(name, re.compile(r"(?!)"))  # CUSTOMER_DATA.csv is the table CUSTOMER_DATA if there is one, else CUSTOMER
-        table = plain if plain in existing else _table_of(name, DATA_SUFFIX)
-        row = {"file": name, "table": table, "rows": 0, "kept": 0, "replaces": False, "problem": ""}
+        guess = plain if plain in existing else _table_of(name, DATA_SUFFIX)
+        row = {"file": name, "guess": guess if guess in existing else "", "table": "", "columns": [], "rows": 0, "kept": 0, "problem": ""}
         out.append(row)
         try:
             if not name.lower().endswith(".csv"):
-                raise ValueError("not a CSV: metadata workbooks are added under Metadata")
-            if table not in existing:
-                raise ValueError(f"no uploaded target table is called {table}: add its metadata first")
-            if size > 8 * MAX_UPLOAD:
-                raise ValueError(f"larger than {8 * MAX_UPLOAD // 2**20} MB")
+                raise ValueError("not a CSV: metadata workbooks are added under Add metadata")
+            if size > UPLOAD_MB * 2**20:
+                raise ValueError(f"larger than {UPLOAD_MB} MB")
             try:
                 data = automap.read_source(read())
             except Exception:
                 raise ValueError("could not be read as a CSV")
             if data.empty:
                 raise ValueError("has no data rows")
+            row.update(columns=list(data.columns), rows=len(data), kept=min(len(data), SAMPLE_ROWS))
+            if pairs is None:
+                continue
+            table = row["table"] = pairs.get(name, "")
+            if table not in existing:
+                raise ValueError("no table chosen for it" if not table else f"no uploaded target table is called {table}")
             t = existing[table]
             said = pd.read_csv(io.StringIO(t["dictionary"]), dtype=str).fillna("").rename(columns={"code_name": "code"})
             codes = pd.read_csv(io.StringIO(t["codes"]), dtype=str).fillna("") if t["codes"] else None
-            row.update(rows=len(data), kept=min(len(data), SAMPLE_ROWS), replaces=_has_data(t))
             row["keep"] = {**t, "data": _target(table, t["name"], said, data.sample(row["kept"], random_state=0).sort_index(), codes, t["spec"])["data"]}
         except ValueError as e:
             row["problem"] = str(e)
@@ -1700,26 +1684,28 @@ def _data_tables(file):
 
 @app.post("/api/v1/targets/data/read", dependencies=[Depends(require_admin)])
 def read_target_data(file: UploadFile):
-    """Data CSVs for uploaded target tables, read for the admin to confirm: per file its table and what happens.
-    Nothing is kept."""
-    return {"files": [{k: v for k, v in f.items() if k != "keep"} for f in _data_tables(file)], "sample_rows": SAMPLE_ROWS}
+    """Data CSVs, read for the admin to pair with the uploaded target tables: per file its columns and the table
+    its name suggests, and per table its columns and whether it has data. Nothing is kept."""
+    tables = {t: {"columns": list(pd.read_csv(io.StringIO(f["dictionary"]), dtype=str)["column"]), "data": _has_data(f)} for t, f in sorted(db.targets().items())}
+    return {"files": _data_tables(file), "tables": tables, "sample_rows": SAMPLE_ROWS}
 
 
 @app.post("/api/v1/targets/data", dependencies=[Depends(require_admin)])
-def upload_target_data(file: UploadFile, tables: str = Form("")):
-    """Keep the data of the tables chosen (a JSON list; default: every file that fits), replacing what they had.
-    Learned from once the model is retrained."""
+def upload_target_data(file: UploadFile, pairs: str = Form(...)):
+    """Keep the data of each file for the table the admin paired it with ({file: table}, JSON), replacing what
+    the table had. A file whose columns are not exactly its table's is left out, with the reason. Learned
+    from once the model is retrained."""
     try:
-        wanted = set(TypeAdapter(list[str]).validate_json(tables)) if tables.strip() else None
+        chosen = TypeAdapter(dict[str, str]).validate_json(pairs)
     except ValidationError:
-        raise HTTPException(422, "tables is not valid")
-    files = _data_tables(file)
-    added = []
+        raise HTTPException(422, "pairs is not valid")
+    if len(set(chosen.values())) < len(chosen):
+        raise HTTPException(422, "a table can be given the data of one file only")
+    files = [f for f in _data_tables(file, chosen) if f["file"] in chosen]
     for f in files:
-        if "keep" in f and (wanted is None or f["table"] in wanted):
+        if "keep" in f:
             db.set_target(f["table"], f["keep"])
-            added.append(f["table"])
-    return {**_targets(), "added": added, "left_out": [{"file": f["file"], "problem": f["problem"] or "not chosen"} for f in files if f["table"] not in added]}
+    return {**_targets(), "added": [f["table"] for f in files if "keep" in f], "left_out": [{"file": f["file"], "problem": f["problem"]} for f in files if "keep" not in f]}
 
 
 @app.post("/api/v1/targets/zip/read", dependencies=[Depends(require_admin)])

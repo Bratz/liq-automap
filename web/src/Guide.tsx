@@ -87,7 +87,7 @@ export default function Guide() {
           Status and progress shows how far each source system has got.
         </p>
         <p>
-          Admin holds the set-up, one panel at a time: the target tables (added from an Excel workbook, a CSV or a zip of them), the
+          Admin holds the set-up, one panel at a time: the target tables (added from their metadata workbooks, with their data CSVs later), the
           names of tables and columns in business words, lookalike columns, source dictionaries, the glossary of short forms, examples
           for rules written in words, the value model, and the level for automatic approval. Each panel says when a change counts. What
           waits for a retrain is listed in one banner, and Retrain the model applies it.

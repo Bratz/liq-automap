@@ -1609,25 +1609,33 @@ code. Nothing about the default changes.
 ### Target tables from their metadata, and their data later (2026-10-21)
 
 How the files really come: one Excel metadata workbook per table and one data CSV per table, uploaded
-separately and at different times. Admin > Target tables now has **Add metadata** (a workbook or a zip of
-them) and **Add data** (a CSV or a zip of them) in place of Add from files.
+separately and at different times. The data is synthetic, used only to train. Designed in two rounds of
+questions; Admin > Target tables now has **Add metadata** and **Add data**, and nothing else (the
+one-table form and its two endpoints are gone).
 
-- **Pairing by name.** A workbook is for the table its name gives, without a suffix such as _metadata,
-  _dictionary or _schema; a CSV for the table of its own name, else without _data. A CSV whose table has
-  not been added from its metadata is refused, with the reason. A CSV in the metadata upload, or a
-  workbook in the data upload, is pointed to the other.
-- **A table with no data is added on its names.** Its columns, types, logical names and code lists are
-  kept and trained on; no value votes for it. `ValueModel` now keeps every target among its classes,
+- **Add metadata:** a workbook or a zip of them. A workbook is for the table its name gives, without a
+  suffix such as _metadata, _dictionary or _schema. The table is added with its columns, types, logical
+  names and code lists. A CSV dropped here is pointed to Add data. A workbook that also holds a data
+  sheet is read with it; one whose data sheet does not fit is reported.
+- **A table with no data is added on its names.** `ValueModel` now keeps every target among its classes,
   those with no values too: before, a target column with no values was not scored at all. Its
-  suggestions rest on names and code labels and are marked "header only", so they are never approved
-  automatically. Seen locally: a file planned against such a table placed four columns on their names,
-  one (a status code) on its code list's labels.
-- **Data later** replaces what a table had and is checked against its metadata (same columns). Metadata
-  uploaded again keeps the data a table has where the columns are the same. A workbook that also holds
-  a data sheet is still read with it.
-- The list of target tables marks a table "Names only, no data yet".
-- `samples/bulk/fictitious_metadata.zip` and `fictitious_data.zip`: the same invented tables in this form,
-  with a CSV in the wrong upload, a table with no data file, a data file named with _data, one short of
-  two columns, and one with no metadata.
-- Not done: the single-table form (Add a table) is unchanged. Not measured: how well a table on its
-  names alone is matched.
+  suggestions rest on names and code labels, are marked "header only", and are never approved
+  automatically. Seen locally: a file planned against such a table placed four columns, three on their
+  names and a status code on its code list's labels. Not measured on the bench.
+- **Add data:** a CSV or a zip of them, at any time. Each file is shown with a table picker, set to the
+  table its name suggests (ACCOUNT_MASTER.csv, ACCOUNT_MASTER_data.csv; a table whose own name ends in
+  _DATA first) and changeable; the page says at once whether the columns fit, and the server checks
+  again on adding. Exactly the table's columns, or the file is left out with the columns named; one file
+  per table. New data replaces the old; 1,000 rows are kept.
+- **Metadata again:** a table keeps its data while its columns are the same; otherwise the data is
+  dropped and the list says so. Saved mappings that fill columns the new metadata does not have are named.
+- **A table that comes with the application** (the BaNCS document table, a demo table) may be replaced
+  by an upload of the same name. It starts unticked ("A built-in table: tick to replace it"). Nothing of
+  the earlier table stays: its types, mandatory and key marks and logical names are dropped
+  (`_train`, `_target_names`). Removing the upload brings the built-in table back.
+- **Size:** an upload, and each file in it, up to 50 MB (`UPLOAD_MB`). Uploads pass through Vercel's proxy;
+  a probe without sign-in was inconclusive (the server refuses before reading the body). To be confirmed
+  with one real 50 MB file, signed in; if it fails, the stated limit comes down and files are cut first.
+- `samples/bulk/fictitious_metadata.zip`, `fictitious_data.zip`: the same invented tables in this form, with
+  a CSV in the metadata upload, a table with no data file, a data file named with _data, one short of two
+  columns, and one with no metadata.

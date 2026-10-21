@@ -290,20 +290,12 @@ export type Changes = {
 export const getChanges = (token: string) => call<Changes>("/changes", { headers: auth(token) });
 
 // Target tables: those the model is trained on, where each comes from, and the ones an admin adds
-export type TargetRow = { column: string; name: string; key: string; mandatory: string; datatype: string; length: string; code: string };
-export type TargetRead = { headings: string[]; roles: Record<string, string>; rows: TargetRow[]; sheets: string[]; sheet: string };
 export type Targets = { demo: boolean; zip: { files: number; mb: number }; tables: { table: string; origin: "demo" | "repository" | "uploaded"; columns: number; mappings: number; waiting: "" | "added" | "removed"; data: boolean }[] };
 export const getTargets = (token: string) => call<Targets>("/targets", { headers: auth(token) });
-export const readTargetDictionary = (token: string, file: File, roles?: Record<string, string>, sheet?: string) => {
-  const body = new FormData();
-  body.append("file", file);
-  if (roles) body.append("roles", JSON.stringify(roles));
-  if (sheet) body.append("sheet", sheet);
-  return call<TargetRead>("/targets/read", { method: "POST", body, headers: auth(token) });
-};
 // Several target tables in one zip: one workbook per table, named after it, with a dictionary sheet and a data sheet.
 export type ZipFile = {
-  file: string; table: string; columns: number; rows: number; kept: number; code_lists: number; replaces: boolean; problem: string;
+  file: string; table: string; columns: number; rows: number; kept: number; code_lists: number; problem: string;
+  replaces: boolean | "repository" | "demo"; // an uploaded table of this name, or one that comes with the application
   note: string; // what is missing from a table that will be added: a CSV is the data alone
   detail?: { columns: { column: string; name: string; datatype: string; length: string; code: string }[]; codes: Record<string, string[]> }; // to look inside before adding
 };
@@ -320,19 +312,14 @@ export const readTargetZip = (token: string, file: File, roles?: Record<string, 
 export const uploadTargetZip = (token: string, file: File, roles: Record<string, string>, tables: string[]) =>
   call<Targets & { added: string[]; left_out: { file: string; problem: string }[] }>("/targets/zip", { method: "POST", body: zipBody(file, roles, tables), headers: auth(token) });
 // Data CSVs for target tables added from their metadata, paired by name.
-export type DataFile = { file: string; table: string; rows: number; kept: number; replaces: boolean; problem: string };
-export const readTargetData = (token: string, file: File) => call<{ files: DataFile[]; sample_rows: number }>("/targets/data/read", { method: "POST", body: zipBody(file), headers: auth(token) });
-export const uploadTargetData = (token: string, file: File, tables: string[]) =>
-  call<Targets & { added: string[]; left_out: { file: string; problem: string }[] }>("/targets/data", { method: "POST", body: zipBody(file, undefined, tables), headers: auth(token) });
-export const uploadTarget = (token: string, t: { table: string; name: string; rows: TargetRow[]; data: File; codes: File | null; spec: string }) => {
-  const body = new FormData();
-  body.append("table", t.table);
-  body.append("name", t.name);
-  body.append("rows", JSON.stringify(t.rows));
-  body.append("spec", t.spec);
-  body.append("data", t.data);
-  if (t.codes) body.append("codes", t.codes);
-  return call<Targets>("/targets", { method: "POST", body, headers: auth(token) });
+// guess: the table the file's name suggests ("" if none); the admin pairs each file with a table.
+export type DataFile = { file: string; guess: string; columns: string[]; rows: number; kept: number; problem: string };
+export type DataRead = { files: DataFile[]; tables: Record<string, { columns: string[]; data: boolean }>; sample_rows: number };
+export const readTargetData = (token: string, file: File) => call<DataRead>("/targets/data/read", { method: "POST", body: zipBody(file), headers: auth(token) });
+export const uploadTargetData = (token: string, file: File, pairs: Record<string, string>) => {
+  const body = zipBody(file);
+  body.append("pairs", JSON.stringify(pairs));
+  return call<Targets & { added: string[]; left_out: { file: string; problem: string }[] }>("/targets/data", { method: "POST", body, headers: auth(token) });
 };
 export const deleteTarget = (token: string, table: string) => call<Targets>(`/targets/${encodeURIComponent(table)}`, { method: "DELETE", headers: auth(token) });
 export const setDemoTables = (token: string, on: boolean) => call<Targets>("/targets/demo", json("PUT", { on }, token));
