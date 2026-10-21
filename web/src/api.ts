@@ -28,6 +28,7 @@ export type Plan = {
   mandatory_unfilled: string[];
   unused: string[];
   fits_none: string[]; // unused columns that look like one of a family of lookalike targets and fit none of them well
+  held?: Record<string, "na" | "derived">; // target columns the specification says are not mapped here, or are worked out: not filled by matching
   ranking: Record<string, Ranked[]>; // per target: every source column, best first
   sources: { name: string; sample: string }[]; // the columns the table's rules can read
   rows: number; // how many rows of the file feed the table

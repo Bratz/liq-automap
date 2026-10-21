@@ -200,7 +200,7 @@ ROLES = {
     "column": ["column", "column name", "attribute name technical", "technical name", "field name", "physical name"],
     "name": ["name", "logical name", "business name", "attribute name business", "description"],
     "key": ["key", "primary key"],
-    "mandatory": ["mandatory", "mandatory optional", "required"],
+    "mandatory": ["mandatory", "mandatory optional", "required", "m/o/cm", "m/o", "m o cm"],
     "datatype": ["datatype", "data type"],
     "length": ["length", "size", "data length"],
     "refers": ["refers", "references", "foreign key"],
@@ -209,9 +209,10 @@ ROLES = {
 # and what a target dictionary also gives: a long description, and the values the column may take
 TARGET_ROLES = {**{r: n for r, n in ROLES.items() if r != "refers"}, "name": [*ROLES["name"], "short description"],
                 "code": ["code list", "code name", "codes", "domain", "code value domain"], "long": ["long description", "definition"],
-                "allowed": ["code value number", "allowed values", "code values"]}
+                "allowed": ["code value number", "allowed values", "code values"],
+                "status": ["mapping status", "migration status"], "comments": ["target comments", "comments"]}
 ROLE_FROM = 0.4  # a heading this alike to one of a role's names is proposed for it: a person confirms it before anything is kept
-_NO = {"", "n", "no", "optional", "false", "0", "-", "null", "nan"}
+YES = {"y", "yes", "m", "mandatory", "required", "true", "1", "x", "not null", "pk", "primary key", "primary"}  # O, CM, N, blank: not
 
 
 def dictionary_table(raw):
@@ -247,15 +248,41 @@ def dictionary_rows(d, roles):
     """The table in the kept form: one {DICTIONARY} per row that names a column. key and mandatory become Y or
     blank (MANDATORY / OPTIONAL, PRIMARY KEY, Y / N are all read); VARCHAR2(60) gives its length."""
     get = lambda role: d[roles[role]].astype(str).str.strip() if roles.get(role) in d.columns else pd.Series("", index=d.index)
-    yes = lambda s: ["" if v.casefold() in _NO else "Y" for v in s]
+    yes = lambda s: ["Y" if v.casefold().strip() in YES else "" for v in s]
     datatype = get("datatype").str.upper()
     inline = datatype.str.extract(r"^([A-Z_0-9 ]+?)\s*\(\s*(\d+)")
     length = get("length").str.extract(r"(\d+)")[0].fillna(inline[1]).fillna("")
     out = pd.DataFrame({"column": get("column"), "name": get("name"), "key": yes(get("key")), "mandatory": yes(get("mandatory")),
                         "datatype": inline[0].fillna(datatype).str.strip(), "length": length, "refers": get("refers")})
     if "code" in roles:  # a target's dictionary: the code list a column takes its values from, and no links
-        out = out.drop(columns="refers").assign(code=get("code"), long=get("long"), allowed=get("allowed"))
+        out = out.drop(columns="refers").assign(code=get("code"), long=get("long"), allowed=get("allowed"),
+                                                status=[mapping_status(v) for v in get("status")], default=[default_of(v) for v in get("comments")])
     return out[out["column"] != ""].to_dict("records")
+
+
+def mapping_status(text):
+    """"na" (the specification says the column is not mapped in this migration), "derived" (it is worked out,
+    not taken from a source column), or ""."""
+    v = re.sub(r"[^a-z]", "", str(text).casefold())
+    return "na" if v in ("na", "notapplicable", "notmapped", "notrequired") else "derived" if v.startswith("deriv") else ""
+
+
+def default_of(text):
+    """The value a comment says a column is defaulted to ("Hence defaulted to 7" -> "7"), or ""."""
+    m = re.search(r"default(?:ed)?\s+(?:to|is|as|=)?\s*['\"]?([^\s'\",;]+?)['\"]?(?:[.,;\s]|$)", str(text), re.I)
+    return m.group(1) if m else ""
+
+
+def load_spec(target_dir):
+    """{"table.column": {"status": "na" | "derived" | "", "default": value or ""}} from the optional `status` and
+    `default` columns of datatypes.csv, for the columns that have either. Read as written: "NA" is a status here, not a gap."""
+    d = pd.read_csv(Path(target_dir) / DATATYPES_FILE, dtype=str, keep_default_na=False)
+    out = {}
+    for _, r in d.iterrows():
+        said = {"status": mapping_status(r.get("status", "")), "default": str(r.get("default", "")).strip()}
+        if said["status"] or said["default"]:
+            out[f"{r['table'].strip()}.{r['column'].strip()}"] = said
+    return out
 
 
 def allowed_values(text):

@@ -140,6 +140,7 @@ def stands(assign, source, target):
 # flags), as an admin confirmed them. The score says that a column is one of a family; which one is chosen by
 # what the members are like apart from what their values say, and by how they stand to each other in a row.
 FAMILY_BASIS = "lookalike columns"  # basis of a placement chosen among a family on that alone: never approved automatically
+DEFAULT_BASIS = "specification default"  # a constant the specification gives: never approved automatically
 SHARES = 10                         # the shares of this many of a column's commonest values are kept
 # A column is given a member on the family's evidence alone from this fit. Measured (ML_NOTES.md): of 24 such
 # placements every right one fitted above 0.9, and the four given to a column that has no target fitted 0.60 to 0.83.
@@ -336,7 +337,7 @@ def plan(mapper, src, log, source_system=""):
     log: db.load_log() (source_system, target, rule, sources, params, status, source_column)."""
     targets, profiles = list(mapper.targets), getattr(mapper, "profiles", {})
     if src.empty:  # no row or no column feeds this table: nothing to suggest
-        return {"assignments": [], "unfilled": targets, "mandatory_unfilled": list(getattr(mapper, "mandatory", [])),
+        return {"assignments": [], "unfilled": targets, "held": {}, "mandatory_unfilled": list(getattr(mapper, "mandatory", [])),
                 "unused": list(src.columns), "ranking": {t: [] for t in targets}, "fits_none": []}
     log = log[log.target.isin(targets)] if len(log) else log
     by_name = {_name(c): c for c in src.columns}
@@ -360,6 +361,18 @@ def plan(mapper, src, log, source_system=""):
             cols = [by_name.get(_name(c)) for c in r.sources]
             if all(cols) and r.target not in filled and not used & set(cols):
                 add(r.target, r.rule, cols, r.params, 1.0, "approved earlier")
+
+    # 1b. what the specification says: a column defaulted to a value is that constant, whatever the file has; one it
+    # says is not mapped here (na) or worked out (derived) is not filled by matching, only by a rule someone writes
+    held = {}
+    for t, said in getattr(mapper, "spec", {}).items():
+        if t in filled:
+            continue
+        if said.get("default"):
+            add(t, "constant", [], {"value": said["default"]}, 1.0, DEFAULT_BASIS, f"Defaulted to {said['default']} in the specification")
+        elif said.get("status") in ("na", "derived"):
+            held[t] = said["status"]
+            filled[t] = None  # no step below places a column in it
 
     # single-column decisions (approved copies, hints from other systems, rejections) come from suggest()
     copies = log[log.rule == "copy"] if len(log) else log  # for these, source_column is the one column copied
@@ -558,7 +571,9 @@ def plan(mapper, src, log, source_system=""):
     why = lambda c, t: {k: None if pd.isna(pair[(c, t)][k]) else round(float(pair[(c, t)][k]), 2) for k in ("votes", "name", "labels", "field", "table", "meaning") if k in pair[(c, t)]}
     ranking = {t: [{"source": c, "score": round(score[(c, t)], 3), **(why(c, t) if i < WHY else {})}
                    for i, c in enumerate(sorted(src.columns, key=lambda c: -score[(c, t)]))] for t in targets}
-    return {"assignments": out, "unfilled": [t for t in targets if t not in filled],
+    for t in held:
+        del filled[t]
+    return {"assignments": out, "unfilled": [t for t in targets if t not in filled and t not in held], "held": held,
             "mandatory_unfilled": [t for t in getattr(mapper, "mandatory", []) if t not in filled],
             "unused": [c for c in src.columns if c not in used], "ranking": ranking,
             "fits_none": [c for c, s in stood.items() if c not in used and s < FAMILY_FROM]}

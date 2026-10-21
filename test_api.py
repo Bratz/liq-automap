@@ -647,8 +647,11 @@ def test_columns_left_out_and_a_generated_key(monkeypatch):
         return client.post("/api/v1/mappings", files=_csv(src, "docs.csv"), data={
             "table": T, "tables": _tables((T, kept)), "source_system": "DOCS", "not_migrated": json.dumps(left_out)})
     assert save([]).status_code == 422 and "REQ_BY_LAW_FLAG" in save([]).json()["detail"]      # neither used nor left out
-    saved = save(["REQ_BY_LAW_FLAG", "OU_ID"]).json()                                           # OU_ID is used: not recorded as left out
-    assert saved["not_migrated_added"] == 1 and saved["added"] == len(kept)
+    # the specification defaults DOC_STAT, VRSN_NUM and DCMNT_LVL_TYPE: the file's own columns for them are then not used
+    assert {a["target"].split(".")[1]: (a["rule"], a["params"].get("value"), a["basis"]) for a in plan["assignments"] if a["basis"] == "specification default"} == {
+        "DOC_STAT": ("constant", "7", "specification default"), "VRSN_NUM": ("constant", "1", "specification default"), "DCMNT_LVL_TYPE": ("constant", "41", "specification default")}
+    saved = save(["REQ_BY_LAW_FLAG", "OU_ID", "DOC_STAT", "VRSN_NUM", "DCMNT_LVL_TYPE"]).json()  # OU_ID is used: not recorded as left out
+    assert saved["not_migrated_added"] == 4 and saved["added"] == len(kept)
     out = pd.read_csv(io.StringIO(client.post("/api/v1/export", files=_csv(src), data={"tables": _tables((T, kept))}).text), dtype=str)
     assert out.ROW_ID.tolist() == [f"R{501 + i:016d}" for i in range(40)]                       # numbered from where the reviewer said
     sql = client.post("/api/v1/sql", files=_csv(src), data={"tables": _tables((T, kept)), "staging_table": "stg"}).text
@@ -668,7 +671,7 @@ def test_columns_left_out_and_a_generated_key(monkeypatch):
     ids = [m["id"] for m in mine if m["rule"] in ("skip", "sequence")]
     assert client.post("/api/v1/mappings/status", json={"ids": ids, "status": "approved"}, headers=auth).status_code == 200
     # approved: next time the column is left out of the plan, and the numbering rule comes back as it was approved
-    assert found()["not_migrated"] == ["REQ_BY_LAW_FLAG"]
+    assert sorted(found()["not_migrated"]) == ["DCMNT_LVL_TYPE", "DOC_STAT", "REQ_BY_LAW_FLAG", "VRSN_NUM"]
     again = _plan(src, T, "DOCS").json()
     assert "REQ_BY_LAW_FLAG" not in again["offered"] and not [a for a in again["assignments"] if "REQ_BY_LAW_FLAG" in a["sources"]]
     row_id = next(a for a in again["assignments"] if a["target"] == f"{T}.ROW_ID")
@@ -802,7 +805,12 @@ def test_an_extract_with_repeats_blank_mandatory_values_and_mixed_case(monkeypat
     raw = open("samples/bancs_document_details_extract.csv", "rb").read()
     files = lambda: _csv(raw, "extract.csv")
     plan = client.post("/api/v1/plan", files=files(), data={"table": T, "source_system": "EXTRACT"}).json()
-    job = json.dumps([{"table": T, "assignments": [{k: a[k] for k in ("target", "rule", "sources", "params")} for a in plan["assignments"]]}])
+    # the specification defaults DOC_STAT to 7; here the reviewer fills it from the extract's own status instead
+    assert next(a for a in plan["assignments"] if a["target"] == f"{T}.DOC_STAT")["basis"] == "specification default"
+    assigned = [{k: a[k] for k in ("target", "rule", "sources", "params")} for a in plan["assignments"] if a["target"] != f"{T}.DOC_STAT"]
+    assigned.append({"target": f"{T}.DOC_STAT", "rule": "copy", "sources": ["DCMNT_STAT"], "params": {}})
+    plan["unused"] = [c for c in plan["unused"] if c != "DCMNT_STAT"]
+    job = json.dumps([{"table": T, "assignments": assigned}])
     check = client.post("/api/v1/check", files=files(), data={"tables": job}).json()
     r = check["tables"][0]
     # the row the extract wrote twice is written once, and the numbering has no gap
@@ -811,9 +819,9 @@ def test_an_extract_with_repeats_blank_mandatory_values_and_mixed_case(monkeypat
     assert r["conflicts"] == 1 and r["conflict_examples"][0]["key"] == {"PARTY_ID": "991516540", "DCMNT_SBMTD_ID": "10000018", "LEVEL_REFERENCE": "991516540"}
     assert r["conflict_examples"][0]["differs"] == {"REMARKS": ["Original sighted at branch", "Re-keyed after branch merger"]}
     # rows without a mandatory value, in the target and as the source's dictionary sees it
-    assert r["blank_mandatory"] == {f"{T}.ISSUE_DT": 1, f"{T}.VRSN_NUM": 1} and check["source_blank"] == {"DOC_VER_NUM": 1, "ISSUE_DATE": 1}
+    assert r["blank_mandatory"] == {f"{T}.ISSUE_DT": 1} and check["source_blank"] == {"DOC_VER_NUM": 1, "ISSUE_DATE": 1}
     save = client.post("/api/v1/mappings", files=files(), data={"tables": job, "table": T, "source_system": "EXTRACT", "not_migrated": json.dumps(plan["unused"])})
-    assert save.status_code == 422 and "mandatory values are missing: ISSUE_DT in 1 row, VRSN_NUM in 1 row" in save.json()["detail"]
+    assert save.status_code == 422 and "mandatory values are missing: ISSUE_DT in 1 row;" in save.json()["detail"]
     # the rows behind what is reported, the source beside what is written; and the table as it would be written
     look = lambda what, target="": client.post("/api/v1/rows", files=files(), data={"tables": job, "table": T, "what": what, "target": target})
     blank = look("blank", f"{T}.ISSUE_DT").json()
@@ -1316,7 +1324,7 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     read = send("/read").json()
     # the headings are proposed once, from under the title line of the dictionary sheet
     assert read["roles"] == {"column": "Column Name", "name": "Short Description", "key": "Primary Key", "mandatory": "Mandatory", "datatype": "Data Type", "length": "Length",
-                             "code": "Code Value Domain", "long": "Long Description", "allowed": "Code Value Number"}
+                             "code": "Code Value Domain", "long": "Long Description", "allowed": "Code Value Number", "status": "", "comments": ""}
     files = {f["file"]: f for f in read["files"]}
     detail = files["ACCOUNT_MASTER.xlsx"].pop("detail")   # to look inside before adding
     assert detail["columns"][2] == {"column": "ACCT_STAT", "name": "Account status", "datatype": "CHAR", "length": "1", "code": "d_AccountStatus"}

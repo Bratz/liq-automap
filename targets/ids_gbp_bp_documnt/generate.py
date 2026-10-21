@@ -16,6 +16,10 @@ import pandas as pd
 TABLE = "IDS_GBP_BP_DOCUMNT"
 TABLE_NAME = "Business Partner Document"  # what the table is called in words
 # (column, datatype, mandatory, code list) in the specification's order, S.No 1 to 23
+# What the specification says beyond the columns: its mapping status (NA: not mapped in this migration;
+# DERIVED: worked out, not taken from a source) and the values its target comments default columns to.
+STATUS = {"OLD_ACNT_NO": "NA", "OLD_REF_ACNT_NO": "NA", "OLD_INSTRMNT_ID": "NA", "OLD_BP_NUM_REF": "NA", "DOC_TXN_NUM": "DERIVED"}
+DEFAULT = {"DOC_STAT": "7", "VRSN_NUM": "1", "DCMNT_LVL_TYPE": "41"}
 COLUMNS = [
     ("ROW_ID", "VARCHAR2(20)", True, ""), ("OU_ID", "VARCHAR2(15)", True, ""), ("OLD_BP_NUM", "VARCHAR2(60)", True, ""),
     ("DOC_PRPS", "NUMBER(3)", True, "d_DocRqdPurpose"), ("DOC_CODE", "NUMBER(3)", True, "d_RcvDocCode"),
@@ -94,7 +98,8 @@ if __name__ == "__main__":
     data = rows(int(sys.argv[1]) if len(sys.argv) > 1 else 1000)
     data.to_csv(out / f"{TABLE}.csv", index=False)
     pd.DataFrame([(TABLE, c, d, code, "Y" if must else "", "Y" if c == "ROW_ID" else "", name) for (c, d, must, code), name in zip(COLUMNS, NAMES)],
-                 columns=["table", "column", "datatype", "code_name", "mandatory", "key", "name"]).to_csv(out / "datatypes.csv", index=False)
+                 columns=["table", "column", "datatype", "code_name", "mandatory", "key", "name"]).assign(
+        status=lambda d: d["column"].map(STATUS).fillna(""), default=lambda d: d["column"].map(DEFAULT).fillna("")).to_csv(out / "datatypes.csv", index=False)
     pd.DataFrame([(TABLE, TABLE_NAME)], columns=["table", "name"]).to_csv(out / "tables.csv", index=False)
     pd.DataFrame([(name, value, text) for name, entries in CODES.items() for value, text in entries.items()],
                  columns=["code_name", "code_value", "description"]).to_csv(out / "codes.csv", index=False)

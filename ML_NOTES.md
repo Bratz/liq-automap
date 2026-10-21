@@ -1639,3 +1639,33 @@ one-table form and its two endpoints are gone).
 - `samples/bulk/fictitious_metadata.zip`, `fictitious_data.zip`: the same invented tables in this form, with
   a CSV in the metadata upload, a table with no data file, a data file named with _data, one short of two
   columns, and one with no metadata.
+
+### What the specification says beyond the columns (2026-10-21)
+
+Checked against the BaNCS interface specification (IDS_GBP_BP_DOCUMNT_V1.0): of what it says per column,
+only the field name, short description and the four code lists entered the score; types and M/O were
+constraints; the field description and target comments reached only the rule builder's prompt; the
+mapping status was not used at all. Three changes, as the user chose:
+
+- **Mandatory is read only from a mark that says so** (M, Y, Yes, Mandatory, Required, PK, ...). Before,
+  anything not in a short list of "no" words counted, so "O" from an M/O/CM column was mandatory. CM
+  (mandatory on a condition) is not mandatory. "M/O/CM" is now recognised as the heading.
+- **Mapping status.** NA: the column is not mapped in this migration; no source column is placed in it
+  and the page says so. DERIVED: not filled by a guess; the page says it needs a rule. A rule approved for
+  the source system still applies. Read from a "Mapping status" heading, kept as `status` in datatypes.csv.
+- **Defaults.** A target comment such as "Hence defaulted to 7" makes the column the constant 7, whatever
+  the file has, marked "specification default" and never approved automatically. A rule approved for the
+  source system wins. Read from a "Target comments" heading, kept as `default` in datatypes.csv.
+- The repository's BaNCS table now carries them: OLD_ACNT_NO, OLD_REF_ACNT_NO, OLD_INSTRMNT_ID and
+  OLD_BP_NUM_REF are NA; DOC_TXN_NUM is DERIVED; DOC_STAT 7, VRSN_NUM 1, DCMNT_LVL_TYPE 41.
+- `datatypes.csv` is read with "NA" as text: pandas reads NA as a missing value by default, and the four NA
+  columns had lost their status that way.
+- Effect on the System A file: the three defaulted columns no longer take DCMNT_STAT, DOC_VER_NUM and
+  LVL_TYPE, and ACCOUNT_REF no longer goes to OLD_ACNT_NO (NA), so 11 source columns are unused and have
+  to be marked not migrated before saving. The source column DOC_TXN_NUM, the same name as the target,
+  is not placed either: the specification says DERIVED.
+- **The bench does not use this**: `bench.targets()` trains without the specification's status and
+  defaults, so the figures stay a measure of matching. Through the app, the BaNCS table now behaves
+  as the specification says, which the bench's truth (written before) does not.
+- Not done (item 4, asked separately): reading valid values written the specification's way, the list
+  name and its values in one cell ("d_DocRqdPurpose : 1-AccountOpening", "2->Not Received").

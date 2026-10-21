@@ -22,7 +22,8 @@ export const IMPORTED = "imported"; // brought in from a mapping specification: 
 const DOUBT_SCORE = 0.3; // a described rule is questioned when the app's own matching scores its column under this for the target
 export const BESIDE = "spread of values"; // chosen among lookalike dates by how they stand to each other in a row: order, gap, how often filled
 export const FAMILY = "lookalike columns"; // chosen among target columns that look alike, by what each is like: check which
-export const ONE_SIDED = [HEADER_ONLY, VALUES_ONLY, BESIDE, FAMILY];
+export const SPEC_DEFAULT = "specification default"; // the constant the specification defaults a column to: never approved automatically
+export const ONE_SIDED = [HEADER_ONLY, VALUES_ONLY, BESIDE, FAMILY, SPEC_DEFAULT];
 // Column suggestions: High from 0.8, Low below 0.6. Measured with bench.py (three seeds): on simulated
 // sources with headers that say something, 1,369 placements at 0.8 and above, 11 wrong; of the 1,301
 // resting on header and values, 2 wrong. On the two sample files, 28 placements at 0.6 and above, none

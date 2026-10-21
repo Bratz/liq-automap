@@ -88,26 +88,26 @@ def _train():
     def folder(d):
         tables = automap.load_tables(d)
         return [tables, automap.load_datatypes(d, tables), *automap.load_codes(d), automap.load_mandatory(d), automap.load_keys(d),
-                automap.load_names(d)] if tables else None
+                automap.load_names(d), automap.load_spec(d)] if tables else None
     demo = [automap.synthetic(), automap.SYNTHETIC_DATATYPES, automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES,
-            automap.SYNTHETIC_MANDATORY, automap.SYNTHETIC_KEYS, {}]
+            automap.SYNTHETIC_MANDATORY, automap.SYNTHETIC_KEYS, {}, {}]
     if db.setting("demo_schema", "on") != "on":
-        demo = [{}, {}, {}, {}, [], [], {}]
-    tables, datatypes, code_links, codes, mandatory, keys, names = [type(part)(part) for part in folder(TARGET_DIR) or demo]  # copies: merged into below
+        demo = [{}, {}, {}, {}, [], [], {}, {}]
+    tables, datatypes, code_links, codes, mandatory, keys, names, spec = [type(part)(part) for part in folder(TARGET_DIR) or demo]  # copies: merged into below
     for extra in _extra_dirs():
         part = folder(extra)
         if not part:
             continue
         mine = lambda k: str(k).split(".", 1)[0] in part[0]  # a table defined again replaces it whole: nothing of the earlier one stays
-        for into in (datatypes, code_links, names):
+        for into in (datatypes, code_links, names, spec):
             for k in [k for k in into if mine(k)]:
                 del into[k]
         mandatory[:], keys[:] = [k for k in mandatory if not mine(k)], [k for k in keys if not mine(k)]
-        for into, add in zip((tables, datatypes, code_links, codes, mandatory, keys, names), part):
+        for into, add in zip((tables, datatypes, code_links, codes, mandatory, keys, names, spec), part):
             into.update(add) if isinstance(into, dict) else into.extend(add)
     field_names, table_names = _target_names()
     article_model.VALUE_MODEL = db.setting("value_model", "linear")  # the admin's choice; without PyTorch the linear model is trained all the same
-    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, field_names, table_names, db.families())
+    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, field_names, table_names, db.families(), spec)
     # which training this is: when, and a mark of the glossary and the names it was trained with
     told = json.dumps([sorted(automap._glossary.items()), sorted(field_names.items()), sorted(table_names.items())])
     run = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{hashlib.sha256(told.encode()).hexdigest()[:8]}"
@@ -861,7 +861,7 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
         for a in chosen:
             s = suggested.get(planner.key(a))  # None: the reviewer changed something
             auto = (s is not None and threshold is not None and s["confidence"] >= threshold
-                    and s["basis"] not in (*automap.ONE_SIDED, planner.GENERATED, planner.SPREAD_BASIS, planner.FAMILY_BASIS))
+                    and s["basis"] not in (*automap.ONE_SIDED, planner.GENERATED, planner.SPREAD_BASIS, planner.FAMILY_BASIS, planner.DEFAULT_BASIS))
             rows.append({"source_system": system, "source_file": filename, "target": a["target"], "rule": a["rule"],
                          "sources": a["sources"], "params": a["params"],
                          "status": "auto_approved" if auto else "pending", "confidence": s["confidence"] if s else None})
@@ -1514,7 +1514,8 @@ def _target(table, name, said, frame, codes, spec=""):
     get = lambda c: said[c].str.strip() if c in said else pd.Series("", index=said.index)
     typed = [f"{t}({n})" if t and n else t or "VARCHAR(4000)" for t, n in zip(get("datatype"), get("length"))]  # a column of no declared type is text
     dictionary = pd.DataFrame({"table": table, "column": said["column"], "datatype": typed, "code_name": get("code"), "mandatory": get("mandatory"),
-                               "key": get("key"), "name": get("name"), "long": get("long")})  # long: kept, not used in any score yet
+                               "key": get("key"), "name": get("name"), "long": get("long"),  # long: kept, not used in any score yet
+                               "status": get("status"), "default": get("default")})
     used = set(dictionary.code_name) - {""}
     if used - (set(codes.code_name) if codes is not None else set()):
         raise ValueError(f"no values given for the code lists the dictionary names: {', '.join(sorted(used - (set(codes.code_name) if codes is not None else set()))[:6])}")

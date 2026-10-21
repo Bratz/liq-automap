@@ -95,7 +95,7 @@ def score(votes, name, labels, field=None, table=None, meaning=None):
 
 
 class ArticleMapper:
-    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None):
+    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None, spec=None):
         """tables: {table_name: DataFrame of target data}.
         datatypes: {"table.column": declared datatype}, for the generated SQL's casts.
         approved: (source_header, target, values) from reviewer-approved mappings, added to the learning.
@@ -123,6 +123,8 @@ class ArticleMapper:
         self.families = [f for f in kept if len(f["shapes"]) > 1]
         self.keys = [k for k in self.targets if k in set(keys)]  # what identifies a row: the output holds one row per key
         self.mandatory = [k for k in self.targets if k in set(mandatory) | set(keys)]  # a key cannot be left empty
+        # what the specification says of a column: not mapped here (na), worked out (derived), or a value it is defaulted to
+        self.spec = {k: v for k, v in (spec or {}).items() if k in self.datatypes}
         self.code_of = {k: n for k, n in (code_links or {}).items() if k in self.targets}
         self.codes = {n: dict((codes or {})[n]) for n in set(self.code_of.values())}
         self.logical = {k: n for k, n in (logical or {}).items() if k in self.datatypes and n}
@@ -212,9 +214,9 @@ class ArticleMapper:
         return self
 
 
-def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None):
+def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None, spec=None):
     """{table: ArticleMapper trained on that table alone}."""
-    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical, table_names, families) for t, df in tables.items()}
+    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical, table_names, families, spec) for t, df in tables.items()}
 
 
 def save_tables(mappers, path):

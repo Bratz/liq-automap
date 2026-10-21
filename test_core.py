@@ -435,3 +435,18 @@ def test_the_character_level_cnn_stands_in_for_the_linear_value_model(tmp_path, 
     assert plain(article_model.load_tables(tmp_path)["fee"]) == first
     monkeypatch.setattr(article_model.charcnn, "available", lambda: False)                # chosen where there is no PyTorch: the linear model is trained
     assert article_model.fit_tables(tables, automap.SYNTHETIC_DATATYPES)["fee"].name_model.kind == "linear"
+
+
+def test_a_specification_says_what_is_mandatory_not_mapped_derived_or_defaulted():
+    # as the BaNCS interface specification writes it: M/O/CM, a mapping status, comments that give a default
+    import automap
+    d = pd.DataFrame({"DATABASE FIELD NAME": ["DOC_STAT", "REMARKS", "OLD_ACNT_NO", "DOC_TXN_NUM", "LIMIT_TYPE"],
+                      "SHORT DESCRIPTION": ["Document Status", "Remarks", "Old Account no", "DOC_TXN_NUM", "Limit type"],
+                      "M/O/CM": ["M", "O", "O", "O", "CM"], "MAPPING STATUS": ["YES", "YES", "NA", "DERIVED", "YES"],
+                      "TARGET COMMENTS": ["Only received status to be considered. Hence defaulted to 7", "", "", "", "Bank to provide existing LOV"]})
+    roles = automap.dictionary_roles(d, automap.TARGET_ROLES)
+    assert (roles["mandatory"], roles["status"], roles["comments"]) == ("M/O/CM", "MAPPING STATUS", "TARGET COMMENTS")
+    rows = {r["column"]: r for r in automap.dictionary_rows(d, roles)}
+    assert [rows[c]["mandatory"] for c in rows] == ["Y", "", "", "", ""]                      # O and CM are not mandatory
+    assert (rows["OLD_ACNT_NO"]["status"], rows["DOC_TXN_NUM"]["status"], rows["REMARKS"]["status"]) == ("na", "derived", "")
+    assert rows["DOC_STAT"]["default"] == "7" and rows["LIMIT_TYPE"]["default"] == ""
