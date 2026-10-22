@@ -1555,7 +1555,7 @@ def test_source_names_proposed_then_used_as_the_reviewer_accepted_them(monkeypat
     # with a model: only the columns the glossary could not write out are asked, without their set numbers in the question
     asked = []
     monkeypatch.setattr(main.describe, "LLM_URL", "http://stand-in")
-    monkeypatch.setattr(main.describe, "source_names", lambda rows, columns, source="": asked.extend(columns) or {c: "Loan Reference" if c == "LN-REF" else "" for c in columns})
+    monkeypatch.setattr(main.describe, "source_names", lambda rows, columns, source="", examples=(): asked.extend(columns) or {c: "Loan Reference" if c == "LN-REF" else "" for c in columns})
     job = client.post("/api/v1/source-names", files=_csv(src)).json()["job"]
     for _ in range(50):
         state = client.get(f"/api/v1/source-names/{job}").json()
@@ -1570,3 +1570,31 @@ def test_source_names_proposed_then_used_as_the_reviewer_accepted_them(monkeypat
     before, after = plan({}), plan({"LN-REF": "Loan Id"})
     assert after["loan.loan_id"]["sources"] == ["LN-REF"] and after["loan.loan_id"]["confidence"] > before.get("loan.loan_id", {"confidence": 0})["confidence"]
     assert client.post("/api/v1/plan", files=_csv(src), data={"table": "loan", "source_system": "NAMES", "source_names": "[1]"}).status_code == 422
+
+
+def test_a_source_system_remembers_its_approved_columns_for_its_next_file(monkeypatch):
+    auth = _admin(monkeypatch)
+    system = "MEMORY-SYS"
+    first = LOAN.head(60).rename(columns={"loan_id": "LN-ID", "start_date": "ST-DT"})
+    plan = client.post("/api/v1/plan", files=_csv(first), data={"table": "loan", "source_system": system}).json()
+    chosen = _pick(plan["assignments"])
+    left = [c for c in plan["unused"]]
+    saved = client.post("/api/v1/mappings", files=_csv(first), data={
+        "table": "loan", "tables": _tables(("loan", chosen)), "source_system": system, "not_migrated": json.dumps(left),
+        "source_names": json.dumps({"LN-ID": "Loan Identifier", "ST-DT": "Start Date"})})
+    assert saved.status_code == 200, saved.text
+    mine = [m for m in client.get("/api/v1/mappings", headers=auth).json() if m["source_system"] == system]
+    assert next(m for m in mine if m["sources"] == ["LN-ID"])["names"] == {"LN-ID": "Loan Identifier"}       # kept with the mapping, shown in Review
+    ids = [m["id"] for m in mine]
+    try:
+        assert client.post("/api/v1/mappings/status", json={"ids": ids, "status": "approved"}, headers=auth).status_code == 200
+        # the next file of the system names the column another way: memory proposes its name and leans to its target
+        second = LOAN.iloc[60:120].rename(columns={"loan_id": "LOAN-IDENT", "start_date": "START-DATE"})
+        got = {c["column"]: c for c in client.post("/api/v1/source-names", files=_csv(second), data={"source_system": system}).json()["columns"]}
+        assert (got["LOAN-IDENT"]["name"], got["LOAN-IDENT"]["by"]) == ("Loan Identifier", "remembered")
+        again = {a["target"]: a for a in client.post("/api/v1/plan", files=_csv(second), data={"table": "loan", "source_system": system}).json()["assignments"]}
+        assert again["loan.loan_id"]["sources"] == ["LOAN-IDENT"] and again["loan.loan_id"]["basis"] == "remembered"
+        other = client.post("/api/v1/source-names", files=_csv(second), data={"source_system": "ANOTHER"}).json()["columns"]
+        assert next(c for c in other if c["column"] == "LOAN-IDENT")["by"] != "remembered"                       # per source system only
+    finally:
+        client.post("/api/v1/mappings/delete", json={"ids": ids}, headers=auth)

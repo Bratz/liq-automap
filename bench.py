@@ -13,6 +13,9 @@ target data only. Everything here is scored through planner.plan, as the site do
   python bench.py --joined   several source files joined for one target table (see joined()); also part of the full run
   python bench.py --bancs    CUSTMAST.csv against the four BaNCS tables of bench/bancs (IDS workbooks, BP_ADDRESS with
                              names only), as the site plans it, with and without names in words and target documents
+  python bench.py --memory   a source system's memory (phase C): CUSTMAST's truth approved, then a second file of the system
+                             (CUSTCOMM.csv) scored with and without it; and each simulated table's legacy disguise approved,
+                             its other disguises scored with and without it
   python bench.py --names    the disguised sources scored twice: as they are, and with the logical names the page proposes for
                              a file with no dictionary (the glossary, then the language model at LIQ_LLM_URL); run on the VM
   python bench.py --instructions   the rule builder on bench/instructions.json: each instruction in words against
@@ -61,6 +64,7 @@ import automap
 import codemap
 import joins
 import describe
+import memory
 import names
 import planner
 import structure
@@ -425,6 +429,62 @@ def bancs(mappers=None):
     return pd.DataFrame(records)
 
 
+def remembered_from(src, tables, names_said=None):
+    """The memory an admin's approval of `tables` ({table: {"group", "truth"}}) for the file src would leave:
+    one entry per approved column, with its raw values (the rows that fed its table) and its name in words."""
+    out = []
+    for t, c in tables.items():
+        rows = structure.frame(src, {"filter": None, "group": {"members": c["group"]} if c["group"] else None})
+        for col, target in c["truth"].items():
+            e = memory.entry(col, f"{t}.{target}", rows[col], (names_said or {}).get(col, ""))
+            if e:
+                out.append(e)
+    return out
+
+
+def memory_bancs(mappers=None):
+    """CUSTMAST's truth approved (with the names a reviewer accepted), then CUSTCOMM.csv planned as the site plans it:
+    without memory, with its signal, and with its signal and the names it proposes accepted."""
+    case = json.load(open(CUSTMAST, encoding="utf-8"))
+    first = pd.read_csv(case["file"], dtype=str, keep_default_na=False)
+    remembered = remembered_from(first, case["tables"], case["names"])
+    second = case["second"]
+    src = pd.read_csv(second["file"], dtype=str, keep_default_na=False)
+    mappers = mappers or bancs_tables()
+    mappers = {t: m for t, m in mappers.items() if t in second["tables"]}
+    specs = {t: {"filter": None, "group": None} for t in second["tables"]}
+    records = []
+    for label, context in (("no memory", None), ("memory", {"columns": {}, "tables": {}, "remembered": remembered}),
+                           ("memory and its names", {"columns": memory.names(src, remembered), "tables": {}, "remembered": remembered})):
+        names.CONTEXT.set(context)
+        for t, c in second["tables"].items():
+            offered = structure.offered(mappers, specs, t, src)
+            truth = {col: f"{t}.{c['truth'][col]}" if col in c["truth"] else None for col in src.columns}
+            records += score(mappers[t], src[offered], truth, set=label, table=t)
+        names.CONTEXT.set(None)
+    return pd.DataFrame(records)
+
+
+def memory_disguises(tables, fit_args, seed=SEEDS[0]):
+    """Each simulated table's legacy disguise approved as its truth says, then its other disguises scored without and
+    with that memory (a source system whose next file names the same columns another way)."""
+    datatypes, _, links, codes, *_ = fit_args
+    rename = renamers(fit_args[6])
+    train, _ = automap.simulate(tables, seed)
+    mappers = {t: article_model.ArticleMapper().fit({t: df}, *fit_args) for t, df in train.items()}
+    _, approved = disguised(tables, seed, rename["legacy"], "legacy", links, codes, datatypes)
+    remembered = {t: [e for col, target in truth.items() if target for e in [memory.entry(col, target, src[col])] if e] for t, src, truth in approved}
+    records = []
+    for kind in [k for k in ("nameguess", "renamed", "meaningless") if k in rename]:
+        _, sources = disguised(tables, seed, rename[kind], "legacy", links, codes, datatypes)
+        for t, src, truth in sources:
+            for label, context in (("no memory", None), ("memory", {"columns": {}, "tables": {}, "remembered": remembered[t]})):
+                names.CONTEXT.set(context)
+                records += score(mappers[t], src, truth, set=f"{kind}, {label}", table=t)
+                names.CONTEXT.set(None)
+    return pd.DataFrame(records)
+
+
 # ---- weights learned from the simulated sources (ML_NOTES.md: the plan of 2026-10-06) ---------
 
 PAIRS = Path("bench_data/pairs.csv")
@@ -743,6 +803,13 @@ def main(argv):
         return weights(*targets(), SEEDS)
     if "--joined" in argv:
         return show_joined(*targets(), SEEDS[:1] if "--fast" in argv else SEEDS)
+    if "--memory" in argv:
+        found = memory_bancs()
+        show("CUSTCOMM.csv, the system's second file, after CUSTMAST.csv was approved", report(found, "set"))
+        show("... by table", report(found, ["set", "table"]))
+        found = memory_disguises(*targets())
+        show("Simulated sources: the legacy disguise approved, the others scored", report(found, "set"))
+        return
     if "--bancs" in argv:
         found = bancs()
         show(f"CUSTMAST.csv against the BaNCS tables (logical-name terms {'on' if names.EMBED_URL else 'off: LIQ_EMBED_URL is not set'})", report(found, "set"))

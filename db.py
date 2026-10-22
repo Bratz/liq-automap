@@ -144,6 +144,15 @@ source_dictionaries = sa.Table(
     sa.Column("content", sa.Text, nullable=False),                  # the CSV as uploaded: column, name, key, mandatory, refers
 )
 
+# What a source column is called in words, as the reviewer had it when its mappings were saved: the memory of
+# the source system (memory.py) uses it once a mapping that reads the column is approved.
+source_names = sa.Table(
+    "source_names", metadata,
+    sa.Column("source_system", sa.Text, primary_key=True),
+    sa.Column("source_column", sa.Text, primary_key=True),
+    sa.Column("name", sa.Text, nullable=False),
+)
+
 # Examples an admin gives the rule builder for a table: an instruction and the rule it should give.
 rule_examples = sa.Table(
     "rule_examples", metadata,
@@ -323,11 +332,47 @@ def approved_samples():
     """(source header, target, values) for every mapping an admin approved, produced by applying its rule
     to the stored upload: what retraining learns from. The header is given only for a plain copy.
     A mapping approved automatically is the model's own answer, which nobody has looked at: it applies
-    as a rule for its source system, and is not learned from.
-    The rule is applied to the rows that fed its table when it was saved (the structure saved from the
+    as a rule for its source system, and is not learned from."""
+    out = []
+    for rule, sources, params, target, src in _approved():
+        if rule in rules.RULES and sources and all(c in src for c in sources):  # nothing to learn from a constant or a column left out
+            values, _ = rules.apply(rule, [src[c] for c in sources], params)
+            out.append((sources[0] if rule == "copy" else "", target, list(automap._clean(values))))
+    return out
+
+
+def remembered(system):
+    """[(source column, target, its values in the stored file, the name in words kept for it or "")] for every mapping
+    an admin approved in this source system that reads one column: what the system's memory holds (memory.py)."""
+    with get_engine().connect() as conn:
+        said = {c: n for c, n in conn.execute(sa.select(source_names.c.source_column, source_names.c.name).where(source_names.c.source_system == system)).tuples()}
+    return [(sources[0], target, list(src[sources[0]]), said.get(sources[0], ""))
+            for rule, sources, params, target, src in _approved(system) if len(sources) == 1 and sources[0] in src]
+
+
+def add_source_names(system, names):
+    """Keep {source column: name in words} for a source system, each replacing what was kept for that column."""
+    names = {c: n for c, n in names.items() if n.strip()}
+    if names:
+        with get_engine().begin() as conn:
+            conn.execute(sa.delete(source_names).where(source_names.c.source_system == system, source_names.c.source_column.in_(list(names))))
+            conn.execute(sa.insert(source_names), [{"source_system": system, "source_column": c, "name": n} for c, n in names.items()])
+
+
+def kept_source_names():
+    """{(source system, source column): name in words}, for the review queue."""
+    with get_engine().connect() as conn:
+        return {(s, c): n for s, c, n in conn.execute(sa.select(source_names.c.source_system, source_names.c.source_column, source_names.c.name)).tuples()}
+
+
+def _approved(system=None):
+    """(rule, sources, params, target, the rows its table was fed from) for every mapping an admin approved, of one
+    source system or of all. The rows are those that fed its table when it was saved (the structure saved from the
     same file, whatever its status: it is what the mapping was written against)."""
     q = (sa.select(mappings.c.rule, mappings.c.sources, mappings.c.params, mappings.c.target, uploads.c.id, uploads.c.content)
          .join(uploads).where(mappings.c.status == "approved").order_by(mappings.c.id))
+    if system is not None:
+        q = q.where(mappings.c.source_system == system)
     files, frames, out = {}, {}, []
     with get_engine().connect() as conn:
         shapes = {(u, t): {"filter": json.loads(f) if f else None, "group": json.loads(g) if g else None}
@@ -343,10 +388,7 @@ def approved_samples():
                     frames[where] = structure.frame(files[upload_id](where[1]), shapes.get(where, {}))
                 except KeyError:  # a structure naming a column the stored file does not have
                     frames[where] = files[upload_id](where[1])
-            src = frames[where]
-            if rule in rules.RULES and sources and all(c in src for c in sources):  # nothing to learn from a constant or a column left out
-                values, _ = rules.apply(rule, [src[c] for c in sources], json.loads(params))
-                out.append((sources[0] if rule == "copy" else "", target, list(automap._clean(values))))
+            out.append((rule, sources, json.loads(params), target, frames[where]))
     return out
 
 

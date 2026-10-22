@@ -30,6 +30,7 @@ from sklearn.pipeline import make_pipeline
 import automap
 import charcnn
 import codemap
+import memory
 import names
 import planner
 from automap import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, _clean, _name, header_similarity
@@ -202,8 +203,15 @@ class ArticleMapper:
         """One row per (source column, rank), sorted best first."""
         classes = self.name_model.classes
         rows = []
+        # the source system's memory: a column like one an admin approved leans to that column's target (memory.py)
+        remembered = (names.CONTEXT.get() or {}).get("remembered") or []
+        recalled = memory.signal(src, remembered, list(classes)) if remembered else {}
         for col, votes, name, labels, mine, table, meaning in self.signals(src):
             evidence, total = score(votes, name, labels, mine, table, meaning)
+            mem = recalled.get(col)
+            if mem is not None:  # the remembered target rises (never falls: a weaker memory is no evidence against the pair); the column's others fall
+                mixed = (total + memory.W_MEMORY * mem) / (1 + memory.W_MEMORY)
+                total = np.where(mem > 0, np.maximum(total, mixed), mixed)
             for rank, j in enumerate(np.argsort(-total)[:k], 1):
                 rows.append({
                     "source_column": col, "rank": rank,
@@ -213,6 +221,7 @@ class ArticleMapper:
                     # the two logical-name terms as they went into the score; NaN = left out
                     "field": np.nan if mine is None else float(mine[j]), "table": np.nan if table is None else float(table),
                     "meaning": np.nan if meaning is None else float(meaning[j]),
+                    "memory": 0.0 if mem is None else round(float(mem[j]), 2),
                 })
         return pd.DataFrame(rows)
 

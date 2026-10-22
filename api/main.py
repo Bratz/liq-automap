@@ -30,6 +30,7 @@ import codemap
 import db
 import describe
 import joins
+import memory
 import names
 import planner
 import rules
@@ -567,9 +568,23 @@ def _not_migrated(log, system, columns):
     return [c for c in columns if automap._name(c) in names]
 
 
+_memories = {}  # (source system, the approved mappings) -> its memory: rebuilt when an admin approves, or names are kept
+
+
+def _memory(system):
+    """The source system's memory (memory.py): its columns an admin approved, with their values and names."""
+    key = (system, tuple(db.approved_ids()))
+    if key not in _memories:
+        if len(_memories) > 20:
+            _memories.clear()
+        _memories[key] = [e for c, t, v, n in db.remembered(system) if (e := memory.entry(c, t, v, n))]
+    return _memories[key]
+
+
 def _plan(job, jobs, log, system):
     src = job["src"]
-    names.CONTEXT.set(job["context"])  # this table's own columns and logical names
+    # this table's own columns and logical names, and what the source system remembers
+    names.CONTEXT.set({**(job["context"] or {"columns": {}, "tables": {}}), "remembered": _memory(system) if system else []})
     out = set(_not_migrated(log, system, src.columns))
     cols = [c for c in structure.offered(get_mappers(), {j["table"]: j["spec"] for j in jobs}, job["table"], src, log, system) if c not in out]
     return planner.plan(job["mapper"], job["rows"][cols], log, system), cols
@@ -671,11 +686,11 @@ def _words():
     return describe.words(get_mappers())
 
 
-def _name_columns(state, rows, columns, source):
+def _name_columns(state, rows, columns, source, examples=()):
     with _one_at_a_time:
         try:
             for i in range(0, len(columns), NAMES_PER_ASK):
-                state["names"].update(describe.source_names(rows, columns[i:i + NAMES_PER_ASK], source))
+                state["names"].update(describe.source_names(rows, columns[i:i + NAMES_PER_ASK], source, examples))
         except Exception as e:  # never leave the page waiting on a job that died
             state["message"] = f"the model did not answer ({e})"
         finally:
@@ -683,14 +698,16 @@ def _name_columns(state, rows, columns, source):
 
 
 @app.post("/api/v1/source-names")
-def source_names(file: UploadFile, source_object: str = Form("")):
+def source_names(file: UploadFile, source_object: str = Form(""), source_system: str = Form("")):
     """What each column of a file is called in words, for the reviewer to check and change: from the source
     dictionary where it says; else the header with the glossary's short forms written out, when that gives
     words the target tables are described in; else, in the background, as the language model reads the
-    header and a few values ("job": ask /source-names/{job}). Nothing is stored."""
+    header and a few values ("job": ask /source-names/{job}). A column like one the source system's memory holds
+    (memory.py) gets the remembered name before the glossary is tried, and the model is shown some of them."""
     src, _ = _read_csv(file)
     chosen, source = _source(src, source_object)
-    out = describe.proposed(list(src.columns), source["names"], _words())
+    remembered = _memory(_system(source_system)) if source_system.strip() else []
+    out = describe.proposed(list(src.columns), source["names"], _words(), memory.names(src, remembered))
     ask = [c["column"] for c in out if not c["by"]]
     job = None
     if ask and describe.LLM_URL:
@@ -698,7 +715,7 @@ def source_names(file: UploadFile, source_object: str = Form("")):
             raise HTTPException(429, "the model is busy with other requests: try again in a minute")
         job, state = os.urandom(8).hex(), {"names": {}, "done": False, "message": ""}
         _describing[job] = state
-        threading.Thread(target=_name_columns, args=(state, src, ask, source["name"] or chosen), daemon=True).start()
+        threading.Thread(target=_name_columns, args=(state, src, ask, source["name"] or chosen, memory.examples(remembered)), daemon=True).start()
     return {"columns": out, "job": job}
 
 
@@ -925,11 +942,16 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
         for a in chosen:
             s = suggested.get(planner.key(a))  # None: the reviewer changed something
             auto = (s is not None and threshold is not None and s["confidence"] >= threshold
-                    and s["basis"] not in (*automap.ONE_SIDED, planner.GENERATED, planner.SPREAD_BASIS, planner.FAMILY_BASIS, planner.DEFAULT_BASIS))
+                    and s["basis"] not in (*automap.ONE_SIDED, planner.GENERATED, planner.SPREAD_BASIS, planner.FAMILY_BASIS, planner.DEFAULT_BASIS,
+                                           planner.REMEMBERED))
             rows.append({"source_system": system, "source_file": filename, "target": a["target"], "rule": a["rule"],
                          "sources": a["sources"], "params": a["params"],
                          "status": "auto_approved" if auto else "pending", "confidence": s["confidence"] if s else None})
         new = db.add_mappings(pd.DataFrame(rows), upload=(filename, raw))
+        # the names in words the reviewer had for the columns these mappings read: the system's memory, once approved
+        read = {c for a in chosen for c in a["sources"]}
+        db.add_source_names(system, {c: n for c, n in _accepted(source_names).items() if c in read})
+        _memories.clear()
         counts.update(added=len(new), auto_approved=int((new.status == "auto_approved").sum()), pending=int((new.status == "pending").sum()))
         keep = lambda a: {k: a[k] for k in ("target", "rule", "sources", "params", "confidence", "basis") if k in a}
         db.add_shown((filename, raw), system, table, _run(),
@@ -1353,8 +1375,10 @@ def login(req: Login):
 
 @app.get("/api/v1/mappings", dependencies=[Depends(require_admin)])
 def list_mappings():
-    said = db.notes()
-    return [{**m, "note": said.get((m["source_system"], m["target"]), "")} for m in _records(db.load_log())]  # sources is a list and params an object in each record
+    said, called = db.notes(), db.kept_source_names()
+    return [{**m, "note": said.get((m["source_system"], m["target"]), ""),  # sources is a list and params an object in each record
+             "names": {c: called[(m["source_system"], c)] for c in m["sources"] if (m["source_system"], c) in called}}
+            for m in _records(db.load_log())]
 
 
 # What an admin reviews, by the name in its URL: (set the status of many, delete many for good).

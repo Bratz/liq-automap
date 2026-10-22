@@ -1803,3 +1803,30 @@ tests, the bench, an entry here and a question before it is pushed.
 - Checked by hand on BP_ADDRESS: "Old BP reference is the CIF number" -> OLD_BP_NUM first; "Place is the city
   of the address" -> PLC, CITY; "Area code comes from the PIN" -> AREA_CODE. Not measured: the 7B model runs on
   the VM only; `bench.py --instructions` is to run there after the push, before and after.
+
+### Phase C: the memory of a source system (built; measured, kept)
+- `memory.py`. A column an admin approved in a source system is remembered with its target, a sample of its
+  values and the name in words the reviewer had for it (kept with the mapping in `source_names`, shown in
+  Review). A new file's column is like a remembered one when its header is like the remembered header or
+  name (0.6) and its values are of the same kind and alike in shape (0.7): both, as the user chose. Per
+  source system only.
+- It proposes the remembered name first ("remembered", before the glossary and the model), shows the model
+  up to 8 of the system's accepted names as examples, and counts in the score: the remembered target rises
+  (and never falls), the column's other targets fall (W_MEMORY 0.5). A placement it took part in has basis
+  "remembered" and is never approved automatically.
+- Lookalikes: a column whose two likest remembered columns fill different targets of one table within 0.15
+  of each other gets nothing from memory (scanned_dt was as like the remembered signedDt as src_scanned_dt);
+  a remembered column is recalled for one column of the file.
+- Measured (`bench.py --memory`, embedding server local):
+
+| Set | without memory | with memory | with memory and its names |
+|---|---|---|---|
+| CUSTCOMM.csv, the system's second file, after CUSTMAST's truth was approved (16 with a target) | 4 | 4 | 8 |
+| simulated, legacy disguise approved: NameGuess (138) | 138 | 138 | |
+| ... renamed (138) | 137 | 137 | |
+| ... headers that say nothing (138) | 137 | 137 | |
+
+- On the way: mixing memory in like the other terms lowered a right pair whose memory (0.63) was weaker than
+  its own score (avail_amt, 3 lost on NameGuess); taking only the rise lost what lowering the column's other
+  targets gave (a mobile number remembered as such stops competing for OLD_BP_NUM). Both kept as above.
+- CUSTCOMM's truth is in `bench/custmast.json` ("second"), with CUSTMAST's: both drafts for the user to check.

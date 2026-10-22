@@ -217,30 +217,33 @@ def words(mappers):
     return out
 
 
-def proposed(columns, dictionary, known):
-    """[{"column", "name", "by"}] for a file's columns: the source dictionary's name ("dictionary"); else the
-    header with the glossary's short forms written out, when every word is then known ("glossary"); else
-    nothing yet (by ""): for the model. A column of a numbered set is named without its set number, as the
-    model is told to."""
+def proposed(columns, dictionary, known, remembered=None):
+    """[{"column", "name", "by"}] for a file's columns: the source dictionary's name ("dictionary"); else the name of
+    a like column the source system remembers ("remembered", memory.names); else the header with the glossary's
+    short forms written out, when every word is then known ("glossary"); else nothing yet (by ""): for the model.
+    A column of a numbered set is named without its set number, as the model is told to."""
+    remembered = remembered or {}
     unnumbered = {c: t["template"].replace("#", " ") for t in structure.numbered(columns) for c in t["columns"].values()}
     out = []
     for c in columns:
         written = automap.written_out(unnumbered.get(c, c), known)
         out.append({"column": c, "name": dictionary[c], "by": "dictionary"} if dictionary.get(c)
+                   else {"column": c, "name": remembered[c], "by": "remembered"} if remembered.get(c)
                    else {"column": c, "name": written.title(), "by": "glossary"} if written else {"column": c, "name": "", "by": ""})
     return out
 
 
-def source_names(rows, columns, source=""):
+def source_names(rows, columns, source="", examples=()):
     """{column: business name, "" where the model could not read it} for some columns of a file, each shown
-    with a few of its values."""
+    with a few of its values. examples: [(column, name)] this source system's reviewers accepted before."""
     if not columns:
         return {}
     lines = "\n".join(f"- {c}: {', '.join(v[:30] for v in list(dict.fromkeys(_values(rows, c)))[:SAMPLES])}" for c in columns)
     shape = {"type": "object", "required": ["names"], "additionalProperties": False, "properties": {"names": {
         "type": "object", "required": list(columns), "additionalProperties": False,
         "properties": {c: {"type": "string", "maxLength": 60} for c in columns}}}}
-    ask = [{"role": "system", "content": f"{DOMAIN}\n{SOURCE_NAMES}".strip()},
+    shown = "".join(f"\n- {c}: {n}" for c, n in examples)
+    ask = [{"role": "system", "content": f"{DOMAIN}\n{SOURCE_NAMES}".strip() + (f"\nNames accepted before for columns of this system:{shown}" if shown else "")},
            {"role": "user", "content": f"File{f' {source}' if source else ''}. Columns, each with sample values:\n{lines}"}]
     answer = json.loads(chat(ask, shape, max_tokens=14 * len(columns) + 60), strict=False).get("names", {})
     return {c: " ".join(str(answer.get(c, "")).split())[:60] for c in columns}

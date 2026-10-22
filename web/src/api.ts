@@ -93,6 +93,7 @@ export type ColumnValues = { target: string; sources: string[]; code_name: strin
 export type ValuePair = { target: string; source_value: string; target_value: string };
 export type Mapping = Assignment & {
   note: string; // what the reviewer wanted said about it
+  names?: Record<string, string>; // the source columns' names in words, as the reviewer had them when it was saved
   id: number;
   source_system: string;
   source_file: string;
@@ -160,8 +161,9 @@ const tables = (jobs: TableJob[]) => JSON.stringify(jobs.map((j) => ({ ...j, ass
 export const suggestTables = (file: File, sourceSystem: string) => call<Suggestion>("/suggest", upload(file, { source_system: sourceSystem }));
 
 /** Each column's name in words, as proposed: from the source dictionary, the glossary, or (job) the language model. */
-export type ProposedName = { column: string; name: string; by: "dictionary" | "glossary" | "model" | "" };
-export const proposeNames = (file: File) => call<{ columns: ProposedName[]; job: string | null }>("/source-names", upload(file));
+export type ProposedName = { column: string; name: string; by: "dictionary" | "remembered" | "glossary" | "model" | "" };
+export const proposeNames = (file: File, sourceSystem: string) =>
+  call<{ columns: ProposedName[]; job: string | null }>("/source-names", upload(file, { source_system: sourceSystem }));
 export const namesJob = (id: string) => call<{ names: Record<string, string>; done: boolean; message: string }>(`/source-names/${id}`);
 
 /** The suggested way to fill one table; jobs names every table the file feeds, with its structure. */

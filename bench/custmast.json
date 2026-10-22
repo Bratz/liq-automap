@@ -1,57 +1,190 @@
 {
-  "about": "samples/vsam/CUSTMAST.csv against the BaNCS tables of bench/bancs. truth: per table, the target each source column fills there (a column of a repeating group under its first member's name); a column not listed fills nothing in that table. names: what a reviewer would accept as each column's name in words (set numbers left out). DRAFT: to be checked by the user before any figure counts; 'unsure' lists the choices that could go either way.",
-  "file": "samples/vsam/CUSTMAST.csv",
-  "tables": {
-    "BP_BASIC": {
-      "group": null,
-      "truth": {
-        "CIF-NO": "OLD_BP_NUM", "BR-CD": "MU_ID", "CUST-TYP": "BP_CTGRY", "TTL": "SALUTATION", "FST-NM": "FRST_NAME",
-        "MID-NM": "NM2", "LST-NM": "NM1", "CORP-NM": "SHRT_ADRS1", "BIRTH-INC-DT": "DT_OF_ORGN", "CIF-OPN-DT": "OPENG_DT",
-        "GNDR": "SEX_IND", "MRTL-STS": "MRTL_STAT", "NATNLTY": "NTNLTY1", "RES-STS": "RESID_STATUS", "OCCPN": "PROFESSION",
-        "BLK-LST-FLG": "BLCK_LSTD_IND", "PREF-LANG": "CORR_LNG", "SEG-CD": "MKT_SGMNT", "LST-MNT-DT": "LST_MODF_BP"
-      }
-    },
-    "BP_ADDRESS": {
-      "group": [["ADR1-TYP", "ADR1-LN1", "ADR1-LN2", "ADR1-CITY", "ADR1-STE", "ADR1-PIN", "ADR1-CTRY"],
-                ["ADR2-TYP", "ADR2-LN1", "ADR2-LN2", "ADR2-CITY", "ADR2-STE", "ADR2-PIN", "ADR2-CTRY"]],
-      "truth": {
-        "CIF-NO": "OLD_BP_NUM", "ADR1-TYP": "ADRS_TYPE", "ADR1-LN1": "FRST_LN_OF_ADRS", "ADR1-LN2": "SCND_LN_OF_ADRS",
-        "ADR1-CITY": "PLC", "ADR1-STE": "STATE", "ADR1-PIN": "AREA_CODE", "ADR1-CTRY": "CNTRY_CODE"
-      }
-    },
-    "BP_IDENTFN": {
-      "group": [["ID1-TYP", "ID1-NO", "ID1-ISS-DT", "ID1-EXP-DT"], ["ID2-TYP", "ID2-NO", "ID2-ISS-DT", "ID2-EXP-DT"]],
-      "truth": {
-        "CIF-NO": "OLD_BP_NUM", "ID1-TYP": "IDENTIFIER_TYP", "ID1-NO": "IDENTIFIER_VALUE", "ID1-ISS-DT": "ISSUE_DATE",
-        "ID1-EXP-DT": "VALID_TILL"
-      }
-    },
-    "BP_CONTACT": {
-      "group": null,
-      "truth": {"CIF-NO": "OLD_BP_NUM", "MOB-NO": "TLPHN_NUM_Mobile", "LAND-NO": "SCND_TLPHN_NUM", "EMAIL-ID": "E_MAIL_ID"}
-    }
+ "about": "samples/vsam/CUSTMAST.csv against the BaNCS tables of bench/bancs. truth: per table, the target each source column fills there (a column of a repeating group under its first member's name); a column not listed fills nothing in that table. names: what a reviewer would accept as each column's name in words (set numbers left out). DRAFT: to be checked by the user before any figure counts; 'unsure' lists the choices that could go either way.",
+ "file": "samples/vsam/CUSTMAST.csv",
+ "tables": {
+  "BP_BASIC": {
+   "group": null,
+   "truth": {
+    "CIF-NO": "OLD_BP_NUM",
+    "BR-CD": "MU_ID",
+    "CUST-TYP": "BP_CTGRY",
+    "TTL": "SALUTATION",
+    "FST-NM": "FRST_NAME",
+    "MID-NM": "NM2",
+    "LST-NM": "NM1",
+    "CORP-NM": "SHRT_ADRS1",
+    "BIRTH-INC-DT": "DT_OF_ORGN",
+    "CIF-OPN-DT": "OPENG_DT",
+    "GNDR": "SEX_IND",
+    "MRTL-STS": "MRTL_STAT",
+    "NATNLTY": "NTNLTY1",
+    "RES-STS": "RESID_STATUS",
+    "OCCPN": "PROFESSION",
+    "BLK-LST-FLG": "BLCK_LSTD_IND",
+    "PREF-LANG": "CORR_LNG",
+    "SEG-CD": "MKT_SGMNT",
+    "LST-MNT-DT": "LST_MODF_BP"
+   }
   },
-  "unsure": {
-    "CORP-NM": "SHRT_ADRS1 (registered name for a corporate) or NM1 (its workbook text starts 'For Individual BP, Family name ... For C...')",
-    "SEG-CD": "MKT_SGMNT (Market Segment) or PRSN_SUB_CTGRY (Customer Segment for Individual and Corporate BP)",
-    "ADR1-CITY": "PLC (Place: name of the town or city; mandatory) or CITY (Name of the City; optional)",
-    "LAND-NO": "SCND_TLPHN_NUM (Telephone 2 / Home) or FRST_TLPHN_NUM (Telephone 1 / Office)",
-    "BR-CD": "MU_ID (base branch code where the customer is captured) or NM2_L05 (home branch name)",
-    "KYC-STS": "nothing (BP_IDENTFN.CKYC says whether a document is a CKYC proof, not a status)",
-    "STF-FLG, LST-MNT-USR, FILLER": "nothing in any table"
+  "BP_ADDRESS": {
+   "group": [
+    [
+     "ADR1-TYP",
+     "ADR1-LN1",
+     "ADR1-LN2",
+     "ADR1-CITY",
+     "ADR1-STE",
+     "ADR1-PIN",
+     "ADR1-CTRY"
+    ],
+    [
+     "ADR2-TYP",
+     "ADR2-LN1",
+     "ADR2-LN2",
+     "ADR2-CITY",
+     "ADR2-STE",
+     "ADR2-PIN",
+     "ADR2-CTRY"
+    ]
+   ],
+   "truth": {
+    "CIF-NO": "OLD_BP_NUM",
+    "ADR1-TYP": "ADRS_TYPE",
+    "ADR1-LN1": "FRST_LN_OF_ADRS",
+    "ADR1-LN2": "SCND_LN_OF_ADRS",
+    "ADR1-CITY": "PLC",
+    "ADR1-STE": "STATE",
+    "ADR1-PIN": "AREA_CODE",
+    "ADR1-CTRY": "CNTRY_CODE"
+   }
   },
-  "names": {
-    "CIF-NO": "Customer Number", "BR-CD": "Branch Code", "CUST-TYP": "Customer Type", "TTL": "Title", "FST-NM": "First Name",
-    "MID-NM": "Middle Name", "LST-NM": "Last Name", "CORP-NM": "Corporate Name", "BIRTH-INC-DT": "Birth or Incorporation Date",
-    "CIF-OPN-DT": "Customer Opening Date", "GNDR": "Gender", "MRTL-STS": "Marital Status", "NATNLTY": "Nationality",
-    "RES-STS": "Residential Status", "OCCPN": "Occupation", "STF-FLG": "Staff Flag", "BLK-LST-FLG": "Blacklist Flag",
-    "PREF-LANG": "Preferred Language", "SEG-CD": "Segment Code", "ADR1-TYP": "Address Type", "ADR1-LN1": "Address Line 1",
-    "ADR1-LN2": "Address Line 2", "ADR1-CITY": "Address City", "ADR1-STE": "Address State", "ADR1-PIN": "Address PIN Code",
-    "ADR1-CTRY": "Address Country", "ADR2-TYP": "Address Type", "ADR2-LN1": "Address Line 1", "ADR2-LN2": "Address Line 2",
-    "ADR2-CITY": "Address City", "ADR2-STE": "Address State", "ADR2-PIN": "Address PIN Code", "ADR2-CTRY": "Address Country",
-    "MOB-NO": "Mobile Number", "LAND-NO": "Landline Number", "EMAIL-ID": "Email Address", "ID1-TYP": "ID Type", "ID1-NO": "ID Number",
-    "ID1-ISS-DT": "ID Issue Date", "ID1-EXP-DT": "ID Expiry Date", "ID2-TYP": "ID Type", "ID2-NO": "ID Number",
-    "ID2-ISS-DT": "ID Issue Date", "ID2-EXP-DT": "ID Expiry Date", "KYC-STS": "KYC Status", "FILLER": "",
-    "LST-MNT-DT": "Last Maintenance Date", "LST-MNT-USR": "Last Maintenance User"
+  "BP_IDENTFN": {
+   "group": [
+    [
+     "ID1-TYP",
+     "ID1-NO",
+     "ID1-ISS-DT",
+     "ID1-EXP-DT"
+    ],
+    [
+     "ID2-TYP",
+     "ID2-NO",
+     "ID2-ISS-DT",
+     "ID2-EXP-DT"
+    ]
+   ],
+   "truth": {
+    "CIF-NO": "OLD_BP_NUM",
+    "ID1-TYP": "IDENTIFIER_TYP",
+    "ID1-NO": "IDENTIFIER_VALUE",
+    "ID1-ISS-DT": "ISSUE_DATE",
+    "ID1-EXP-DT": "VALID_TILL"
+   }
+  },
+  "BP_CONTACT": {
+   "group": null,
+   "truth": {
+    "CIF-NO": "OLD_BP_NUM",
+    "MOB-NO": "TLPHN_NUM_Mobile",
+    "LAND-NO": "SCND_TLPHN_NUM",
+    "EMAIL-ID": "E_MAIL_ID"
+   }
   }
+ },
+ "unsure": {
+  "CORP-NM": "SHRT_ADRS1 (registered name for a corporate) or NM1 (its workbook text starts 'For Individual BP, Family name ... For C...')",
+  "SEG-CD": "MKT_SGMNT (Market Segment) or PRSN_SUB_CTGRY (Customer Segment for Individual and Corporate BP)",
+  "ADR1-CITY": "PLC (Place: name of the town or city; mandatory) or CITY (Name of the City; optional)",
+  "LAND-NO": "SCND_TLPHN_NUM (Telephone 2 / Home) or FRST_TLPHN_NUM (Telephone 1 / Office)",
+  "BR-CD": "MU_ID (base branch code where the customer is captured) or NM2_L05 (home branch name)",
+  "KYC-STS": "nothing (BP_IDENTFN.CKYC says whether a document is a CKYC proof, not a status)",
+  "STF-FLG, LST-MNT-USR, FILLER": "nothing in any table"
+ },
+ "names": {
+  "CIF-NO": "Customer Number",
+  "BR-CD": "Branch Code",
+  "CUST-TYP": "Customer Type",
+  "TTL": "Title",
+  "FST-NM": "First Name",
+  "MID-NM": "Middle Name",
+  "LST-NM": "Last Name",
+  "CORP-NM": "Corporate Name",
+  "BIRTH-INC-DT": "Birth or Incorporation Date",
+  "CIF-OPN-DT": "Customer Opening Date",
+  "GNDR": "Gender",
+  "MRTL-STS": "Marital Status",
+  "NATNLTY": "Nationality",
+  "RES-STS": "Residential Status",
+  "OCCPN": "Occupation",
+  "STF-FLG": "Staff Flag",
+  "BLK-LST-FLG": "Blacklist Flag",
+  "PREF-LANG": "Preferred Language",
+  "SEG-CD": "Segment Code",
+  "ADR1-TYP": "Address Type",
+  "ADR1-LN1": "Address Line 1",
+  "ADR1-LN2": "Address Line 2",
+  "ADR1-CITY": "Address City",
+  "ADR1-STE": "Address State",
+  "ADR1-PIN": "Address PIN Code",
+  "ADR1-CTRY": "Address Country",
+  "ADR2-TYP": "Address Type",
+  "ADR2-LN1": "Address Line 1",
+  "ADR2-LN2": "Address Line 2",
+  "ADR2-CITY": "Address City",
+  "ADR2-STE": "Address State",
+  "ADR2-PIN": "Address PIN Code",
+  "ADR2-CTRY": "Address Country",
+  "MOB-NO": "Mobile Number",
+  "LAND-NO": "Landline Number",
+  "EMAIL-ID": "Email Address",
+  "ID1-TYP": "ID Type",
+  "ID1-NO": "ID Number",
+  "ID1-ISS-DT": "ID Issue Date",
+  "ID1-EXP-DT": "ID Expiry Date",
+  "ID2-TYP": "ID Type",
+  "ID2-NO": "ID Number",
+  "ID2-ISS-DT": "ID Issue Date",
+  "ID2-EXP-DT": "ID Expiry Date",
+  "KYC-STS": "KYC Status",
+  "FILLER": "",
+  "LST-MNT-DT": "Last Maintenance Date",
+  "LST-MNT-USR": "Last Maintenance User"
+ },
+ "second": {
+  "about": "a second file of the same legacy system (samples/vsam/CUSTCOMM.csv: the same customers, one address each, headers named another way), scored after CUSTMAST's truth is approved: phase C, the system's memory",
+  "file": "samples/vsam/CUSTCOMM.csv",
+  "tables": {
+   "BP_BASIC": {
+    "group": null,
+    "truth": {
+     "CUST-NUM": "OLD_BP_NUM",
+     "BRANCH": "MU_ID",
+     "DATE-OPENED": "OPENG_DT",
+     "UPD-DATE": "LST_MODF_BP"
+    }
+   },
+   "BP_ADDRESS": {
+    "group": null,
+    "truth": {
+     "CUST-NUM": "OLD_BP_NUM",
+     "ADDR-TYP": "ADRS_TYPE",
+     "ADDR-LINE1": "FRST_LN_OF_ADRS",
+     "ADDR-LINE2": "SCND_LN_OF_ADRS",
+     "TOWN": "PLC",
+     "STATE-CD": "STATE",
+     "POST-CD": "AREA_CODE",
+     "CTRY-CD": "CNTRY_CODE"
+    }
+   },
+   "BP_CONTACT": {
+    "group": null,
+    "truth": {
+     "CUST-NUM": "OLD_BP_NUM",
+     "MOBILE": "TLPHN_NUM_Mobile",
+     "PHONE-RES": "SCND_TLPHN_NUM",
+     "E-MAIL": "E_MAIL_ID"
+    }
+   }
+  }
+ }
 }

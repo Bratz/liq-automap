@@ -1695,7 +1695,8 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
         columns={[
           { label: "File", cell: (m) => m.source_file, muted: true },
           { label: "Target column", cell: (m) => m.target, strong: true },
-          { label: "Filled by", cell: (m) => describe(m), sub: (m) => (m.note ? `Note: ${m.note}` : "") },
+          { label: "Filled by", cell: (m) => describe(m),
+            sub: (m) => [Object.entries(m.names ?? {}).map(([c, n]) => `${c}: ${n}`).join("; "), m.note ? `Note: ${m.note}` : ""].filter(Boolean).join(" · ") },
           { label: "Confidence", cell: (m) => (m.confidence == null ? "—" : pct(m.confidence)), sub: why },
         ]}
         describe={(m) => `${m.source_system} ${m.target} from ${describe(m)}`}

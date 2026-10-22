@@ -235,7 +235,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const propose = async (f: File) => {
     if (more.length) return; // several files: each has a dictionary, which names its columns
     try {
-      const got = await proposeNames(f);
+      const got = await proposeNames(f, system.trim());
       setProposed(got.columns);
       setNamed({ ...Object.fromEntries(got.columns.map((c) => [c.column, c.name])), ...inUse }); // what the reviewer used stays
       setNaming(got.job ?? "");

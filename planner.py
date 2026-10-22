@@ -141,6 +141,7 @@ def stands(assign, source, target):
 # what the members are like apart from what their values say, and by how they stand to each other in a row.
 FAMILY_BASIS = "lookalike columns"  # basis of a placement chosen among a family on that alone: never approved automatically
 DEFAULT_BASIS = "specification default"  # a constant the specification gives: never approved automatically
+REMEMBERED = "remembered"  # a pair the source system's memory leans to (memory.py): never approved automatically
 SHARES = 10                         # the shares of this many of a column's commonest values are kept
 # A column is given a member on the family's evidence alone from this fit. Measured (ML_NOTES.md): of 24 such
 # placements every right one fitted above 0.9, and the four given to a column that has no target fitted 0.60 to 0.83.
@@ -324,7 +325,10 @@ WHY = 5  # of a target's ranking, how many say what their score was made of: eve
 
 
 def _basis(row):
-    """automap.suggest's one-sided flags, for a (source, target) pair taken from match()."""
+    """automap.suggest's one-sided flags, for a (source, target) pair taken from match(); "remembered" when the
+    source system's memory took part in its score."""
+    if row.get("memory", 0) > 0:
+        return REMEMBERED
     if row["evidence"] < automap.VALUES_DISAGREE:
         return "header only"
     if row["name"] < automap.HEADER_SUPPORTS and row["labels"] < 0.5:
