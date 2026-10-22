@@ -19,3 +19,5 @@
 !dictionaries/**
 !names.py
 !joins.py
+!memory.py
+!copybook.py
