@@ -60,6 +60,7 @@ export type TableJob = Structure & { table: string; assignments: Assignment[]; v
 export type Numbered = { template: string; columns: Record<string, string> }; // "collateral # type" -> {1: name, 2: name}
 export type SuggestedTable = Structure & { table: string; suggested: boolean; basis: string; matched: number; own: string[] };
 export type Suggestion = {
+  read_as?: string; // a mainframe file: the record format it was read as (fixed, rdw, bdw, occurs)
   tables: SuggestedTable[]; // every target table, the likely ones first
   columns: string[];
   rows: number;
@@ -145,7 +146,7 @@ function upload(file: File, extra: Record<string, string> = {}) {
   for (const f of moreFiles) body.append("more", f);
   if (sourceObject) body.append("source_object", sourceObject);
   if (Object.keys(sourceNames).length) body.append("source_names", JSON.stringify(sourceNames));
-  if (codePage) body.append("code_page", codePage);
+  if (reading) body.append("reading", reading);
   for (const [k, v] of Object.entries(extra)) body.append(k, v);
   return { method: "POST", body } satisfies RequestInit;
 }
@@ -369,12 +370,15 @@ export const readDictionary = (token: string, file: File, roles?: Record<string,
 export const keepDictionary = (token: string, object: string, name: string, rows: DictionaryRow[], copybook?: string) =>
   call<Dictionary[]>(`/dictionaries/${encodeURIComponent(object)}`, json("PUT", { name, rows, ...(copybook === undefined ? {} : { copybook }) }, token));
 
-// A fixed-width file is read with its source object's copybook, in a code page chosen for the file
-let codePage = "";
-export const setCodePage = (page: string) => {
-  codePage = page;
+// A mainframe file is read with its source object's copybook, as chosen for the file: "code page,record format,floats"
+let reading = "";
+export const setReading = (how: string) => {
+  reading = how;
 };
-export const getCopybooks = () => call<{ objects: { object: string; name: string }[]; code_pages: Record<string, string> }>("/copybooks");
+export type Copybooks = {
+  objects: { object: string; name: string }[]; code_pages: Record<string, string>; record_formats: Record<string, string>; floats: Record<string, string>;
+};
+export const getCopybooks = () => call<Copybooks>("/copybooks");
 export const deleteDictionary = (token: string, object: string) =>
   call<Dictionary[]>(`/dictionaries/${encodeURIComponent(object)}`, { method: "DELETE", headers: auth(token) });
 

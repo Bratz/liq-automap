@@ -201,20 +201,22 @@ def _records(df):
 FIXED_WIDTH = (".dat", ".bin", ".ebc", ".vsam")  # an upload so named is a fixed-width file, read with a copybook
 
 
-def _read_csv(file, source_object="", code_page=""):
+def _read_csv(file, source_object="", reading=""):
     """(DataFrame, raw bytes) of an upload, refusing oversized, unreadable and empty files.
-    A CSV's first row is taken as the column names. A fixed-width file (named .dat, or sent with a code page) is
-    read with the copybook of its source object (Admin > Source dictionaries), in the code page given (cp037)."""
+    A CSV's first row is taken as the column names. A mainframe file (named .dat, or sent with `reading`) is read with
+    the copybook of its source object (Admin > Source dictionaries); reading: "code page,record format,floats", each
+    part optional (cp037, detect, ibm; see copybook.read)."""
     raw = file.file.read(MAX_UPLOAD + 1)
     if len(raw) > MAX_UPLOAD:
         raise HTTPException(413, f"file larger than {MAX_UPLOAD // 2**20} MB")
-    if code_page or (file.filename or "").lower().endswith(FIXED_WIDTH):
+    if reading or (file.filename or "").lower().endswith(FIXED_WIDTH):
         book = db.setting(f"copybook:{source_object}") if source_object else ""
         if not book:
             raise HTTPException(422, "a fixed-width file is read with its source object's copybook: choose the source object "
                                      "(an admin adds the copybook on the Admin page, Source dictionaries)")
+        page, fmt, floats = (reading.split(",") + ["", "", ""])[:3]
         try:
-            src = copybook.read(raw, book, code_page or copybook.CODE_PAGE)
+            src = copybook.read(raw, book, page.strip() or copybook.CODE_PAGE, fmt.strip() or "detect", floats.strip() or "ibm")
         except ValueError as e:
             raise HTTPException(422, f"{file.filename}: {e}")
         if src.empty:
@@ -461,7 +463,7 @@ def _main(frames, mapper):
     return max(frames, key=lambda o: named(frames[o]))
 
 
-def _job(file, tables, source_object="", others=(), source_names="", code_page=""):
+def _job(file, tables, source_object="", others=(), source_names="", reading=""):
     """(the first file, its bytes, one entry per target table of the request). tables: JSON list of TableSpec.
     Each entry holds the table's mapper, its structure, the rows that feed it ("src": the file, or with
     several files the table's main file joined to the others), and its checked assignments and
@@ -472,7 +474,7 @@ def _job(file, tables, source_object="", others=(), source_names="", code_page="
     if others:
         first, kept, frames = _frames(file, source_object, others)
     else:
-        first, raw = _read_csv(file, source_object, code_page)
+        first, raw = _read_csv(file, source_object, reading)
         frames = None
         _, source = _source(first, source_object, source_names)
     jobs = []
@@ -632,7 +634,7 @@ def _suggest_joined(file, source_object, others, system):
 
 
 @app.post("/api/v1/suggest")
-def suggest(file: UploadFile, source_system: str = Form(...), source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""), others=Depends(_others)):
+def suggest(file: UploadFile, source_system: str = Form(...), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """Which target tables the file seems to feed, with the row filter and repeating group suggested
     for each, and what the page needs to let the reviewer change them. source_object: the source
     object the file is, when the uploader has said; the one proposed comes back, with all there are.
@@ -640,24 +642,24 @@ def suggest(file: UploadFile, source_system: str = Form(...), source_object: str
     system = _system(source_system)
     if others:
         return _suggest_joined(file, source_object, others, system)
-    src, _ = _read_csv(file, source_object, code_page)
+    src, _ = _read_csv(file, source_object, reading)
     chosen, _ = _source(src, source_object, source_names)
     found = structure.suggest(get_mappers(), src, db.approved_structures(system), names.CONTEXT.get()["tables"], _repeats_set())
     routing = [t["filter"]["column"] for t in found if t["filter"]]  # always offered, so the page can show what is suggested
-    return {"tables": found, "columns": list(src.columns), "rows": int(len(src)),
+    return {"tables": found, "columns": list(src.columns), "rows": int(len(src)), "read_as": src.attrs.get("record_format", ""),
             "not_migrated": _not_migrated(db.load_log(), system, src.columns),  # approved for this system: left out of every plan
             "filter_values": structure.filter_values(src, routing), "numbered": structure.numbered(src.columns),
             "source_object": chosen, "source_objects": [{"object": o, "name": d["name"]} for o, d in (_sources or {}).items()]}
 
 
 @app.post("/api/v1/plan")
-def plan(file: UploadFile, table: str = Form(...), source_system: str = Form(...), tables: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""), others=Depends(_others)):
+def plan(file: UploadFile, table: str = Form(...), source_system: str = Form(...), tables: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """For each column of one target table: the source column(s) and rule suggested to fill it, using
     what has been approved for this source system. tables: every table the file feeds, with its
     structure (default: this table alone, every row); it decides which rows and columns this table
     is planned from. Nothing is stored here."""
     system = _system(source_system)
-    src, _, jobs = _job(file, tables or json.dumps([{"table": table}]), source_object, others, source_names, code_page)
+    src, _, jobs = _job(file, tables or json.dumps([{"table": table}]), source_object, others, source_names, reading)
     job = _one(jobs, table)
     out, cols = _plan(job, jobs, db.load_log(), system)
     out["sources"] = [{"name": c, "sample": ", ".join(automap._clean(job["rows"][c]).head(3))} for c in job["rows"].columns]
@@ -668,10 +670,10 @@ def plan(file: UploadFile, table: str = Form(...), source_system: str = Form(...
 
 
 @app.post("/api/v1/preview")
-def preview(file: UploadFile, tables: str = Form(...), source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""), others=Depends(_others)):
+def preview(file: UploadFile, tables: str = Form(...), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """What the given assignments produce on this file: a few outputs each, and the rows the rule
     did not fit. Called as the reviewer edits; nothing is stored."""
-    _, _, jobs = _job(file, tables, source_object, others, source_names, code_page)
+    _, _, jobs = _job(file, tables, source_object, others, source_names, reading)
     return [{"target": a["target"], **planner.describe(a, j["rows"])} for j in jobs for a in j["chosen"]]
 
 
@@ -718,13 +720,13 @@ def _name_columns(state, rows, columns, source, examples=()):
 
 
 @app.post("/api/v1/source-names")
-def source_names(file: UploadFile, source_object: str = Form(""), source_system: str = Form(""), code_page: str = Form("")):
+def source_names(file: UploadFile, source_object: str = Form(""), source_system: str = Form(""), reading: str = Form("")):
     """What each column of a file is called in words, for the reviewer to check and change: from the source
     dictionary where it says; else the header with the glossary's short forms written out, when that gives
     words the target tables are described in; else, in the background, as the language model reads the
     header and a few values ("job": ask /source-names/{job}). A column like one the source system's memory holds
     (memory.py) gets the remembered name before the glossary is tried, and the model is shown some of them."""
-    src, _ = _read_csv(file, source_object, code_page)
+    src, _ = _read_csv(file, source_object, reading)
     chosen, source = _source(src, source_object)
     remembered = _memory(_system(source_system)) if source_system.strip() else []
     out = describe.proposed(list(src.columns), source["names"], _words(), memory.names(src, remembered))
@@ -748,7 +750,7 @@ def source_names_job(job_id: str):
 
 
 @app.post("/api/v1/describe")
-def describe_rules(file: UploadFile, table: str = Form(...), tables: str = Form(""), instructions: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""), others=Depends(_others)):
+def describe_rules(file: UploadFile, table: str = Form(...), tables: str = Form(""), instructions: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """Start turning instructions (one per line) into rules for one target table; {"id"} to ask
     /describe/{id} for the answers as they come. No instruction: only prepares the model for this
     table and file. An answer is a suggestion for the reviewer: nothing is stored or approved here."""
@@ -759,7 +761,7 @@ def describe_rules(file: UploadFile, table: str = Form(...), tables: str = Form(
         raise HTTPException(422, f"at most {MAX_LINES} instructions of {MAX_LINE_CHARS} characters each")
     if sum(not s["done"] for s in _describing.values()) >= MAX_WAITING:
         raise HTTPException(429, "the model is busy with other requests: try again in a minute")
-    _, _, jobs = _job(file, tables or json.dumps([{"table": table}]), source_object, others, source_names, code_page)
+    _, _, jobs = _job(file, tables or json.dumps([{"table": table}]), source_object, others, source_names, reading)
     job = _one(jobs, table)
     spec = describe.specification(table, [TARGET_DIR, *_extra_dirs()])
     for old in list(_describing)[:-50]:  # finished long ago
@@ -778,11 +780,11 @@ def described(job_id: str):
 
 
 @app.post("/api/v1/check")
-def check(file: UploadFile, tables: str = Form(...), source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""), others=Depends(_others)):
+def check(file: UploadFile, tables: str = Form(...), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """Across all the tables of the request: the source columns nothing uses, and per table how many
     rows it reads and writes, rows left out for a blank key, identical rows collapsed, keys whose
     rows disagree, and mandatory columns not filled. Nothing is stored."""
-    src, _, jobs = _job(file, tables, source_object, others, source_names, code_page)
+    src, _, jobs = _job(file, tables, source_object, others, source_names, reading)
     return _check(jobs)
 
 
@@ -791,12 +793,12 @@ MAX_ROWS = 50  # rows shown to the reviewer at a time
 
 @app.post("/api/v1/rows")
 def rows(file: UploadFile, tables: str = Form(...), table: str = Form(...), what: str = Form("output"), target: str = Form(""),
-         source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""), others=Depends(_others)):
+         source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """Rows for the reviewer to look at, the first MAX_ROWS of them and how many there are in all.
     what = "output": the table as it would be written. Otherwise the rows behind something reported of one
     target column, its source columns beside what is written: "rule" (rows its rule did not fit), "blank"
     (rows that leave it blank), "unfit" (values its declared type will not take). Nothing is stored."""
-    _, _, jobs = _job(file, tables, source_object, others, source_names, code_page)
+    _, _, jobs = _job(file, tables, source_object, others, source_names, reading)
     job = _one(jobs, table)
     if what == "output":
         _check(jobs)
@@ -817,10 +819,10 @@ def rows(file: UploadFile, tables: str = Form(...), table: str = Form(...), what
 
 
 @app.post("/api/v1/value-suggestions")
-def value_suggestions(file: UploadFile, tables: str = Form(...), source_system: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""), others=Depends(_others)):
+def value_suggestions(file: UploadFile, tables: str = Form(...), source_system: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """For every coded target column being filled: the distinct values its rule produces, with the
     target code each one most likely means. Nothing is stored."""
-    _, _, jobs = _job(file, tables, source_object, others, source_names, code_page)
+    _, _, jobs = _job(file, tables, source_object, others, source_names, reading)
     approved = db.approved_values(source_system.strip()) if source_system.strip() else {}
     out = []
     for j in jobs:
@@ -843,12 +845,12 @@ def value_suggestions(file: UploadFile, tables: str = Form(...), source_system: 
 
 
 @app.post("/api/v1/export")
-def export(file: UploadFile, tables: str = Form(...), source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""), others=Depends(_others)):
+def export(file: UploadFile, tables: str = Form(...), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """The file in the targets' shape. Per table: one column per filled target column, in the target's
     order, each produced by its rule, coded values replaced by the codes chosen for them (a value with
     no chosen code is left as it is), one row per key. One table gives a CSV, several a zip of CSVs.
     Refused while rows with the same key disagree. Nothing is stored."""
-    src, _, jobs = _job(file, tables, source_object, others, source_names, code_page)
+    src, _, jobs = _job(file, tables, source_object, others, source_names, reading)
     _conflicts(_check(jobs))
     if len(jobs) == 1:
         return Response(jobs[0]["out"].to_csv(index=False), media_type="text/csv")
@@ -860,7 +862,7 @@ def export(file: UploadFile, tables: str = Form(...), source_object: str = Form(
 
 
 @app.post("/api/v1/sql")
-def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...), source_system: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""),
+def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...), source_system: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""),
         dialect: str = Form("ansi"), others=Depends(_others)):
     """The mapping in SQL, for the ETL team to review and adapt: one INSERT ... SELECT per target table, all
     reading the named staging table, which is expected to hold the file as loaded. dialect: generic ANSI, or
@@ -869,11 +871,11 @@ def sql(file: UploadFile, tables: str = Form(...), staging_table: str = Form(...
     if dialect not in sqlgen.DIALECTS:
         raise HTTPException(422, f"the SQL can be written for: {', '.join(sqlgen.DIALECTS)}")
     with sqlgen.speaking(dialect):
-        return _sql(file, tables, staging_table, source_system, source_object, others, source_names, code_page)
+        return _sql(file, tables, staging_table, source_system, source_object, others, source_names, reading)
 
 
-def _sql(file, tables, staging_table, source_system, source_object, others, source_names="", code_page=""):
-    src, _, jobs = _job(file, tables, source_object, others, source_names, code_page)
+def _sql(file, tables, staging_table, source_system, source_object, others, source_names="", reading=""):
+    src, _, jobs = _job(file, tables, source_object, others, source_names, reading)
     report = _check(jobs)
     script = []
     for j, r in zip(jobs, report["tables"]):
@@ -923,7 +925,7 @@ def _sql(file, tables, staging_table, source_system, source_object, others, sour
 
 @app.post("/api/v1/mappings")
 def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(...), source_system: str = Form(""),
-                  not_migrated: str = Form("[]"), source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""), others=Depends(_others)):
+                  not_migrated: str = Form("[]"), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """Store one table's part of a mapping: the reviewer's assignments (with the uploaded file), their
     code-value choices (pending crosswalks) and the table's structure (pending). tables holds every
     table the file feeds, and all of them are checked first: nothing is stored while a source column
@@ -938,7 +940,7 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
     if not ALLOW_WRITES:
         raise HTTPException(403, "saving is switched off on this deployment (LIQ_API_ALLOW_WRITES)")
     system = _system(source_system)
-    src, raw, jobs = _job(file, tables, source_object, others, source_names, code_page)
+    src, raw, jobs = _job(file, tables, source_object, others, source_names, reading)
     job = _one(jobs, table)
     report = _check(jobs)
     left_out = TypeAdapter(list[str]).validate_json(not_migrated) if not_migrated.strip() else []
@@ -1299,11 +1301,11 @@ def package(source_system: str, dialect: str = "ansi"):
 
 
 @app.post("/api/v1/reconciliation")
-def reconciliation(file: UploadFile, tables: str = Form(...), source_system: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), code_page: str = Form(""), others=Depends(_others)):
+def reconciliation(file: UploadFile, tables: str = Form(...), source_system: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """What happens to the rows of this file under this mapping, as an Excel workbook to keep with a load: per
     target table the rows read and written and why the two differ, and per filled column the rows its rule
     did not fit, the rows left blank and the values its declared type will not take. Nothing is stored."""
-    _, _, jobs = _job(file, tables, source_object, others, source_names, code_page)
+    _, _, jobs = _job(file, tables, source_object, others, source_names, reading)
     report = _check(jobs)
     per_table, per_column = [], []
     for j, r in zip(jobs, report["tables"]):
@@ -1542,7 +1544,7 @@ COPYBOOK = (".cpy", ".cbl", ".cob", ".copy")
 def copybooks():
     """The source objects that have a copybook, whose fixed-width files can be read, and the code pages there are."""
     return {"objects": [{"object": o, "name": d["name"]} for o, d in (_sources or {}).items() if d.get("labels") is not None],
-            "code_pages": copybook.CODE_PAGES}
+            "code_pages": copybook.CODE_PAGES, "record_formats": copybook.RECORD_FORMATS, "floats": copybook.FLOATS}
 
 
 def _sheet(file, sheet):

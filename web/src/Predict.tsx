@@ -3,9 +3,9 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { createPortal } from "react-dom";
 import {
   check, deleteDraft, DIALECTS, draftFile, exportFile, getDrafts, getPlan, keepDraft, getCopybooks, namesJob, openDraft, proposeNames, reconciliationFile, saveMappings, setMoreFiles,
-  setCodePage, setSourceNames, setSourceObject, sqlFile, startDraft, suggestTables,
+  setReading, setSourceNames, setSourceObject, sqlFile, startDraft, suggestTables,
 } from "./api";
-import type { ProposedName } from "./api";
+import type { Copybooks, ProposedName } from "./api";
 import ImportSpec from "./ImportSpec";
 import type { DraftInfo } from "./api";
 import type { Check, Group, Numbered, RuleCatalogue, Structure, Suggestion, TableJob, TargetTable } from "./api";
@@ -68,14 +68,16 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const [naming, setNaming] = useState(""); // the model's job while it reads the columns; "" = not reading
   // a fixed-width file: read with the copybook of the source object chosen for it, in a code page chosen for it
   const fixedWidth = !!file && /\.(dat|bin|ebc|vsam)$/i.test(file.name);
-  const [books, setBooks] = useState<{ objects: { object: string; name: string }[]; code_pages: Record<string, string> } | null>(null);
+  const [books, setBooks] = useState<Copybooks | null>(null);
   const [bookObject, setBookObject] = useState("");
   const [page, setPage] = useState("cp037");
+  const [recordFormat, setRecordFormat] = useState("detect");
+  const [floats, setFloats] = useState("ibm");
   useEffect(() => {
-    setCodePage(fixedWidth ? page : "");
+    setReading(fixedWidth ? `${page},${recordFormat},${floats}` : "");
     if (fixedWidth) setSourceObject(bookObject);
-    if (fixedWidth && !books) void getCopybooks().then(setBooks).catch(() => setBooks({ objects: [], code_pages: {} }));
-  }, [fixedWidth, page, bookObject]);
+    if (fixedWidth && !books) void getCopybooks().then(setBooks).catch(() => setBooks({ objects: [], code_pages: {}, record_formats: {}, floats: {} }));
+  }, [fixedWidth, page, recordFormat, floats, bookObject]);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const info = (table: string) => tables.find((t) => t.table === table)!;
@@ -594,6 +596,15 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
                     onChange={(e) => request({ what: "Changing the code page", apply: () => { setPage(e.target.value); reset(); } })}>
               {Object.entries(books?.code_pages ?? { cp037: "EBCDIC, US and Canada" }).map(([k, label]) => <option key={k} value={k}>{k}: {label}</option>)}
             </select>
+            <select className="control w-full" aria-label="Record format of the fixed-width file" value={recordFormat} disabled={busy}
+                    onChange={(e) => request({ what: "Changing the record format", apply: () => { setRecordFormat(e.target.value); reset(); } })}>
+              {Object.entries(books?.record_formats ?? { detect: "Detect" }).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            </select>
+            <select className="control w-full" aria-label="Floating-point fields of the fixed-width file" value={floats} disabled={busy}
+                    onChange={(e) => request({ what: "Changing how floats are read", apply: () => { setFloats(e.target.value); reset(); } })}>
+              {Object.entries(books?.floats ?? { ibm: "IBM hexadecimal (z/OS)" }).map(([k, label]) => <option key={k} value={k}>Floats: {label}</option>)}
+            </select>
+            {found?.read_as && <p className="caption m-0">Read as {books?.record_formats[found.read_as] ?? found.read_as}.</p>}
             {books && books.objects.length === 0 && <p className="caption m-0">No source object has a copybook yet: an admin adds one on the Admin page, Source dictionaries.</p>}
           </div>
         )}

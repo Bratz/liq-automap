@@ -1864,3 +1864,36 @@ tests, the bench, an entry here and a question before it is pushed.
   retrieval (`bench.py --instructions`, before and after).
 - For the user to check: the truth of CUSTMAST and CUSTCOMM in `bench/custmast.json` (drafts; "unsure" lists
   the choices that could go either way).
+
+### The copybook reader extended, checked against Cobrix (2026-10-22)
+- A library was looked for first. cobolio 0.1.5 (MIT), the closest in Python, was installed and tried on
+  CUSTMAST: it crashed on 88 levels inside an OCCURS group, sized `S9(4) COMP-4` as 4 bytes (every later field
+  shifted), dropped a COMP-2 field without a word, and keeps neither 88 values nor comments; it was uninstalled.
+  The other Python projects found are parsers only, use their own layout format, or have no licence. Cobrix
+  (Scala on Spark, Apache-2.0) covers everything but needs Spark. The user chose to extend `copybook.py`.
+- Added, as the user chose: record formats Fixed, Variable (RDW), Variable blocked (BDW and RDW), and a fixed
+  layout whose records are as long as their OCCURS DEPENDING ON counts, found by trying each in that order
+  (Detect, the default) or chosen per file; OCCURS DEPENDING ON with columns up to the maximum, those beyond a
+  record's count blank; COMP-1 and COMP-2 as IBM hexadecimal floats unless IEEE is chosen per file. A variable
+  record shorter than its layout has its missing last fields blank. Map a file has the three choices beside
+  the code page, sent as one `reading` ("cp037,detect,ibm"), and says which record format a file was read as.
+- `bench/cobrix_check.py`: four of Cobrix's own test cases (its copybooks, its EBCDIC and ASCII files, the output
+  its tests expect; kept under bench_data/cobrix, not in the repository), compared field by field:
+
+| Case | Records | Fields compared | The same |
+|---|---|---|---|
+| test1: fixed, OCCURS DEPENDING ON, COMP, COMP-3 | 10 | 94 | 94 |
+| test6: every numeric type, IEEE floats | 100 | 19,500 | 19,500 |
+| test13b: variable (RDW), 100-byte file header and 120-byte trailer skipped | 20 | 120 | 120 |
+| test21: nested OCCURS DEPENDING ON, records sized by their counts | 5 | 18 | 18 |
+
+- What the comparison found and was fixed: edited pictures (`S9(3).99`, `+9(6)V99`, `Z(6)VZZ-`; the point
+  takes a byte, a V does not), `COMP-0`, PIC P scaling (`PPP9(5)`, `9(5)PPP`), binary fields over 18 digits
+  (sized as Cobrix does), low values and control bytes in text (read as spaces), and singles printed short
+  (-30503.93, not -30503.9296875).
+- Left as differences of choice: Cobrix's default code page blanks every character outside ASCII, cp037 reads
+  them (an accented name keeps its accent); Cobrix's expected decimals over 15 digits went through a double and
+  lost their last digits, ours are exact (the check compares those to a double's precision).
+- Not covered by these cases: IBM hexadecimal floats (test6 uses IEEE) and blocked files (BDW); both only by
+  the self-check, on bytes worked out by hand. Not read: a file's own header and trailer records (Cobrix skips
+  them by byte counts given per file), PIC G and N, level 66 RENAMES.

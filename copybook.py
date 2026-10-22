@@ -10,15 +10,20 @@ PACKED-DECIMAL / COMP-1 / COMP-2, SIGN LEADING / TRAILING [SEPARATE], OCCURS n [
   - several 01 records are record types: a record is read with the layout whose first field holds one of its
     values (its VALUE, or the values of its 88 levels), and the column RECORD-LAYOUT says which;
   - 88 values are code labels of their field: 88 GNDR-MALE VALUE 'M' gives M the label "Male";
-  - records are fixed-length; variable-length (RDW) is refused; text in cp037 unless another code page is chosen.
-Not read: OCCURS ... DEPENDING ON (refused), level 66 RENAMES, and continuation lines of literals.
+  - records fixed-length, variable (RDW), variable blocked (BDW and RDW), or a fixed layout whose records are as long as
+    their OCCURS DEPENDING ON counts make them; found by trying each (or chosen per file); text in cp037 unless another
+    code page is chosen; COMP-1 and COMP-2 as IBM hexadecimal floats unless IEEE is chosen;
+  - OCCURS ... DEPENDING ON: columns up to the maximum, those beyond a record's count blank.
+Not read: level 66 RENAMES, continuation lines of literals, PIC G and N (double-byte), edited pictures (Z, $, CR),
+and a file's own header and trailer records.
 
   python copybook.py     self-check
 """
 import re
 import struct
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
+import numpy as np
 import pandas as pd
 
 CODE_PAGES = {"cp037": "EBCDIC, US and Canada", "cp500": "EBCDIC, international", "cp1047": "EBCDIC, z/OS Latin-1",
@@ -28,7 +33,8 @@ LAYOUT_COLUMN = "RECORD-LAYOUT"  # with several 01 records: the record each row 
 MAX_RECORDS = 200_000
 
 _PIC = re.compile(r"(?:PIC|PICTURE)\s+(?:IS\s+)?(\S+)", re.I)
-_OCCURS = re.compile(r"OCCURS\s+(\d+)(?:\s+TO\s+\d+)?(?:\s+TIMES)?", re.I)
+_OCCURS = re.compile(r"OCCURS\s+(\d+)(?:\s+TO\s+(\d+))?(?:\s+TIMES)?", re.I)
+_DEPENDING = re.compile(r"DEPENDING\s+(?:ON\s+)?([A-Z0-9][A-Z0-9-]*)", re.I)
 _REDEFINES = re.compile(r"REDEFINES\s+([A-Z0-9-]+)", re.I)
 _VALUE = re.compile(r"VALUES?\s+(?:IS\s+|ARE\s+)?(.+)$", re.I | re.S)
 _LITERAL = re.compile(r"""'((?:[^']|'')*)'|"((?:[^"]|"")*)"|([+-]?\d+(?:\.\d+)?)|\b(ZEROS?|ZEROES|SPACES?)\b""", re.I)
@@ -78,20 +84,31 @@ def _statements(text):
 
 
 def _pic(pic):
-    """{"kind": "text" | "number", "digits", "scale", "signed", "chars"} of a PIC string such as S9(7)V99 or X(20)."""
+    """{"kind": "text" | "number", "digits", "scale", "signed", "chars", "edited"} of a PIC string such as S9(7)V99,
+    X(20) or an edited one (S9(3).99, ZZ,ZZ9.99-, +9(5)): an edited picture's point, commas, Z and signs each take a
+    byte, and its value is read as written."""
     p = re.sub(r"(.)\((\d+)\)", lambda m: m.group(1) * int(m.group(2)), pic.upper().rstrip("."))
     if re.search(r"[XA]", p):
-        return {"kind": "text", "digits": 0, "scale": 0, "signed": False, "chars": len(p)}
+        return {"kind": "text", "digits": 0, "scale": 0, "signed": False, "chars": len(p), "edited": False}
+    if re.search(r"[.,Z*+\-$B0/]|CR|DB", p.replace("S", "", 1) if p.startswith("S") else p):
+        body = p[1:] if p.startswith("S") else p
+        whole, point, frac = body.partition(".") if "." in body else body.partition("V")
+        digits = sum(body.count(c) for c in "9Z*")
+        return {"kind": "number", "digits": digits, "scale": sum(frac.count(c) for c in "9Z*"), "signed": p.startswith("S") or bool(re.search(r"[+\-]|CR|DB", body)),
+                "chars": len(body.replace("V", "")), "edited": True, "implied": point == "V"}
     whole, _, frac = p.replace("S", "").partition("V")
-    return {"kind": "number", "digits": whole.count("9") + frac.count("9"), "scale": frac.count("9"), "signed": p.startswith("S"),
-            "chars": whole.count("9") + frac.count("9")}
+    digits = whole.count("9") + frac.count("9")
+    # P: a digit position with no byte; leading Ps place the point before them (PPP9(5) is .000ddddd), trailing ones scale up
+    lead, trail = len(whole) - len(whole.lstrip("P")), len(whole) - len(whole.rstrip("P"))
+    scale = lead + digits if lead else -trail if trail else frac.count("9")
+    return {"kind": "number", "digits": digits, "scale": scale, "signed": p.startswith("S"), "chars": digits, "edited": False}
 
 
 def _usage(clauses):
     c = clauses.upper()
     for usage, words in (("comp-3", ("COMP-3", "COMPUTATIONAL-3", "PACKED-DECIMAL")), ("comp-1", ("COMP-1", "COMPUTATIONAL-1")),
                          ("comp-2", ("COMP-2", "COMPUTATIONAL-2")), ("comp-5", ("COMP-5", "COMPUTATIONAL-5")),
-                         ("binary", ("COMP-4", "COMPUTATIONAL-4", "BINARY", "COMP", "COMPUTATIONAL"))):
+                         ("binary", ("COMP-4", "COMPUTATIONAL-4", "COMP-0", "COMPUTATIONAL-0", "BINARY", "COMP", "COMPUTATIONAL"))):
         if any(re.search(rf"(?<![A-Z0-9-]){re.escape(w)}(?![A-Z0-9-])", c) for w in words):
             return usage
     return "display"
@@ -102,8 +119,8 @@ def _size(item):
     usage, pic = item["usage"], item["pic"]
     if usage == "comp-3":
         return pic["digits"] // 2 + 1
-    if usage in ("binary", "comp-5"):
-        return 2 if pic["digits"] <= 4 else 4 if pic["digits"] <= 9 else 8
+    if usage in ("binary", "comp-5"):  # beyond 18 digits (ARITH(EXTEND)): the bytes the digits need, with a sign bit, as Cobrix reads them
+        return 2 if pic["digits"] <= 4 else 4 if pic["digits"] <= 9 else 8 if pic["digits"] <= 18 else int(-(-(pic["digits"] * 3.3219280949 + 1) // 8))
     if usage == "comp-1":
         return 4
     if usage == "comp-2":
@@ -139,12 +156,15 @@ def parse(text):
                 labels = _literals(re.sub(r"\b(THRU|THROUGH)\b.*", "", v.group(1), flags=re.I)) if v else []
                 stack[-1]["values"].append((name, labels))
             continue
-        if re.search(r"DEPENDING\s+ON", rest, re.I):
-            raise ValueError(f"{name}: OCCURS ... DEPENDING ON is not read (a record of varying length)")
-        pic = _PIC.search(rest)
-        item = {"level": level, "name": name, "pic": _pic(pic.group(1)) if pic else None, "usage": _usage(rest),
+        pic, usage, occurs = _PIC.search(rest), _usage(rest), _OCCURS.search(rest)
+        if not pic and usage in ("comp-1", "comp-2"):  # a float has no picture
+            pic = {"kind": "float", "digits": 0, "scale": 0, "signed": True, "chars": 0}
+        else:
+            pic = _pic(pic.group(1)) if pic else None
+        item = {"level": level, "name": name, "pic": pic, "usage": usage,
                 "separate": bool(re.search(r"SEPARATE", rest, re.I)), "leading": bool(re.search(r"LEADING", rest, re.I)),
-                "occurs": int(_OCCURS.search(rest).group(1)) if _OCCURS.search(rest) else 1,
+                "occurs": int(occurs.group(2) or occurs.group(1)) if occurs else 1,
+                "depending": (_DEPENDING.search(rest).group(1).upper() if occurs and _DEPENDING.search(rest) else ""),
                 "redefines": (_REDEFINES.search(rest).group(1).upper() if _REDEFINES.search(rest) else ""),
                 "value": (_literals(_VALUE.search(rest).group(1)) or [None])[0] if _VALUE.search(rest) else None,
                 "comment": comment, "values": [], "children": []}
@@ -210,7 +230,7 @@ def layouts(text):
         length = walk(root, 0, "", "")
         first = fields[0] if fields else None
         types = ([first["value"]] if first and first["value"] is not None else []) + (list(first["labels"]) if first else [])
-        out.append({"record": root["name"], "length": length, "fields": fields, "redefines": redefined, "type_values": types})
+        out.append({"record": root["name"], "length": length, "fields": fields, "redefines": redefined, "type_values": types, "root": root})
     return out
 
 
@@ -225,7 +245,8 @@ def dictionary(text):
                 continue
             seen.add(f["column"])
             p = f["pic"]
-            datatype = f"CHAR({p['chars']})" if p["kind"] == "text" else f"DECIMAL({p['digits']},{p['scale']})" if p["scale"] else f"NUMBER({p['digits']})"
+            datatype = (f"CHAR({p['chars']})" if p["kind"] == "text" else "FLOAT" if p["kind"] == "float"
+                        else f"DECIMAL({p['digits']},{p['scale']})" if p["scale"] else f"NUMBER({p['digits']})")
             rows.append({"column": f["column"], "name": f["name"], "datatype": datatype, "length": str(p["chars"] or p["digits"])})
             if f["labels"]:
                 labels[f["column"]] = f["labels"]
@@ -236,11 +257,14 @@ def dictionary(text):
 
 # ---- reading the data --------------------------------------------------------------------
 
+_CONTROL = {i: " " for i in [*range(32), *range(0x7F, 0xA0), 0xFFFD]}  # low values (X'00'), control characters, bytes with no character: spaces
+
+
 def _text(raw, code_page):
-    return raw.decode("ascii" if code_page == "ascii" else code_page, errors="replace")
+    return raw.decode("ascii" if code_page == "ascii" else code_page, errors="replace").translate(_CONTROL)
 
 
-def _number(raw, f, code_page):
+def _number(raw, f, code_page, floats="ibm"):
     """A numeric field's value as text ("" for spaces or low values), its implied decimal point placed."""
     p, usage = f["pic"], f["usage"]
     if usage == "comp-3":
@@ -254,11 +278,23 @@ def _number(raw, f, code_page):
     elif usage in ("binary", "comp-5"):
         n = int.from_bytes(raw, "big", signed=p["signed"])
     elif usage in ("comp-1", "comp-2"):
-        return repr(struct.unpack(">f" if usage == "comp-1" else ">d", raw)[0])  # IEEE, as on z/OS with FLOAT(IEEE); hex floats are not read
+        value = _ibm_float(raw) if floats == "ibm" else struct.unpack(">f" if usage == "comp-1" else ">d", raw)[0]
+        return str(np.float32(value)) if usage == "comp-1" else repr(value)  # a single as short as its precision: -30503.93
     else:
         s = _text(raw, code_page)
         if not s.strip():
             return ""
+        if p.get("edited"):  # as written: 1,234.50-, -12.5, 12.50CR; a sign overpunched on the last digit as well
+            t = s.strip().replace(",", "").replace("$", "").replace("*", "").replace(" ", "")
+            negative = t.endswith(("-", "CR", "DB")) or t.startswith("-")
+            t = re.sub(r"(CR|DB|[+\-])", "", t)
+            if p["signed"] and t and not t[-1].isdigit() and code_page != "ascii":
+                negative, t = negative or raw[len(raw.rstrip(b"\x40")) - 1] >> 4 == 0xD, t[:-1] + str(raw[len(raw.rstrip(b"\x40")) - 1] & 15)
+            try:
+                value = Decimal(t) * (-1 if negative else 1)
+                return str(value.scaleb(-p["scale"]) if p.get("implied") else value)  # +9(6)V99: the point is not written
+            except (InvalidOperation, ValueError):
+                return s.strip()  # not a number after all: kept as it is, for the reviewer to see
         sign = 1
         if f["separate"]:
             sign, s = (-1 if (s[0] if f["leading"] else s[-1]) == "-" else 1), (s[1:] if f["leading"] else s[:-1])
@@ -282,40 +318,177 @@ def _number(raw, f, code_page):
     return str(n)
 
 
-def read(data, text, code_page=CODE_PAGE):
-    """The rows of a fixed-width file as text columns, read with its copybook. data: bytes; code_page: one of CODE_PAGES.
-    ValueError with a sentence when the file does not fit the layout."""
+RECORD_FORMATS = {"detect": "Detect", "fixed": "Fixed length", "rdw": "Variable (RDW)", "bdw": "Variable blocked (BDW and RDW)",
+                  "occurs": "Fixed layout, records as long as their OCCURS DEPENDING ON counts"}
+FLOATS = {"ibm": "IBM hexadecimal (z/OS)", "ieee": "IEEE (FLOAT(IEEE))"}
+MAX_RECORD = 32760  # the longest record a record descriptor word can give
+
+
+def _rdw(data, start=0, end=None, include=True):
+    """The records of a run of RDW-headed records: each starts with 4 bytes, the record's length (big-endian, the 4
+    bytes counted when `include`, as IBM writes them) and two zero bytes. None when the bytes are not such a run."""
+    end, out, i = len(data) if end is None else end, [], start
+    while i < end:
+        if i + 4 > end or data[i + 2:i + 4] != b"\0\0":
+            return None
+        n = int.from_bytes(data[i:i + 2], "big") - (0 if include else -4)
+        if n < 5 or n > MAX_RECORD + 4 or i + n > end:
+            return None
+        out.append(data[i + 4:i + n])
+        i += n
+    return out
+
+
+def _bdw(data):
+    """The records of a variable blocked file: blocks of a 4-byte block descriptor (the block's length, BDW included)
+    then RDW-headed records. None when the bytes are not such a file."""
+    out, i = [], 0
+    while i < len(data):
+        if i + 4 > len(data):
+            return None
+        b = int.from_bytes(data[i:i + 4], "big") & 0x7FFFFFFF if data[i] & 0x80 else int.from_bytes(data[i:i + 2], "big")  # extended BDW: 31 bits
+        if b < 8 or i + b > len(data) or (not data[i] & 0x80 and data[i + 2:i + 4] != b"\0\0"):
+            return None
+        got = _rdw(data, i + 4, i + b)
+        if got is None:
+            return None
+        out += got
+        i += b
+    return out
+
+
+def _ibm_float(raw):
+    """An IBM hexadecimal float (COMP-1: 4 bytes, COMP-2: 8): sign bit, exponent of 16 biased by 64, fraction."""
+    b, bits = int.from_bytes(raw, "big"), len(raw) * 8
+    fraction = b & ((1 << (bits - 8)) - 1)
+    if not fraction:
+        return 0.0
+    return (-1 if b >> (bits - 1) else 1) * fraction / float(1 << (bits - 8)) * 16.0 ** (((b >> (bits - 8)) & 0x7F) - 64)
+
+
+def _leaves(item, suffix=""):
+    """The column names under an item, every occurrence up to its maximum: ADR-TYP-1, ADR-TYP-2."""
+    if item["redefines"]:
+        return []
+    out = []
+    for i in range(item["occurs"]):
+        tail = suffix + (f"-{i + 1}" if item["occurs"] > 1 else "")
+        out += ([item["name"] + tail] if item["name"] != "FILLER" else []) if item["pic"] is not None else [c for ch in item["children"] for c in _leaves(ch, tail)]
+    return out
+
+
+def _decode(r, item, at, row, suffix, how, counts):
+    """Read `item` from record r at byte `at` into row; the byte after it. how: (code page, floats, shrink). An OCCURS
+    DEPENDING ON set fills its occurrences up to the count read earlier in the record and leaves the rest blank; with
+    shrink, the record holds only those occurrences (it is as long as its counts make it), else every one up to the
+    maximum (the record is as long as the layout)."""
+    if item["redefines"]:
+        return at
+    code_page, floats, shrink = how
+    n, k = item["occurs"], item["occurs"]
+    if item.get("depending"):
+        got = str(counts.get(item["depending"], "")).lstrip("+")
+        if not got.isdigit():
+            raise ValueError(f"{item['name']}: its count {item['depending']} is not a number here ({got!r})")
+        k = min(n, int(got))
+    one = _group_size(item)
+    for i in range(n):
+        tail = suffix + (f"-{i + 1}" if n > 1 else "")
+        if i >= k:
+            row.update(dict.fromkeys(_leaves({**item, "occurs": 1}, tail), ""))
+            at += 0 if shrink else one
+            continue
+        if item["pic"] is not None:
+            raw = r[at:at + _size(item)]
+            if len(raw) < _size(item):
+                raise ValueError(f"the record ends before {item['name']}")
+            f = {"column": item["name"] + tail, "pic": item["pic"], "usage": item["usage"], "separate": item["separate"], "leading": item["leading"]}
+            value = _text(raw, code_page).rstrip() if item["pic"]["kind"] == "text" else _number(raw, f, code_page, floats)
+            if item["name"] != "FILLER":
+                row[item["name"] + tail] = value
+            counts[item["name"]] = value  # what a later OCCURS DEPENDING ON reads
+            at += _size(item)
+        else:
+            for child in item["children"]:
+                at = _decode(r, child, at, row, tail, how, counts)
+    return at
+
+
+def _odo(root):
+    """Whether a record has an OCCURS DEPENDING ON anywhere."""
+    return bool(root.get("depending")) or any(_odo(c) for c in root["children"])
+
+
+def read(data, text, code_page=CODE_PAGE, record_format="detect", floats="ibm"):
+    """The rows of a mainframe file as text columns, read with its copybook. data: bytes; code_page: one of CODE_PAGES;
+    record_format: one of RECORD_FORMATS (detect: variable blocked, then variable, then fixed, then fixed layout sized by
+    its counts, the first that reads the whole file); floats: one of FLOATS. The frame's attrs["record_format"] says
+    which format was used. ValueError with a sentence when the file does not fit."""
     if code_page not in CODE_PAGES:
         raise ValueError(f"the code page must be one of {', '.join(CODE_PAGES)}")
+    if record_format not in RECORD_FORMATS or floats not in FLOATS:
+        raise ValueError(f"the record format must be one of {', '.join(RECORD_FORMATS)}, and floats {' or '.join(FLOATS)}")
     found = layouts(text)
     length = max(lay["length"] for lay in found)
-    if code_page == "ascii" and b"\n" in data:  # an ASCII extract may end each record with a line break
-        records = [r.rstrip(b"\r").ljust(length) for r in data.split(b"\n") if r.strip()]
-    else:
-        if len(data) % length:
-            near = [lay["record"] for lay in found]
-            raise ValueError(f"the file is {len(data)} bytes, not a whole number of {length}-byte records ({', '.join(near)}): "
-                             "a different copybook, a variable-length file (RDW, not read), or a header record")
-        records = [data[i:i + length] for i in range(0, len(data), length)]
-    if len(records) > MAX_RECORDS:
-        raise ValueError(f"at most {MAX_RECORDS} records")
-    rows = []
-    for r in records:
+    odo = any(_odo(lay["root"]) for lay in found)
+    columns = ([LAYOUT_COLUMN] if len(found) > 1 else []) + list(dict.fromkeys(c for lay in found for c in _leaves(lay["root"])))
+
+    def row_of(r, shrink):
         lay = found[0]
         if len(found) > 1:
-            def first(lay):
-                f = lay["fields"][0]
-                return _text(r[f["offset"]:f["offset"] + f["size"]], code_page).strip()
+            first = lambda x: _text(r[:x["fields"][0]["size"]], code_page).strip() if x["fields"] else ""
             lay = next((x for x in found if first(x) in [str(v).strip() for v in x["type_values"]]), None)
             if lay is None:
                 raise ValueError(f"record {len(rows) + 1}: its first field fits none of the records {', '.join(x['record'] for x in found)}")
         row = {LAYOUT_COLUMN: lay["record"]} if len(found) > 1 else {}
-        for f in lay["fields"]:
-            raw = r[f["offset"]:f["offset"] + f["size"]]
-            row[f["column"]] = _text(raw, code_page).rstrip() if f["pic"]["kind"] == "text" else _number(raw, f, code_page)
-        rows.append(row)
-    columns = ([LAYOUT_COLUMN] if len(found) > 1 else []) + list(dict.fromkeys(f["column"] for lay in found for f in lay["fields"]))
-    return pd.DataFrame(rows, columns=columns, dtype=str).fillna("")
+        return row, _decode(r, lay["root"], 0, row, "", (code_page, floats, shrink), {})
+
+    def by_counts():
+        out, at = [], 0
+        while at < len(data):
+            got, used = row_of(data[at:], True)
+            if used == 0:
+                raise ValueError("a record of no bytes")
+            out.append((got, None))
+            at += used
+        return out
+
+    if code_page == "ascii" and b"\n" in data and record_format in ("detect", "fixed"):  # an ASCII extract may end each record with a line break
+        tried = [("fixed", [r.rstrip(b"\r").ljust(length) for r in data.split(b"\n") if r.strip()])]
+    else:
+        tried = [("bdw", lambda: _bdw(data)), ("rdw", lambda: _rdw(data) or _rdw(data, include=False)),
+                 ("fixed", lambda: [data[i:i + length] for i in range(0, len(data), length)] if len(data) % length == 0 else None),
+                 ("occurs", lambda: by_counts() if odo else None)]
+        tried = [(f, get) for f, get in tried if record_format in ("detect", f)]
+    rows, used = [], None
+    for fmt, get in tried:
+        try:
+            records = get() if callable(get) else get
+        except ValueError:
+            records = None
+        if not records:
+            continue
+        rows = []
+        try:
+            for r in records:
+                if not isinstance(r, tuple) and fmt in ("rdw", "bdw") and not odo:  # a variable record may stop before its last fields: blank
+                    r = r.ljust(length, b" " if code_page == "ascii" else b"@")
+                rows.append(r[0] if isinstance(r, tuple) else row_of(r, odo and fmt != "fixed" and len(r) < length)[0])
+                if len(rows) > MAX_RECORDS:
+                    raise ValueError(f"at most {MAX_RECORDS} records")
+        except ValueError as e:
+            if record_format != "detect" or "at most" in str(e):
+                raise
+            continue
+        used = fmt
+        break
+    if used is None:
+        near = ", ".join(lay["record"] for lay in found)
+        raise ValueError(f"the file ({len(data)} bytes) is not {RECORD_FORMATS[record_format].lower() if record_format != 'detect' else 'fixed-length, variable or blocked'} "
+                         f"records of {near} ({length} bytes at most): a different copybook, a file header or trailer, or another record format")
+    frame = pd.DataFrame(rows, columns=columns, dtype=str).fillna("")
+    frame.attrs["record_format"] = used
+    return frame
 
 
 def write(frame, text, code_page=CODE_PAGE):
@@ -386,17 +559,38 @@ def demo():
     assert got.to_dict("records") == [{LAYOUT_COLUMN: "HDR-REC", "REC-TYPE": "H", "RUN-DATE": "20241022", "CUST-ID": "", "AMOUNT": ""},
                                       {LAYOUT_COLUMN: "DTL-REC", "REC-TYPE": "D", "RUN-DATE": "", "CUST-ID": "ABC123", "AMOUNT": "045"}]
     assert dictionary(two)[0][0]["column"] == LAYOUT_COLUMN
-    for bad, why in ((b"\x40" * 7, "not a whole number"), ):
-        try:
-            read(bad, book)
-            raise AssertionError(why)
-        except ValueError as e:
-            assert why in str(e)
     try:
-        layouts("       01 R.\n           05 N PIC 9.\n           05 X PIC X OCCURS 1 TO 5 DEPENDING ON N.\n")
-        raise AssertionError("depending")
+        read(b"\x40" * 7, book)
+        raise AssertionError("seven bytes")
     except ValueError as e:
-        assert "DEPENDING ON" in str(e)
+        assert "is not fixed-length, variable or blocked records" in str(e)
+    # variable records: each with its RDW (length counted with the 4 header bytes), and blocked with a BDW before them
+    var = "       01 V.\n           05 KIND PIC X.\n           05 NOTE PIC X(5).\n"
+    recs = ["AHELLO".encode("cp037"), "BHI   ".encode("cp037")[:3]]
+    rdw = b"".join((len(r) + 4).to_bytes(2, "big") + b"\0\0" + r for r in recs)
+    got = read(rdw, var)
+    assert got.attrs["record_format"] == "rdw" and got.to_dict("list") == {"KIND": ["A", "B"], "NOTE": ["HELLO", "HI"]}
+    bdw = (len(rdw) + 4).to_bytes(2, "big") + b"\0\0" + rdw
+    assert read(bdw, var).attrs["record_format"] == "bdw" and read(bdw, var, record_format="bdw").to_dict("list") == got.to_dict("list")
+    # OCCURS DEPENDING ON, nested, records as long as their counts (Cobrix's test 21, in ASCII). Code past column 72 is
+    # not read, as COBOL does: a statement must end by then
+    odo = """      01 RECORD.
+          02 COUNT PIC 9(1).
+          02 GROUP OCCURS 0 TO 2 TIMES DEPENDING ON COUNT.
+             03 INNER-COUNT PIC 9(1).
+             03 INNER-GROUP OCCURS 0 TO 3 TIMES
+                DEPENDING ON INNER-COUNT.
+                04 FIELD PIC X.
+"""
+    got = read(b"01012AB21A2BC21A1B", odo, "ascii")
+    assert got.attrs["record_format"] == "occurs" and len(got) == 5
+    assert got.iloc[2][["COUNT", "INNER-COUNT-1", "FIELD-1-1", "FIELD-1-2", "FIELD-1-3"]].tolist() == ["1", "2", "A", "B", ""]
+    assert got.iloc[3][["COUNT", "INNER-COUNT-1", "FIELD-1-1", "INNER-COUNT-2", "FIELD-2-1", "FIELD-2-2", "FIELD-2-3"]].tolist() == ["2", "1", "A", "2", "B", "C", ""]
+    # IBM hexadecimal floats: 0x42640000 is 100.0, 0xC276A000 -118.625; COMP-2 0x4110000000000000 is 1.0
+    fl = "       01 F.\n           05 A COMP-1.\n           05 B COMP-1.\n           05 C COMP-2.\n"
+    raw = bytes.fromhex("42640000C276A0004110000000000000")
+    assert read(raw, fl).iloc[0].tolist() == ["100.0", "-118.625", "1.0"]
+    assert read(raw, fl, floats="ieee").iloc[0, 0] == repr(struct.unpack(">f", raw[:4])[0])
     print("ok")
 
 

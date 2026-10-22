@@ -34,8 +34,9 @@ export default function Guide() {
           file points at another; files with no such link are refused, with the reason.
         </p>
         <p>
-          A legacy fixed-width file (.dat, EBCDIC or ASCII) is read with its COBOL copybook, which an admin adds as the source object's
-          dictionary: choose that source object and the code page, and the file becomes rows. Repeated sets (OCCURS) are named ADR-TYP-1,
+          A mainframe file (.dat, EBCDIC or ASCII) is read with its COBOL copybook, which an admin adds as the source object's
+          dictionary: choose that source object and the code page, and the file becomes rows. Fixed, variable (RDW) and variable
+          blocked (BDW) records are found by themselves, or can be chosen, and so can IBM or IEEE floats. Repeated sets (OCCURS) are named ADR-TYP-1,
           ADR-TYP-2, and the names a copybook gives its values (88 levels) help match them to the target's codes.
         </p>
         <p>

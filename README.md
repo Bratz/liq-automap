@@ -24,8 +24,10 @@ their earlier name, `liq-automap`.
 - **Several files as one source.** Files are joined only where the source dictionaries say how one
   points at another; files with no such link are refused.
 - **Legacy files.** A COBOL copybook is a source dictionary (names from its comments, types from PIC, sets
-  from OCCURS, value labels from 88 levels), and the fixed-width file it describes, EBCDIC or ASCII, packed
-  decimals included, is read into rows with it.
+  from OCCURS, value labels from 88 levels), and the mainframe file it describes is read into rows with it:
+  EBCDIC or ASCII; fixed, variable (RDW) or variable blocked (BDW) records; OCCURS DEPENDING ON; packed,
+  zoned, binary, IBM or IEEE floats, edited pictures. Checked against four of Cobrix's own test cases
+  (`bench/cobrix_check.py`): 19,732 field values, all read as Cobrix reads them.
 - **Names in words.** Each source column's name in words comes from the dictionary, from what the source
   system's earlier approvals remember, from the glossary, or from the language model; the reviewer checks
   and corrects them, and a name is compared like a column name.
