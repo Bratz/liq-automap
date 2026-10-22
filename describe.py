@@ -21,8 +21,10 @@ import re
 import urllib.request
 from pathlib import Path
 
+import automap
 import planner
 import rules
+import structure
 
 LLM_URL = os.environ.get("LIQ_LLM_URL", "").rstrip("/")
 TIMEOUT = 900       # seconds for one answer: the first one for a table reads the whole prompt (minutes on a few cores)
@@ -166,6 +168,55 @@ def families(mapper, table):
             seen.update(columns)
             out.append({"what": " ".join(str(g.get("what", "")).split())[:80], "columns": [f"{table}.{c}" for c in columns]})
     return out
+
+
+# Source names: what a file's columns are called in words, where no source dictionary says so. Asked only for the
+# headers the glossary cannot write out (api/main.py); the reviewer sees each name and can change it.
+# A set number kept in the name (Address 1 City) matched BP_BASIC's Short Address 1 better than BP_ADDRESS's City,
+# and took the addresses out of the table they belong to (CUSTMAST.csv, 2026-10-22).
+SOURCE_NAMES = """Write the business name of each column of a file from an older system, as a data dictionary would: plain words, every short form written out (ADR1-STE: Address State; CIF-NO: Customer Number). Read the sample values for what the column holds. Leave out a number that only tells repeated sets apart: ADR1-CITY and ADR2-CITY are both Address City. A column you cannot read gets an empty name: do not invent one.
+Answer in JSON: {"names": {column: name}}."""
+
+
+def words(mappers):
+    """The words the target tables are described in (their columns' and their own logical names), and those
+    the glossary writes short forms out to: a source header made of these needs no model to be read."""
+    out = {w for f in automap._glossary.values() for w in f.split()}
+    for m in mappers.values():
+        # a table without logical names is described in its column names (principal_amount); those of a table with
+        # them are often short forms themselves (FRST_LN_OF_ADRS), and would pass ln or adrs as words
+        said = [*getattr(m, "logical", {}).values(), getattr(m, "table_name", "")] if getattr(m, "logical", {}) else [t.split(".", 1)[1] for t in m.targets]
+        out |= {w for n in said for w in automap._name(n).split()}
+    return out
+
+
+def proposed(columns, dictionary, known):
+    """[{"column", "name", "by"}] for a file's columns: the source dictionary's name ("dictionary"); else the
+    header with the glossary's short forms written out, when every word is then known ("glossary"); else
+    nothing yet (by ""): for the model. A column of a numbered set is named without its set number, as the
+    model is told to."""
+    unnumbered = {c: t["template"].replace("#", " ") for t in structure.numbered(columns) for c in t["columns"].values()}
+    out = []
+    for c in columns:
+        written = automap.written_out(unnumbered.get(c, c), known)
+        out.append({"column": c, "name": dictionary[c], "by": "dictionary"} if dictionary.get(c)
+                   else {"column": c, "name": written.title(), "by": "glossary"} if written else {"column": c, "name": "", "by": ""})
+    return out
+
+
+def source_names(rows, columns, source=""):
+    """{column: business name, "" where the model could not read it} for some columns of a file, each shown
+    with a few of its values."""
+    if not columns:
+        return {}
+    lines = "\n".join(f"- {c}: {', '.join(v[:30] for v in list(dict.fromkeys(_values(rows, c)))[:SAMPLES])}" for c in columns)
+    shape = {"type": "object", "required": ["names"], "additionalProperties": False, "properties": {"names": {
+        "type": "object", "required": list(columns), "additionalProperties": False,
+        "properties": {c: {"type": "string", "maxLength": 60} for c in columns}}}}
+    ask = [{"role": "system", "content": f"{DOMAIN}\n{SOURCE_NAMES}".strip()},
+           {"role": "user", "content": f"File{f' {source}' if source else ''}. Columns, each with sample values:\n{lines}"}]
+    answer = json.loads(chat(ask, shape, max_tokens=14 * len(columns) + 60), strict=False).get("names", {})
+    return {c: " ".join(str(answer.get(c, "")).split())[:60] for c in columns}
 
 
 def tidy(answer, line, rows, table, profile=None, coded=False):

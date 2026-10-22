@@ -11,6 +11,8 @@ target data only. Everything here is scored through planner.plan, as the site do
                              prints the lines of bench/renames.csv (run on the VM, by a workflow)
   python bench.py --weights  weights learned from the simulated sources, scored on tables they were not fitted on (--again: collect anew)
   python bench.py --joined   several source files joined for one target table (see joined()); also part of the full run
+  python bench.py --names    the disguised sources scored twice: as they are, and with the logical names the page proposes for
+                             a file with no dictionary (the glossary, then the language model at LIQ_LLM_URL); run on the VM
   python bench.py --instructions   the rule builder on bench/instructions.json: each instruction in words against
                              the rule it should give, judged by what the rule writes (run on the VM, by a workflow);
                              with --examples=N, given the first N examples an admin might add for the table
@@ -56,6 +58,7 @@ import article_model
 import automap
 import codemap
 import joins
+import describe
 import names
 import planner
 import structure
@@ -283,6 +286,21 @@ def ablation(mapper, src, truth, **tags):
 
 # ---- the sets ------------------------------------------------------------------------------
 
+NAMED_KINDS = ("legacy", "meaningless", "nameguess", "renamed")  # the disguises scored again with proposed names (--names)
+
+
+def named(src, mappers):
+    """{column: logical name} as the page proposes them for a file with no source dictionary: the glossary, then the
+    language model for the rest (only where LIQ_LLM_URL is set)."""
+    out = describe.proposed(list(src.columns), {}, describe.words(mappers))
+    said = {c["column"]: c["name"] for c in out if c["name"]}
+    ask = [c["column"] for c in out if not c["by"]]
+    if ask and describe.LLM_URL:
+        for i in range(0, len(ask), 40):
+            said.update({c: n for c, n in describe.source_names(src, ask[i:i + 40]).items() if n})
+    return said
+
+
 def simulated(tables, fit_args, kinds, seeds, with_ablation=True):
     datatypes, _, links, codes, *_ = fit_args
     rename, records, parts, other_words = renamers(fit_args[6]), [], [], reworded()
@@ -296,6 +314,12 @@ def simulated(tables, fit_args, kinds, seeds, with_ablation=True):
             for t, src, truth in sources:
                 rows = score(mappers[t], src, truth, set=label, seed=seed, table=t)
                 records += rows
+                if "--names" in sys.argv and label in NAMED_KINDS:
+                    said = named(src, mappers)
+                    names.CONTEXT.set({"columns": said, "tables": {}})
+                    records += score(mappers[t], src, truth, set=f"{label}, named", seed=seed, table=t)
+                    names.CONTEXT.set(None)
+                    print(f"    {t}: " + "; ".join(f"{c} = {said.get(c, '')}" for c in list(src.columns)[:6]), flush=True)
                 if kind == "renamed":
                     records += [{**r, "set": "renamed: other words only"} for r in rows if (t, r["column"]) in other_words]
                 if with_ablation and seed == seeds[0]:

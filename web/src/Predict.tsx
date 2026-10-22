@@ -1,10 +1,11 @@
-import { Download, FileSpreadsheet, Save, Search, Table2, Upload, Wand2, X } from "lucide-react";
+import { ChevronDown, Download, FileSpreadsheet, Save, Search, Table2, Upload, Wand2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  check, deleteDraft, DIALECTS, draftFile, exportFile, getDrafts, getPlan, keepDraft, openDraft, reconciliationFile, saveMappings, setMoreFiles, setSourceObject, sqlFile,
-  startDraft, suggestTables,
+  check, deleteDraft, DIALECTS, draftFile, exportFile, getDrafts, getPlan, keepDraft, namesJob, openDraft, proposeNames, reconciliationFile, saveMappings, setMoreFiles,
+  setSourceNames, setSourceObject, sqlFile, startDraft, suggestTables,
 } from "./api";
+import type { ProposedName } from "./api";
 import ImportSpec from "./ImportSpec";
 import type { DraftInfo } from "./api";
 import type { Check, Group, Numbered, RuleCatalogue, Structure, Suggestion, TableJob, TargetTable } from "./api";
@@ -60,6 +61,11 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [draft, setDraft] = useState<number | null>(null); // the draft on the server this work is kept in
   const [drafts, setDrafts] = useState<DraftInfo[]>([]);    // those of the source system typed
+  // each column's name in words: as proposed, as the reviewer has it now, and as last used to find the tables
+  const [proposed, setProposed] = useState<ProposedName[] | null>(null);
+  const [named, setNamed] = useState<Record<string, string>>({});
+  const [inUse, setInUse] = useState<Record<string, string>>({});
+  const [naming, setNaming] = useState(""); // the model's job while it reads the columns; "" = not reading
   const fileInput = useRef<HTMLInputElement>(null);
 
   const info = (table: string) => tables.find((t) => t.table === table)!;
@@ -136,7 +142,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   }, [jobsKey, file]);
 
   // ---- drafts: the work is kept on the server as it goes, and can be gone on with after a reload or elsewhere ----
-  const snapshot = states ? JSON.stringify({ found, picked, states, skipped, tab, staging, dialect }) : "";
+  const snapshot = states ? JSON.stringify({ found, picked, states, skipped, tab, staging, dialect, names: inUse }) : "";
   useEffect(() => {
     if (!writes || !file || !snapshot) return;
     const timer = setTimeout(() => {
@@ -155,9 +161,13 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     run(async () => {
       const got = await openDraft(d.id);
       const files = await Promise.all(got.files.map((name, n) => draftFile(d.id, n, name)));
-      const kept = JSON.parse(got.state) as { found: Suggestion; picked: Record<string, Structure>; states: TableState[]; skipped: string[]; tab: string; staging: string; dialect?: string };
+      const kept = JSON.parse(got.state) as { found: Suggestion; picked: Record<string, Structure>; states: TableState[]; skipped: string[]; tab: string; staging: string; dialect?: string; names?: Record<string, string> };
       setMoreFiles(files.slice(1));
       setSourceObject(kept.found.source_object);
+      setSourceNames(kept.names ?? {});
+      setInUse(kept.names ?? {});
+      setNamed(kept.names ?? {});
+      setProposed(null);
       setFile(files[0]);
       setMore(files.slice(1));
       setSystem(got.source_system);
@@ -181,6 +191,10 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
 
   // ---- the file ----
   const reset = () => {
+    setSourceNames({});
+    setInUse({});
+    setProposed(null);
+    setNaming("");
     setDraft(null);
     setFound(null);
     setPicked({});
@@ -214,7 +228,65 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (file && system.trim()) request({ what: "Looking for the target tables again", apply: () => void find(file) });
+    if (file && system.trim()) request({ what: "Looking for the target tables again", apply: () => void find(file).then(() => propose(file)) });
+  };
+
+  // ---- each column's name in words: proposed, checked by the reviewer, then used like a column name ----
+  const propose = async (f: File) => {
+    if (more.length) return; // several files: each has a dictionary, which names its columns
+    try {
+      const got = await proposeNames(f);
+      setProposed(got.columns);
+      setNamed({ ...Object.fromEntries(got.columns.map((c) => [c.column, c.name])), ...inUse }); // what the reviewer used stays
+      setNaming(got.job ?? "");
+    } catch (e) {
+      setStatus({ kind: "error", text: `Column names: ${(e as Error).message}` });
+    }
+  };
+  useEffect(() => {
+    if (!naming) return;
+    let stop = false;
+    const ask = async () => {
+      try {
+        const got = await namesJob(naming);
+        if (stop) return;
+        // the model's names fill only what the reviewer has not written
+        setProposed((all) => all && all.map((c) => (!c.by && got.names[c.column] ? { ...c, name: got.names[c.column], by: "model" } : c)));
+        setNamed((now) => ({ ...now, ...Object.fromEntries(Object.entries(got.names).filter(([c, n]) => n && !now[c])) }));
+        if (got.done) {
+          setNaming("");
+          if (got.message) setStatus({ kind: "error", text: `Column names: ${got.message}` });
+        } else timer = setTimeout(ask, 3000);
+      } catch {
+        setNaming("");
+      }
+    };
+    let timer = setTimeout(ask, 3000);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [naming]);
+  const nameKey = (names: Record<string, string>) => JSON.stringify(Object.entries(names).filter(([, n]) => n.trim()).sort());
+  const namesChanged = nameKey(named) !== nameKey(inUse);
+  const useNames = () =>
+    request({
+      what: "Finding the tables again with these names",
+      apply: () => {
+        const next = Object.fromEntries(Object.entries(named).filter(([, n]) => n.trim()));
+        setSourceNames(next);
+        setInUse(next);
+        if (file) void find(file);
+      },
+    });
+  const downloadNames = () => {
+    const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const csv = ["column,name", ...(proposed ?? []).map((c) => `${cell(c.column)},${cell(named[c.column] ?? "")}`)].join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = `${file?.name.replace(/\.csv$/i, "") ?? "source"}_dictionary.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
   };
 
   // ---- the tables, and which rows feed each ----
@@ -490,7 +562,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             value={found.source_object} disabled={busy}
             onChange={(e) => {
               const next = e.target.value;
-              request({ what: "Changing the source object", apply: () => { setSourceObject(next); if (file) void find(file); } });
+              request({ what: "Changing the source object", apply: () => { setSourceObject(next); if (file) void find(file).then(() => propose(file)); } });
             }}
           >
             <option value="">No source dictionary</option>
@@ -506,6 +578,49 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
           Find target tables
         </Button>
       </form>
+
+      {proposed && !found?.files && (
+        <details className="group space-y-2.5" open={namesChanged || !!naming}>
+          <summary className="flex cursor-pointer list-none items-center gap-1.5">
+            <span className="label">Column names</span>
+            <Help label="About column names">
+              What each column holds, in words. A name is compared like a column name when the tables and their columns are suggested,
+              so ADR1-STE named State finds a state column. Names come from the source dictionary, from the glossary, or from the
+              language model reading the column and a few of its values: check them, correct what is wrong, then use them. Download them
+              as a dictionary for an admin to add on the Admin page, and the next file from this source starts with them.
+            </Help>
+            <span className="caption ml-auto">
+              {naming ? "the model is reading…" : `${Object.values(inUse).filter(Boolean).length} in use`}
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 text-neutral-400 transition-transform group-open:rotate-180" aria-hidden />
+          </summary>
+          <ul className="m-0 max-h-72 list-none space-y-1 overflow-y-auto p-0 pr-1">
+            {proposed.map((c) => {
+              const now = named[c.column] ?? "";
+              const by = now !== c.name ? "yours" : c.by;
+              return (
+                <li key={c.column} className="flex items-center gap-1.5">
+                  <span className="ident w-24 shrink-0 truncate text-[0.75rem]" title={c.column}>{c.column}</span>
+                  <input
+                    type="text" className="control-sm min-w-0 flex-1" value={now} maxLength={120} disabled={busy}
+                    placeholder={naming && !c.by ? "…" : "no name"} aria-label={`Name of ${c.column} in words`}
+                    onChange={(e) => setNamed((all) => ({ ...all, [c.column]: e.target.value }))}
+                  />
+                  <span className="caption w-16 shrink-0 text-right" title="Where the name comes from">{by || "—"}</span>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap gap-2">
+            <Button size="xs" variant={namesChanged ? "accent" : "outline"} disabled={busy || !namesChanged || pending !== null} onClick={useNames}>
+              Use these names
+            </Button>
+            <Button size="xs" variant="ghost" icon={<Download className="h-3.5 w-3.5" aria-hidden />} disabled={!proposed.length} onClick={downloadNames}>
+              As a dictionary
+            </Button>
+          </div>
+        </details>
+      )}
 
       {pending && (
         <Alert tone="warning" role="alertdialog">

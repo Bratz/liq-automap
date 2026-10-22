@@ -84,6 +84,13 @@ _DIGITS = re.compile(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])")  # the boundary betwe
 GLUED = 0.8  # of a whole-name abbreviation: below a word-by-word match of the same quality
 
 
+def written_out(column, words):
+    """The column's name in words, its short forms written out by the glossary (dcmnt_prps: "document purpose"),
+    when every word is then one of `words` or a number; None when a word is still unknown (adr1_ste)."""
+    parts = expand(_DIGITS.sub(" ", _name(column))).split()
+    return " ".join(parts) if parts and all(p.isdigit() or p in words for p in parts) else None
+
+
 def header_similarity(a, b):
     """How alike two column names are, 0..1, word by word, after writing out the short forms the
     glossary knows, counting abbreviations and words that sound alike as matches.

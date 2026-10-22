@@ -1,0 +1,37 @@
+# ============================================================================
+# Proposed source names against the model on the VM, run by hand
+# (Actions -> Bench: proposed source names -> Run workflow).
+# The bench's disguised sources (seed 0) are scored as they are and again with the logical names the page proposes
+# for a file with no dictionary: the glossary first, then the language model on the VM for the rest. Prints the
+# figures between NAMES-BEGIN and NAMES-END, with the first names proposed for each table. Nothing on the site
+# changes; the rule builder waits while this runs (one answer at a time). About an hour.
+# ============================================================================
+name: "Bench: proposed source names"
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-oci
+  cancel-in-progress: false
+
+jobs:
+  names:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: SSH into VM and run the bench with proposed names
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          command_timeout: 145m
+          script: |
+            set -e
+            cd ~/liq-automap/deploy/oci
+            sudo docker compose cp ../../bench liq-api:/app/bench
+            sudo docker compose cp ../../samples liq-api:/app/samples
+            echo NAMES-BEGIN
+            sudo docker compose exec -T liq-api python - --fast --names < ../../bench.py 2>/dev/null
+            echo NAMES-END

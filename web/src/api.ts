@@ -126,6 +126,12 @@ export const setSourceObject = (object: string) => {
   sourceObject = object;
 };
 
+// What the reviewer accepted as each column's name in words: sent with every call that sends the file. {} = none.
+let sourceNames: Record<string, string> = {};
+export const setSourceNames = (names: Record<string, string>) => {
+  sourceNames = names;
+};
+
 // The files of the upload after the first: what is looked up from a table's main file. Sent with every call that sends the file.
 let moreFiles: File[] = [];
 export const setMoreFiles = (files: File[]) => {
@@ -137,6 +143,7 @@ function upload(file: File, extra: Record<string, string> = {}) {
   body.append("file", file);
   for (const f of moreFiles) body.append("more", f);
   if (sourceObject) body.append("source_object", sourceObject);
+  if (Object.keys(sourceNames).length) body.append("source_names", JSON.stringify(sourceNames));
   for (const [k, v] of Object.entries(extra)) body.append(k, v);
   return { method: "POST", body } satisfies RequestInit;
 }
@@ -151,6 +158,11 @@ const tables = (jobs: TableJob[]) => JSON.stringify(jobs.map((j) => ({ ...j, ass
 
 /** Which target tables the file seems to feed, and how its rows are routed to each. */
 export const suggestTables = (file: File, sourceSystem: string) => call<Suggestion>("/suggest", upload(file, { source_system: sourceSystem }));
+
+/** Each column's name in words, as proposed: from the source dictionary, the glossary, or (job) the language model. */
+export type ProposedName = { column: string; name: string; by: "dictionary" | "glossary" | "model" | "" };
+export const proposeNames = (file: File) => call<{ columns: ProposedName[]; job: string | null }>("/source-names", upload(file));
+export const namesJob = (id: string) => call<{ names: Record<string, string>; done: boolean; message: string }>(`/source-names/${id}`);
 
 /** The suggested way to fill one table; jobs names every table the file feeds, with its structure. */
 export const getPlan = (file: File, table: string, sourceSystem: string, jobs: TableJob[]) =>

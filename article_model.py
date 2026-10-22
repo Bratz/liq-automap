@@ -154,6 +154,11 @@ class ArticleMapper:
         # A column looked up from another file is named object.column (joins.py): its own name is what says
         # what it is. With the object's name in front it matched less well, and bench.py --joined lost columns.
         mine, best = {_name(col), _name(str(col).split(".", 1)[-1])}, {}
+        # and its logical name, from the source dictionary or as the reviewer accepted it (ADR1-STE: "State"):
+        # compared like a header, since through the field term alone (weight 0.2) it could not place a pair
+        said = ((names.CONTEXT.get() or {}).get("columns") or {}).get(col)
+        if said:
+            mine.add(_name(said))
         for known_name, target in self.known:
             best[target] = max(best.get(target, 0.0), *(header_similarity(name, known_name) for name in mine))
         return np.array([best.get(t, 0.0) for t in self.name_model.classes])

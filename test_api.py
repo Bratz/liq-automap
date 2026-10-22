@@ -1543,3 +1543,30 @@ def test_an_admin_says_which_tables_take_repeating_groups_where_the_data_cannot(
     finally:
         client.put("/api/v1/targets/collateral/repeats", json={"several": None}, headers=auth)
     assert row()["repeats"]["set"] is None and group()
+
+
+def test_source_names_proposed_then_used_as_the_reviewer_accepted_them(monkeypatch):
+    # a legacy file: no dictionary, short forms the glossary does not know, two numbered sets
+    src = LOAN[["loan_id", "currency"]].head(30).set_axis(["LN-REF", "CCY"], axis=1).assign(
+        **{"DOC1-TYP": "A", "DOC2-TYP": "B", "amount": "1"})
+    got = client.post("/api/v1/source-names", files=_csv(src)).json()
+    by = {c["column"]: (c["name"], c["by"]) for c in got["columns"]}
+    assert by["amount"] == ("Amount", "glossary") and by["DOC1-TYP"] == ("", "") and got["job"] is None   # no model set up here
+    # with a model: only the columns the glossary could not write out are asked, without their set numbers in the question
+    asked = []
+    monkeypatch.setattr(main.describe, "LLM_URL", "http://stand-in")
+    monkeypatch.setattr(main.describe, "source_names", lambda rows, columns, source="": asked.extend(columns) or {c: "Loan Reference" if c == "LN-REF" else "" for c in columns})
+    job = client.post("/api/v1/source-names", files=_csv(src)).json()["job"]
+    for _ in range(50):
+        state = client.get(f"/api/v1/source-names/{job}").json()
+        if state["done"]:
+            break
+        __import__("time").sleep(0.1)
+    assert state["names"]["LN-REF"] == "Loan Reference" and "amount" not in asked and "LN-REF" in asked
+    assert client.get("/api/v1/source-names/nope").status_code == 404
+    # the name the reviewer accepted is compared like a header: LN-REF now names loan_id
+    plan = lambda names: {a["target"]: a for a in client.post("/api/v1/plan", files=_csv(src), data={
+        "table": "loan", "source_system": "NAMES", "source_names": json.dumps(names)}).json()["assignments"]}
+    before, after = plan({}), plan({"LN-REF": "Loan Id"})
+    assert after["loan.loan_id"]["sources"] == ["LN-REF"] and after["loan.loan_id"]["confidence"] > before.get("loan.loan_id", {"confidence": 0})["confidence"]
+    assert client.post("/api/v1/plan", files=_csv(src), data={"table": "loan", "source_system": "NAMES", "source_names": "[1]"}).status_code == 422
