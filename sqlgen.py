@@ -24,6 +24,7 @@ _MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT",
 _DATE_PARTS = {
     "YYYY-MM-DD": (1, 6, 9), "DD/MM/YYYY": (7, 4, 1), "DD-MM-YYYY": (7, 4, 1), "DD.MM.YYYY": (7, 4, 1), "MM/DD/YYYY": (7, 1, 4),
     "YYYY/MM/DD": (1, 6, 9), "YYYYMMDD": (1, 5, 7), "DD-Mon-YYYY": (8, 4, 1), "DD Mon YYYY": (8, 4, 1), "YYYY-MM-DD HH:MM:SS.f": (1, 6, 9),
+    "YYMMDD": (1, 3, 5),  # a two-digit year: the century is put on as rules.PIVOT says
 }
 
 
@@ -218,6 +219,10 @@ def _one(rule, params, cols, names):
             mm = f"CASE UPPER({_sub(x, month, 3)}) {whens} END"
         notes.append(f"Date read as {fmt} by character position: assumes two-digit days and months.")
         part = {"YYYY": _sub(x, year, 4), "MM": mm, "DD": _sub(x, day, 2)}
+        if fmt == "YYMMDD":
+            yy = _sub(x, year, 2)
+            part["YYYY"] = f"CASE WHEN {yy} < {lit(f'{rules.PIVOT:02d}')} THEN '20' ELSE '19' END || {yy}"
+            notes.append(f"A two-digit year below {rules.PIVOT} is read as 20xx, from {rules.PIVOT} as 19xx.")
         to = to.replace("HH:MM:SS.f", "00:00:00.0")  # a date: the time is midnight
         written = " || ".join(part.get(piece, lit(piece)) for piece in re.split("(YYYY|MM|DD)", to) if piece)  # e.g. YYYYMMDD, DD/MM/YYYY
         return f"CASE WHEN {_blank(x)} THEN '' ELSE {written} END", notes

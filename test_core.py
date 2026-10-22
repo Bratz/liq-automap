@@ -450,3 +450,20 @@ def test_a_specification_says_what_is_mandatory_not_mapped_derived_or_defaulted(
     assert [rows[c]["mandatory"] for c in rows] == ["Y", "", "", "", ""]                      # O and CM are not mandatory
     assert (rows["OLD_ACNT_NO"]["status"], rows["DOC_TXN_NUM"]["status"], rows["REMARKS"]["status"]) == ("na", "derived", "")
     assert rows["DOC_STAT"]["default"] == "7" and rows["LIMIT_TYPE"]["default"] == ""
+
+
+def test_which_tables_hold_several_rows_per_parent_is_learned_from_the_target_data():
+    import article_model, structure
+    D = lambda **cols: pd.DataFrame(cols, dtype=str)
+    basic = D(ROW_ID=["1", "2", "3"], OLD_BP_NUM=["A", "B", "C"], NAME=["x", "y", "z"])
+    address = D(ROW_ID=["1", "2", "3", "4"], OLD_BP_NUM=["A", "A", "B", "C"], CITY=["p", "q", "r", "s"])
+    assert article_model.repeats({"basic": basic, "address": address}) == {"basic": False, "address": True}
+    flat = D(ROW_ID=["1", "2", "3"], OLD_BP_NUM=["A", "B", "C"], CITY=["p", "q", "r"])         # one row each everywhere: the data says nothing
+    assert article_model.repeats({"basic": basic, "address": flat, "empty": D(CITY=[])}) == {"basic": None, "address": None, "empty": None}
+    # a table its data shows as one row per parent takes no repeating group, whatever its names match
+    src = D(CUST=["A"], ADR1_CITY=["p"], ADR1_LINE=["l"], ADR2_CITY=["q"], ADR2_LINE=["m"])
+    tables = {"basic": D(ROW_ID=["1", "2"], OLD_BP_NUM=["A", "B"], ADR_CITY=["p", "q"], ADR_LINE=["l", "m"]),
+              "address": D(ROW_ID=["1", "2", "3"], OLD_BP_NUM=["A", "A", "B"], CITY=["p", "q", "r"], ADR_LINE=["l", "m", "n"])}
+    mappers = article_model.fit_tables(tables, {f"{t}.{c}": "VARCHAR(20)" for t, df in tables.items() for c in df.columns})
+    groups = {e["table"]: e["group"] for e in structure.suggest(mappers, src)}
+    assert groups["basic"] is None and groups["address"] == {"members": [["ADR1_CITY", "ADR1_LINE"], ["ADR2_CITY", "ADR2_LINE"]]}

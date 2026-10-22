@@ -81,7 +81,7 @@ def _measure(series, target_profile):
     """A column as numbers that can be compared row by row: dates as the target writes them, or
     plain numbers; None for anything else."""
     if (target_profile or {}).get("date", 0) >= 0.9:
-        return pd.to_datetime(series.astype(str).str.strip(), format=rules.DATE_FORMATS[target_profile["date_format"]], errors="coerce")
+        return rules.read_dates(series, target_profile["date_format"])
     if (target_profile or {}).get("numeric", 0) >= 0.9:
         return pd.to_numeric(series, errors="coerce")
     return None

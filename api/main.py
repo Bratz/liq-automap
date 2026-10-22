@@ -570,7 +570,7 @@ def _suggest_joined(file, source_object, others, system):
     known = _sources or {}
     _, _, frames = _frames(file, source_object, others)
     per = {o: {t["table"]: t for t in structure.suggest(get_mappers(), f, db.approved_structures(system),
-                                                         names.table_terms(known[o]["name"], {t: getattr(m, "table_name", "") for t, m in get_mappers().items()}))}
+                                                         names.table_terms(known[o]["name"], {t: getattr(m, "table_name", "") for t, m in get_mappers().items()}), _repeats_set())}
            for o, f in frames.items()}
     tables = []
     for table in get_mappers():
@@ -596,7 +596,7 @@ def suggest(file: UploadFile, source_system: str = Form(...), source_object: str
         return _suggest_joined(file, source_object, others, system)
     src, _ = _read_csv(file)
     chosen, _ = _source(src, source_object)
-    found = structure.suggest(get_mappers(), src, db.approved_structures(system), names.CONTEXT.get()["tables"])
+    found = structure.suggest(get_mappers(), src, db.approved_structures(system), names.CONTEXT.get()["tables"], _repeats_set())
     routing = [t["filter"]["column"] for t in found if t["filter"]]  # always offered, so the page can show what is suggested
     return {"tables": found, "columns": list(src.columns), "rows": int(len(src)),
             "not_migrated": _not_migrated(db.load_log(), system, src.columns),  # approved for this system: left out of every plan
@@ -1494,8 +1494,10 @@ def _targets():
     trained, mine = get_mappers(), db.targets()
     listed = [{"table": t, "origin": _origin(t), "columns": len(m.targets), "mappings": int(saved.get(t, 0)), "waiting": ""} for t, m in trained.items()]
     listed += [{"table": t, "origin": "uploaded", "columns": len(pd.read_csv(io.StringIO(f["dictionary"]))), "mappings": 0, "waiting": "added"} for t, f in mine.items() if t not in trained]
+    told = _repeats_set()
     for row in listed:
         row["data"] = _has_data(mine[row["table"]]) if row["table"] in mine else True  # an uploaded table may have its names only
+        row["repeats"] = {"learned": getattr(trained.get(row["table"]), "repeats", None), "set": told.get(row["table"])}
     for row in listed:
         if row["origin"] == "uploaded" and row["table"] not in mine:
             row["waiting"] = "removed"
@@ -1786,6 +1788,24 @@ def upload_target_zip(file: list[UploadFile], roles: str = Form(...), tables: st
         if "keep" in f:
             db.set_target(f["table"], f["keep"])
     return {**_targets(), "added": [f["table"] for f in files if "keep" in f], "left_out": [{"file": f["file"], "problem": f["problem"]} for f in files if "keep" not in f]}
+
+
+REPEATS = {"yes": True, "no": False}
+
+
+def _repeats_set():
+    """{table: True / False}: whether a table holds several rows per parent (one per address of a customer), as an
+    admin set it where the target data says otherwise; the tables not set go by what training learned."""
+    return {t: REPEATS[db.setting(f"repeats:{t}")] for t in get_mappers() if db.setting(f"repeats:{t}") in REPEATS}
+
+
+@app.put("/api/v1/targets/{table}/repeats", dependencies=[Depends(require_admin)])
+def set_repeats(table: str, several: bool | None = Body(None, embed=True)):
+    """Whether a table takes repeating groups of a source row (several rows per parent), in place of what its
+    data showed at training; None goes back to that. Used from the next suggestion: no retrain."""
+    get_mapper(table)
+    db.set_setting(f"repeats:{table}", "" if several is None else "yes" if several else "no")
+    return _targets()
 
 
 @app.delete("/api/v1/targets/{table}", dependencies=[Depends(require_admin)])

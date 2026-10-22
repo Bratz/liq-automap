@@ -2,7 +2,7 @@ import { Download, Loader2, LogOut, RefreshCw, Trash2, Upload } from "lucide-rea
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getFamilies, getWaiting, getValueModel, setValueModel, getRuleExamples, getTargets, proposeFamilies, getProposed, setFamilies, keepDictionary,
-  readDictionary, readTargetZip, uploadTargetZip, readTargetData, uploadTargetData, setDemoTables, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
+  readDictionary, readTargetZip, uploadTargetZip, readTargetData, uploadTargetData, setDemoTables, setRepeats, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
 import type { DataRead, Progress, ServiceStatus, ValueModels, ZipRead } from "./api";
@@ -368,11 +368,12 @@ const TARGET_ROLE_LABEL: [string, string][] = [
 ];
 const ZIP_ROLE_LABEL: [string, string][] = [...TARGET_ROLE_LABEL, ["long", "Long description"], ["allowed", "Values it may take"]];
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");
-function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData, onDelete, onDemo }: {
+function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData, onDelete, onDemo, onRepeats }: {
   onReadZip: (files: File[], roles?: Record<string, string>) => Promise<ZipRead>; onAddZip: (files: File[], roles: Record<string, string>, tables: string[]) => Promise<boolean>;
   onReadData: (files: File[]) => Promise<DataRead>; onAddData: (files: File[], pairs: Record<string, string>) => Promise<boolean>;
   found: Targets; busy: boolean;
   onDelete: (table: string) => void; onDemo: (on: boolean) => void; onRetrain: () => void;
+  onRepeats: (table: string, several: boolean | null) => void;
 }) {
   const [several, setSeveral] = useState(false);
   const [zip, setZip] = useState<File[] | null>(null);
@@ -661,7 +662,16 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
       )}
       <div className="overflow-x-auto">
         <table className="data">
-          <thead><tr><th scope="col">Target table</th><th scope="col">Columns</th><th scope="col">Saved mappings</th><th scope="col">Origin</th><th scope="col" /></tr></thead>
+          <thead><tr><th scope="col">Target table</th><th scope="col">Columns</th><th scope="col">Saved mappings</th><th scope="col">Origin</th>
+            <th scope="col">
+              Repeating groups{" "}
+              <Help label="About repeating groups">
+                A source row can hold the same thing several times (ADR1-CITY, ADR2-CITY). Each set becomes a row of its own, but only in a
+                table that holds several rows per parent, such as addresses per customer. Training learns this from each table's data, from a
+                column the tables share (OLD_BP_NUM). Where the data has one row per parent only because it is a sample, choose here.
+              </Help>
+            </th>
+            <th scope="col" /></tr></thead>
           <tbody>
             {found.tables.map((t) => (
               <tr key={t.table}>
@@ -672,6 +682,15 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
                   <Badge tone={t.origin === "uploaded" ? "info" : "neutral"}>{ORIGIN[t.origin]}</Badge>{" "}
                   {t.waiting && <Badge tone="warning">{t.waiting === "added" ? "Offered after retraining" : "Gone after retraining"}</Badge>}{" "}
                   {!t.data && <Badge tone="neutral">Names only, no data yet</Badge>}
+                </td>
+                <td>
+                  <select className="control-sm w-auto" aria-label={`Repeating groups for ${t.table}`} disabled={busy}
+                          value={t.repeats.set === null ? "" : t.repeats.set ? "yes" : "no"}
+                          onChange={(e) => onRepeats(t.table, e.target.value === "" ? null : e.target.value === "yes")}>
+                    <option value="">{t.repeats.learned === null ? "Data cannot tell: by names" : t.repeats.learned ? "Data: takes them" : "Data: takes none"}</option>
+                    <option value="yes">Takes them</option>
+                    <option value="no">Takes none</option>
+                  </select>
                 </td>
                 <td className="text-right">
                   {t.origin === "uploaded" && t.waiting !== "removed" && (
@@ -1787,6 +1806,12 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
             void act(async () => {
               setTargets(await setDemoTables(token, on));
               return `The demo tables are ${on ? "on" : "off"} from the next training.`;
+            })
+          }
+          onRepeats={(table, several) =>
+            void act(async () => {
+              setTargets(await setRepeats(token, table, several));
+              return `${table} ${several === null ? "goes by what its data shows" : several ? "takes repeating groups" : "takes no repeating group"}, from the next suggestion.`;
             })
           }
           onRetrain={train}

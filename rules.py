@@ -23,7 +23,9 @@ DATE_FORMATS = {  # name shown to the reviewer -> strptime format. A date rule r
     "YYYY-MM-DD": "%Y-%m-%d", "DD/MM/YYYY": "%d/%m/%Y", "MM/DD/YYYY": "%m/%d/%Y", "DD-MM-YYYY": "%d-%m-%Y",
     "DD.MM.YYYY": "%d.%m.%Y", "YYYY/MM/DD": "%Y/%m/%d", "YYYYMMDD": "%Y%m%d", "DD-Mon-YYYY": "%d-%b-%Y",
     "DD Mon YYYY": "%d %b %Y", "YYYY-MM-DD HH:MM:SS.f": "%Y-%m-%d %H:%M:%S.%f",  # 2011-02-22 00:00:00.0, as database extracts write a date
+    "YYMMDD": "%y%m%d",  # a two-digit year, as old files write it: below PIVOT it is 20xx, from it 19xx
 }
+PIVOT = 50  # 060317 = 2006-03-17, 950822 = 1995-08-22
 DATE_WRITE = {"YYYY-MM-DD HH:MM:SS.f": "%Y-%m-%d %H:%M:%S.0"}  # a date written in that form: the time is always midnight
 NUMBER_STYLES = {  # name -> (thousands separator, decimal separator). The target style is plain: 1234.56
     "1,234.56": (",", "."), "1.234,56": (".", ","), "1 234,56": (" ", ","), "1234,56": ("", ","),
@@ -63,6 +65,10 @@ def _words(s):
 
 
 def _parse_date(value, fmt, to="%Y-%m-%d"):
+    if fmt == "%y%m%d":  # strptime's own pivot is 69: the century is put on here, and only six digits are such a date
+        if not re.fullmatch(r"\d{6}", value):
+            return None
+        value, fmt = ("20" if int(value[:2]) < PIVOT else "19") + value, "%Y%m%d"
     try:
         return datetime.strptime(value, fmt).strftime(to)
     except ValueError:
@@ -161,7 +167,7 @@ def _when(cols, params):
                 limit = datetime.strptime(than, "%Y-%m-%d")
             except ValueError:
                 raise ValueError("the value to compare with must be a number, or a date written YYYY-MM-DD") from None
-            read = pd.to_datetime(s, format=DATE_FORMATS.get(params.get("format"), "%Y-%m-%d"), errors="coerce")
+            read = read_dates(s, params.get("format"))
         misfit = ~blank & read.isna()                      # not a number, not a date: neither above nor below
         hit = (read > limit) if test == "gt" else (read < limit)
     elif test == "same_as":
@@ -244,6 +250,15 @@ def _one(rule, columns, params=None, index=None):
     raise AssertionError(rule)
 
 
+def read_dates(s, name, default="YYYY-MM-DD"):
+    """The column as pandas dates read in the named format; NaT where a value is not such a date."""
+    fmt = DATE_FORMATS.get(name, DATE_FORMATS[default])
+    s = s.astype(str).str.strip()
+    if fmt == "%y%m%d":
+        return pd.to_datetime(s.map(lambda v: _parse_date(v, fmt)), format="%Y-%m-%d", errors="coerce")
+    return pd.to_datetime(s, format=fmt, errors="coerce")
+
+
 def detect_date_format(values):
     """(format name, share of values it parses, other formats that parse as many) for the format
     that reads the most non-blank values, or None if none reads 90%."""
@@ -307,6 +322,9 @@ def demo():
     assert detect_date_format(["31/12/2024", "15/02/2023"])[:2] == ("DD/MM/YYYY", 1.0)
     assert detect_date_format(["01/02/2023", "03/04/2024"])[2] == ["MM/DD/YYYY"]                   # day and month cannot be told apart
     assert detect_date_format(["hello", "world"]) is None
+    assert detect_date_format(["060317", "950822", "880402"])[:2] == ("YYMMDD", 1.0)                # two-digit years, pivot 50
+    out, misfit = apply("date", [S("060317", "950822", "491231", "500101", "19950822")], {"format": "YYMMDD"})
+    assert out.tolist() == ["2006-03-17", "1995-08-22", "2049-12-31", "1950-01-01", "19950822"] and misfit.tolist() == [False] * 4 + [True]
     assert detect_number_style(["1,234.56", "12.50"]) == "1,234.56" and detect_number_style(["1.234,56"]) == "1.234,56"
     assert detect_number_style(["1234.56"]) is None and detect_number_style(["abc"]) is None
     assert detect_delimiter(["a, b, c", "d, e, f"]) == (",", 3) and detect_delimiter(["one two"]) is None

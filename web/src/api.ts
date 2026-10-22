@@ -292,7 +292,8 @@ export type Changes = {
 export const getChanges = (token: string) => call<Changes>("/changes", { headers: auth(token) });
 
 // Target tables: those the model is trained on, where each comes from, and the ones an admin adds
-export type Targets = { demo: boolean; zip: { files: number; mb: number }; tables: { table: string; origin: "demo" | "repository" | "uploaded"; columns: number; mappings: number; waiting: "" | "added" | "removed"; data: boolean }[] };
+export type Targets = { demo: boolean; zip: { files: number; mb: number }; tables: { table: string; origin: "demo" | "repository" | "uploaded"; columns: number; mappings: number; waiting: "" | "added" | "removed"; data: boolean;
+  repeats: { learned: boolean | null; set: boolean | null } }[] }; // several rows per parent: what the data showed, and what an admin set
 export const getTargets = (token: string) => call<Targets>("/targets", { headers: auth(token) });
 // Several target tables in one zip: one workbook per table, named after it, with a dictionary sheet and a data sheet.
 export type ZipFile = {
@@ -326,6 +327,8 @@ export const uploadTargetData = (token: string, files: File[], pairs: Record<str
 };
 export const deleteTarget = (token: string, table: string) => call<Targets>(`/targets/${encodeURIComponent(table)}`, { method: "DELETE", headers: auth(token) });
 export const setDemoTables = (token: string, on: boolean) => call<Targets>("/targets/demo", json("PUT", { on }, token));
+export const setRepeats = (token: string, table: string, several: boolean | null) =>
+  call<Targets>(`/targets/${encodeURIComponent(table)}/repeats`, json("PUT", { several }, token));
 
 // Source dictionaries: what each source object's columns are, and which column refers to which of another object
 // One column of a dictionary, in the form every dictionary is kept in. key and mandatory: "Y" or "".

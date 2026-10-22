@@ -216,7 +216,30 @@ class ArticleMapper:
 
 def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None, spec=None):
     """{table: ArticleMapper trained on that table alone}."""
-    return {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical, table_names, families, spec) for t, df in tables.items()}
+    out = {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical, table_names, families, spec) for t, df in tables.items()}
+    for t, several in repeats(tables).items():
+        out[t].repeats = several
+    return out
+
+
+def repeats(tables):
+    """{table: True when its data holds several rows per parent, False when one, None when the data cannot say}:
+    which tables a repeating group of a source row (addresses 1 and 2) may feed.
+    A parent is a column in the data of several tables that is filled and distinct on every row of one of them
+    (OLD_BP_NUM, one per business partner in the basic table). When no table holds several rows per parent the
+    data says nothing (synthetic rows often have one each), and every table is None."""
+    where = {}
+    for t, df in tables.items():
+        for c in df.columns:
+            v = _clean(df[c])
+            if len(v):
+                where.setdefault(c.upper(), {})[t] = (v, len(df))
+    parents = [ts for ts in where.values() if len(ts) >= 2 and any(len(v) == rows >= 2 and v.nunique() == rows for v, rows in ts.values())]
+    out = dict.fromkeys(tables)
+    for ts in parents:
+        for t, (v, _) in ts.items():
+            out[t] = bool(out[t]) or v.nunique() < len(v)
+    return out if any(out.values()) else dict.fromkeys(tables)
 
 
 def save_tables(mappers, path):

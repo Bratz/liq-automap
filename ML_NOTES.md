@@ -1720,3 +1720,33 @@ nothing could be added. What was wrong, and what was done:
   groups, thresholds, mappings, notes, drafts; never the stored rows), once, and drops the saved model
   of the old name so it is trained again. The bench's truth, renames and families follow; figures for
   the table in this file before today are under its old name.
+
+### A source that knows nothing of the target: groups and two-digit years (2026-10-22)
+
+`samples/vsam/CUSTMAST.csv`: 12 customers of a legacy customer master, 48 COBOL-style fields, two
+address sets (ADR1-*, ADR2-*) and two identification sets (ID1-*, ID2-*), CCYYMMDD and YYMMDD dates, no
+source dictionary. On the live site it found BP_BASIC, BP_ADDRESS, BP_IDENTFN and BP_CONTACT by column
+names, and showed three faults of the structure step and one of the dates:
+
+- **Sets merged.** The "rest of the set" step joined every numbered template whose first word was among
+  those matched, across sets: one group of addresses and IDs together, given to BASIC (21 rows for 12
+  customers) and ADDRESS. Now numbered templates form one set by their first word (adr, id, coll); a set
+  may feed a table when two of its templates name different columns of it, and a table takes the set
+  naming most of its columns.
+- **ADR1-LN1 skipped.** A name with two numbers was never numbered. It is now numbered by the number its
+  single-numbered siblings use (ADR1-TYP), else by its first.
+- **No sense of which tables repeat.** Learned at training now (`article_model.repeats`): a parent is a
+  column in several tables' data, filled and distinct on every row of one of them (OLD_BP_NUM); a table
+  repeats when that column repeats in it. If no table repeats, the data says nothing (None for all) and
+  names decide. A table its data shows as one row per parent takes no group. An admin can set it per
+  table (Admin > Target tables > Repeating groups), used from the next suggestion without a retrain.
+  On the live tables: BP_DOCUMNT repeats (1,000 rows, 247 partners); BASIC, CONTACT and IDENTFN have one
+  row per OLD_BP_NUM in their synthetic CSVs, so IDENTFN is refused the ID set until the admin says
+  "Takes them" or its data has several IDs per customer.
+- **YYMMDD.** Added to the date formats, pivot 50 (00-49 = 20xx), in the rule and in the SQL. CIF-OPN-DT
+  (060317, 950822) now fills OPENG_DT.
+- Result, locally on a copy of the live set-up: BASIC 12 rows with no group, ADDRESS 17 rows with lines
+  1 and 2, IDENTFN 12 rows (the learned refusal above). Not changed: OLD_BP_NUM still rests on value votes
+  that tie (CIF-NO, LAND-NO, ID1-NO are all digit strings), and short legacy names give header-only
+  pairs that are wrong (TTL to VALID_TILL). The bench does not go through the structure step: no figures
+  move.

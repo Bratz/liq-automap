@@ -181,8 +181,7 @@ def misfits(values, datatype, date_format=planner.ISO):
             if long.any():
                 bad, why = bad | long, why + f", or more than {room} digits before the decimal point" if bad.any() else f"more than {room} digits before the decimal point"
     elif kind == "date":
-        fmt = rules.DATE_FORMATS.get(date_format, rules.DATE_FORMATS[planner.ISO])
-        bad, why = pd.to_datetime(v, format=fmt, errors="coerce").isna(), f"not a date written {date_format}"
+        bad, why = rules.read_dates(v, date_format, planner.ISO).isna(), f"not a date written {date_format}"
     elif kind == "timestamp":
         bad, why = pd.to_datetime(v, errors="coerce", format="mixed").isna(), "not a date and time"
     return bad & (v != ""), why
@@ -205,12 +204,16 @@ def conform(mapper, out):
 
 def numbered(columns):
     """Columns that differ only in a number: [{"template": "collateral # type", "columns": {1: name, 2: name}}],
-    for templates with at least two numbers. Candidates for a repeating group (or for a join)."""
+    for templates with at least two numbers. Candidates for a repeating group (or for a join).
+    A name with several numbers (ADR1-LN1) is numbered by the one its siblings with a single number are
+    numbered by (ADR1-TYP: the address, so "adr # ln 1"), else by its first."""
+    named = {c: (_name(c), list(re.finditer(r"\d+", _name(c)))) for c in columns}
+    single = {n[:runs[0].start()].strip() for n, runs in named.values() if len(runs) == 1}
     found = {}
-    for c in columns:
-        runs = re.findall(r"\d+", _name(c))
-        if len(runs) == 1:
-            found.setdefault(re.sub(r"\s+", " ", re.sub(r"\d+", " # ", _name(c))).strip(), {})[int(runs[0])] = c
+    for c, (n, runs) in named.items():
+        if runs:
+            pick = next((r for r in runs if n[:r.start()].strip() in single), runs[0])
+            found.setdefault(re.sub(r"\s+", " ", f"{n[:pick.start()]} # {n[pick.end():]}").strip(), {})[int(pick.group())] = c
     return [{"template": t, "columns": dict(sorted(cols.items()))} for t, cols in found.items() if len(cols) >= 2]
 
 
@@ -239,7 +242,38 @@ def filter_values(src, keep=()):
     return out
 
 
-def suggest(mappers, src, approved=(), table_terms=None):
+def _groups(mappers, columns, sim, templates, repeats=None):
+    """{table: {"members": [[columns]]}}: the repeating groups of a row and the table each feeds.
+    Numbered templates form one set by their first word (adr # typ, adr # ln1: the addresses; id # typ: the
+    identifiers; coll id #, coll value #: the collateral). A set may feed a table when at least two of its templates name
+    different columns of it and they share at least two numbers (identifiers may feed both an identification
+    and a document table); a table takes the one set that names most of its columns. A table whose target data
+    holds one row per parent (repeats False, learned at training) takes none.
+    repeats: {table: True / False} an admin set, in place of what was learned."""
+    sets = {}
+    for tpl in templates:
+        lead = tpl["template"].split()[0]
+        if lead != "#":
+            sets.setdefault(lead, []).append(tpl)
+    offers = []
+    for lead, tpls in sets.items():
+        for t, m in mappers.items():
+            if (repeats or {}).get(t, getattr(m, "repeats", None)) is False:
+                continue
+            fit = [(sim[t][columns.index(next(iter(tpl["columns"].values())))], tpl) for tpl in tpls]
+            fit = [(s, tpl) for s, tpl in fit if s.size and s.max() >= MATCHED]
+            numbers = set.intersection(*[set(tpl["columns"]) for _, tpl in fit]) if fit else set()
+            if len({int(s.argmax()) for s, _ in fit}) >= 2 and len(numbers) >= 2:
+                # the rest of the set comes too, whatever its names match (adr # ln 1 beside adr # city)
+                members = [[tpl["columns"][n] for tpl in tpls if numbers <= set(tpl["columns"])] for n in sorted(numbers)]
+                offers.append(((len({int(s.argmax()) for s, _ in fit}), sum(s.max() for s, _ in fit)), t, members))
+    out = {}
+    for _, t, members in sorted(offers, key=lambda o: o[0], reverse=True):
+        out.setdefault(t, {"members": members})
+    return out
+
+
+def suggest(mappers, src, approved=(), table_terms=None, repeats=None):
     """What the file seems to feed. One entry per table, most likely first:
     {"table", "suggested", "basis", "matched", "own": [source columns], "filter", "group"}.
     approved: [{"table", "filter", "group"}] already approved for this source system, used as they are
@@ -251,7 +285,8 @@ def suggest(mappers, src, approved=(), table_terms=None):
         mandatory column of the table is matched. The key need not be among them: it is often named
         differently (loan_ref), and the plan or the reviewer finds it;
       - or one such column, when the table's logical name is the closest of all to the source object's
-        (table_terms: {table: how alike the two logical names are}, from names.table_terms)."""
+        (table_terms: {table: how alike the two logical names are}, from names.table_terms).
+    repeats: {table: True / False} an admin set: whether the table holds several rows per parent (see _groups)."""
     columns = list(src.columns)
     sim = similarity(mappers, columns)
     best = {t: s.max(axis=1) if s.size else np.zeros(len(columns)) for t, s in sim.items()}
@@ -270,6 +305,7 @@ def suggest(mappers, src, approved=(), table_terms=None):
         if len(named) >= 2 and sum(map(len, named.values())) * 2 >= len(values) and len(named) > len(routes.get("named", {})):
             routes = {"column": column, "named": named}
 
+    groups = _groups(mappers, columns, sim, templates, repeats)
     out = []
     for t, m in mappers.items():
         classes = list(m.name_model.classes)
@@ -286,21 +322,7 @@ def suggest(mappers, src, approved=(), table_terms=None):
                  "matched": int(hit.sum()), "own": own, "filter": None, "group": None}
         if t in routes.get("named", {}):
             entry.update(suggested=True, basis="record type", filter={"column": routes["column"], "values": routes["named"][t]})
-        # repeating group: at least two numbered templates that name different columns of this table,
-        # and name them better here than in any other table
-        mine = []
-        for tpl in templates:
-            first = columns.index(next(iter(tpl["columns"].values())))
-            if best[t][first] >= MATCHED and best[t][first] >= max(b[first] for b in best.values()):
-                mine.append((classes[int(sim[t][first].argmax())], tpl))
-        numbers = set.intersection(*[set(tpl["columns"]) for _, tpl in mine]) if mine else set()
-        if len({target for target, _ in mine}) >= 2 and len(numbers) >= 2:
-            # the rest of the set: numbered columns that start with the same word (coll_value_1 beside coll_id_1),
-            # whatever their name matches, as long as they carry the same numbers
-            lead = {tpl["template"].split()[0] for _, tpl in mine} - {"#"}
-            chosen = [tpl for tpl in templates if any(tpl is m for _, m in mine)
-                      or (tpl["template"].split()[0] in lead and numbers <= set(tpl["columns"]))]
-            entry["group"] = {"members": [[tpl["columns"][n] for tpl in chosen] for n in sorted(numbers)]}
+        entry["group"] = groups.get(t)
         out.append(entry)
 
     for a in approved:  # what an admin approved for this source system wins, where the file still fits it
@@ -408,6 +430,9 @@ def demo():
             pass
     found = numbered(["c1_type", "c2_type", "c1_val", "c2_val", "tier1_capital", "addr_line_1", "addr_line_2", "name"])
     assert [t["template"] for t in found] == ["c # type", "c # val", "addr line #"] and found[0]["columns"] == {1: "c1_type", 2: "c2_type"}
+    found = numbered(["ADR1-TYP", "ADR1-LN1", "ADR1-LN2", "ADR2-TYP", "ADR2-LN1", "ADR2-LN2"])                # the address is the set, not the line
+    assert [(t["template"], t["columns"]) for t in found] == [("adr # typ", {1: "ADR1-TYP", 2: "ADR2-TYP"}), ("adr # ln1", {1: "ADR1-LN1", 2: "ADR2-LN1"}),
+                                                              ("adr # ln2", {1: "ADR1-LN2", 2: "ADR2-LN2"})]
     many = pd.concat([src] * 2, ignore_index=True)                                     # eight rows
     routes = filter_values(many)
     assert routes == {"rec": ["A", "B"]}              # id has a blank; name has three values in eight rows: an attribute, not a router

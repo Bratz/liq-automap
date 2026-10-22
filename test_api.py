@@ -1527,3 +1527,18 @@ def test_several_files_chosen_at_once_are_one_upload(monkeypatch):
     finally:
         for table in ("ACCOUNT_MASTER", "BRANCH_REF"):
             client.delete(f"/api/v1/targets/{table}", headers=auth)
+
+
+def test_an_admin_says_which_tables_take_repeating_groups_where_the_data_cannot(monkeypatch):
+    auth = _admin(monkeypatch)
+    row = lambda: next(t for t in client.get("/api/v1/targets", headers=auth).json()["tables"] if t["table"] == "collateral")
+    assert row()["repeats"]["set"] is None
+    src = pd.DataFrame({"loan_id": ["L1"], "coll_id_1": ["C1"], "coll_type_1": ["RE"], "coll_id_2": ["C2"], "coll_type_2": ["CASH"]})
+    group = lambda: next(t for t in client.post("/api/v1/suggest", files=_csv(src), data={"source_system": "S"}).json()["tables"] if t["table"] == "collateral")["group"]
+    assert group()
+    try:
+        assert client.put("/api/v1/targets/collateral/repeats", json={"several": False}, headers=auth).status_code == 200
+        assert row()["repeats"]["set"] is False and group() is None                      # no retrain: from the next suggestion
+    finally:
+        client.put("/api/v1/targets/collateral/repeats", json={"several": None}, headers=auth)
+    assert row()["repeats"]["set"] is None and group()

@@ -18,7 +18,9 @@ their earlier name, `liq-automap`.
 
 - **One file, several tables.** The tables a file fills are suggested from its column names and
   confirmed. Each table takes every row, the rows a record-type column selects, or one row per set of a
-  repeating group of columns, and holds one row per key.
+  repeating group of columns (ADR1-CITY, ADR2-CITY; ADR1-LN1 too), and holds one row per key. Which
+  tables may take a repeating group is learned from their data (several rows per OLD_BP_NUM, say), and an
+  admin can say otherwise per table.
 - **Several files as one source.** Files are joined only where the source dictionaries say how one
   points at another; files with no such link are refused.
 - **A rule per target column.** Copy, tidy (trim, case, padding), split, join, date and number formats,
