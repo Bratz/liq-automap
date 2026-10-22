@@ -117,7 +117,7 @@ dictionary has not arrived, so its long description is kept and not used.
 | `glossary.csv`, `glossary.py` | Short forms and what they stand for, written out before names are compared; an admin's edits live in the database |
 | `db.py` | What is kept: mappings, code values, table choices, uploads, drafts, dictionaries, settings; `DATABASE_URL` from `.env` |
 | `demo_schema.py` | The built-in demo target: an invented loan-servicing schema (11 tables, 130 columns) with seeded synthetic data |
-| `targets/` | Further targets, one folder each. `ids_gbp_bp_documnt/` is a BaNCS document table built from its interface specification, with synthetic rows |
+| `targets/` | Further targets, one folder each. `bp_documnt/` is a BaNCS document table built from its interface specification, with synthetic rows |
 | `dictionaries/` | Source dictionaries: what a source object says of its own columns |
 | `samples/` | Source files to try: wide rows, record types, a repeating group, the System A file for the BaNCS table, files to join (`join/`), and a fictitious zip of target tables for the upload (`bulk/`) |
 | `bench.py`, `bench/` | The measurement, and what it needs that was checked by a person: the truth for the sample files, other names for columns, instructions, families |

@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -104,7 +105,11 @@ def _train():
                 del into[k]
         mandatory[:], keys[:] = [k for k in mandatory if not mine(k)], [k for k in keys if not mine(k)]
         for into, add in zip((tables, datatypes, code_links, codes, mandatory, keys, names, spec), part):
-            into.update(add) if isinstance(into, dict) else into.extend(add)
+            if into is codes:  # a code list kept by several tables (d_AddrTyp in ADDRESS and CONTACT): its values together
+                for name, values in add.items():
+                    into[name] = {**into.get(name, {}), **values}
+            else:
+                into.update(add) if isinstance(into, dict) else into.extend(add)
     field_names, table_names = _target_names()
     article_model.VALUE_MODEL = db.setting("value_model", "linear")  # the admin's choice; without PyTorch the linear model is trained all the same
     mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, field_names, table_names, db.families(), spec)
@@ -175,6 +180,8 @@ def get_mapper(table):
 
 @asynccontextmanager
 async def lifespan(_app):
+    for old in db.RENAMED:  # the saved model of a renamed table: trained again under its new name
+        shutil.rmtree(Path(MODEL_DIR) / old, ignore_errors=True)
     get_mappers()  # train or load before the first request, so health means "ready"
     yield
 
@@ -1519,6 +1526,8 @@ def _target(table, name, said, frame, codes, spec=""):
     dictionary = pd.DataFrame({"table": table, "column": said["column"], "datatype": typed, "code_name": get("code"), "mandatory": get("mandatory"),
                                "key": get("key"), "name": get("name"), "long": get("long"),  # long: kept, not used in any score yet
                                "status": get("status"), "default": get("default"), "hint": get("hint")})
+    if not dictionary["key"].eq("Y").any() and "ROW_ID" in set(dictionary["column"]):  # no key marked: ROW_ID identifies a row, as in BaNCS
+        dictionary.loc[dictionary["column"] == "ROW_ID", "key"] = "Y"
     used = set(dictionary.code_name) - {""}
     if used - (set(codes.code_name) if codes is not None else set()):
         raise ValueError(f"no values given for the code lists the dictionary names: {', '.join(sorted(used - (set(codes.code_name) if codes is not None else set()))[:6])}")
@@ -1657,8 +1666,16 @@ def _zip_tables(file, roles):
             if lost:
                 row["note"] += f" Saved mappings fill columns this metadata does not have: {', '.join(lost[:6])}."
             row["rows"], row["kept"] = len(data), min(len(data), SAMPLE_ROWS)
-            codes = pd.DataFrame([(c, v, means) for c, text in zip(said["code"], said["allowed"]) if c for v, means in automap.allowed_values(text)],
-                                 columns=["code_name", "code_value", "description"]).drop_duplicates(["code_name", "code_value"])
+            listed = []  # (code list, value, label): a Code Value Domain with its Code Value Number, or a specification's VALID VALUES
+            for i, (column, named, text) in enumerate(zip(said["column"], said["code"], said["allowed"])):
+                name, pairs = (named, automap.allowed_values(text)) if named else automap.spec_code_list(text)
+                if len(pairs) < 2:  # the values are in a sheet of their own: Profession, SUB_GROUP, or one named after the column
+                    sheet, pairs = automap.sheet_code_list(sheets, column, text.strip(), name)
+                    name = name or sheet
+                if name and len(pairs) >= 2:  # a list with no name is not made a code list (as the user chose)
+                    said.loc[said.index[i], "code"] = name
+                    listed += [(name, v, means) for v, means in pairs]
+            codes = pd.DataFrame(listed, columns=["code_name", "code_value", "description"]).drop_duplicates(["code_name", "code_value"])
             row["code_lists"] = codes.code_name.nunique()
             row["detail"]["codes"] = {c: [f"{v} = {means}" if means else v for v, means in zip(g.code_value, g.description)] for c, g in codes.groupby("code_name")}
             row["keep"] = _target(table, "", said, data.sample(row["kept"], random_state=0).sort_index(), codes)

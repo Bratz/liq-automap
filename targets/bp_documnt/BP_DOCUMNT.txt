@@ -1,4 +1,4 @@
-Fields of IDS_GBP_BP_DOCUMNT (BaNCS BP documents), from IDS_GBP_BP_DOCUMNT_V1.0. Each line: short description | database field name | field description | valid values and comments | datatype | length | mapping status | M = mandatory, O = optional.
+Fields of BP_DOCUMNT (BaNCS BP documents), from IDS_GBP_BP_DOCUMNT_V1.0. Each line: short description | database field name | field description | valid values and comments | datatype | length | mapping status | M = mandatory, O = optional.
 1. ROW_ID | ROW_ID | ROW_ID | Not populated in BaNCS. | Required for technical | reference and expected | format is : | R0000000000000001 | VARCHAR2 20 | YES | M
 2. Operational Unit | OU ID | Operational Unit ID | Implementation OU | VARCHAR2 15 | YES | M
 3. Old BP Reference | OLD BP NUM | BP Reference from Legacy | VARCHAR2 60 | YES | M

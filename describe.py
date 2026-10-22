@@ -9,7 +9,7 @@ and how the target writes dates. An answer is a suggestion for the reviewer, nev
 The prompt is short on purpose and carries no worked examples of its own: the rules in a few lines,
 then the table and the file. An admin can add up to MAX_EXAMPLES examples for a table (an instruction
 and the rule it should give); they are put after the rules. With examples, Qwen2.5-Coder 7B (Q4_K_M) got 23 of 26 instructions for
-IDS_GBP_BP_DOCUMNT right; smaller models were not good enough (1.5B: 16 of 35 rules against 31).
+BP_DOCUMNT right; smaller models were not good enough (1.5B: 16 of 35 rules against 31).
 `tidy` is what stands between a wrong answer and the reviewer.
 
   LIQ_LLM_URL      where the model server listens (http://liq-llm:8080); unset = the feature is off

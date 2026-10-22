@@ -494,7 +494,7 @@ def joined(tables, fit_args, seeds):
 def joined_samples(tables, fit_args):
     """The files of samples/join (the document details sample, with a party file and an image file invented to
     be looked up from it) against bench/truth_join.csv, and the document details file alone."""
-    table, folder = "IDS_GBP_BP_DOCUMNT", Path("samples/join")
+    table, folder = "BP_DOCUMNT", Path("samples/join")
     mapper = article_model.fit_tables({table: tables[table]}, *fit_args)[table]
     said = {q.stem: automap.dictionary(pd.read_csv(q, dtype=str).fillna("")) for q in sorted((folder / "dictionaries").glob("*.csv"))}
     frames = {"source_document_details": pd.read_csv(folder / "document_details.csv", dtype=str, keep_default_na=False),
@@ -613,7 +613,7 @@ def instructions(ask=None, only=None, examples=()):
     measure of how reviewers will write."""
     import describe
     import rules
-    table = "IDS_GBP_BP_DOCUMNT"
+    table = "BP_DOCUMNT"
     tables, fit_args = targets()
     mapper = article_model.fit_tables({table: tables[table]}, *fit_args)[table]
     src = pd.read_csv("samples/bancs_document_details.csv", dtype=str, keep_default_na=False)

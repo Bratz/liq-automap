@@ -267,31 +267,31 @@
    ]
   }
  ],
- "IDS_GBP_BP_DOCUMNT": [
+ "BP_DOCUMNT": [
   {
    "what": "Identifiers",
    "columns": [
-    "IDS_GBP_BP_DOCUMNT.OLD_BP_NUM",
-    "IDS_GBP_BP_DOCUMNT.OLD_ACNT_NO",
-    "IDS_GBP_BP_DOCUMNT.OLD_REF_ACNT_NO",
-    "IDS_GBP_BP_DOCUMNT.OLD_INSTRMNT_ID",
-    "IDS_GBP_BP_DOCUMNT.OLD_BP_NUM_REF"
+    "BP_DOCUMNT.OLD_BP_NUM",
+    "BP_DOCUMNT.OLD_ACNT_NO",
+    "BP_DOCUMNT.OLD_REF_ACNT_NO",
+    "BP_DOCUMNT.OLD_INSTRMNT_ID",
+    "BP_DOCUMNT.OLD_BP_NUM_REF"
    ]
   },
   {
    "what": "Document Details",
    "columns": [
-    "IDS_GBP_BP_DOCUMNT.DOC_PRPS",
-    "IDS_GBP_BP_DOCUMNT.DOC_CODE",
-    "IDS_GBP_BP_DOCUMNT.DOC_STAT",
-    "IDS_GBP_BP_DOCUMNT.DCMNT_LVL_TYPE"
+    "BP_DOCUMNT.DOC_PRPS",
+    "BP_DOCUMNT.DOC_CODE",
+    "BP_DOCUMNT.DOC_STAT",
+    "BP_DOCUMNT.DCMNT_LVL_TYPE"
    ]
   },
   {
    "what": "Operational Details",
    "columns": [
-    "IDS_GBP_BP_DOCUMNT.ROW_ID",
-    "IDS_GBP_BP_DOCUMNT.OU_ID"
+    "BP_DOCUMNT.ROW_ID",
+    "BP_DOCUMNT.OU_ID"
    ]
   }
  ]

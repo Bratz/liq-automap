@@ -1706,3 +1706,17 @@ nothing could be added. What was wrong, and what was done:
 - Still open: no code lists from these workbooks, because their valid values are written in several
   ways and some refer to code-list sheets (item 4, waiting on these very files); no column is marked as
   the key; the repository's BaNCS table keeps the name IDS_GBP_BP_DOCUMNT while these lose the prefix.
+- **Item 4, built from these files (same day):** a VALID VALUES cell is read line by line: a list name
+  (d_AddrTyp, "Domain:d_AddrTyp", c_custClassification), then a value and its label either way round
+  (1-Official, 1->Married, 1:Yes, 10001 GOVERNMENT, Individual - 1, Yes – 1 – Create Customer Role);
+  prose lines are passed over. A column whose values sit in a sheet of codes (Profession, SUB_GROUP,
+  BSR_ORG_CODE, INDSTRY_CLSFTN_CODE) takes them from there. 44 columns' values are read in the four
+  workbooks; 25 code lists come of them. 20 columns give values with no list name and, as the user chose,
+  are not made code lists. A list several tables name (d_AddrTyp: 39 values in ADDRESS, 4 in CONTACT)
+  holds all their values together.
+- **ROW_ID is the key** where a workbook marks none.
+- **The built-in table is renamed BP_DOCUMNT** (targets/bp_documnt), so every BaNCS table is named as its
+  data file. On start the server renames what the database holds under IDS_GBP_BP_DOCUMNT (lookalike
+  groups, thresholds, mappings, notes, drafts; never the stored rows), once, and drops the saved model
+  of the old name so it is trained again. The bench's truth, renames and families follow; figures for
+  the table in this file before today are under its old name.

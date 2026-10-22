@@ -57,7 +57,7 @@ services:
     <<: *logging
     image: ghcr.io/ggml-org/llama.cpp:server
     command: ["-hf", "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:Q4_K_M", "--host", "0.0.0.0", "--port", "8080",
-              "-c", "8192",        # the rules, a table's specification and a file's columns: about 2,000 tokens for IDS_GBP_BP_DOCUMNT
+              "-c", "8192",        # the rules, a table's specification and a file's columns: about 2,000 tokens for BP_DOCUMNT
               "-np", "1",          # one answer at a time: liq-api queues the requests
               "-t", "${LIQ_LLM_THREADS:-3}"]  # of the VM's 4 cores: one is left for vam-portal, uc05 and the API
     environment:

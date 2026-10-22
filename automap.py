@@ -299,6 +299,48 @@ def load_spec(target_dir):
     return out
 
 
+LIST_NAME = re.compile(r"^(?:domain\s*:\s*)?([dc]_[A-Za-z0-9_]+)\s*:?\s*$", re.I)  # d_AddrTyp, Domain:d_AddrTyp, c_custClassification :
+_CODE_FIRST = re.compile(r"^(\d+)\s*(?:->|=>|[-–:=]|\s+(?:for\s+)?)\s*(.+)$")   # 1-Official, 1->Married, 1:Yes, 10001 GOVERNMENT, 1 for Permanent
+_LABEL_FIRST = re.compile(r"^(.+?)\s*[-–]\s*(\d+)\s*(?:[-–]\s*(.*))?$")          # Individual - 1, Rented house-  2, Yes – 1 – Create Customer Role
+
+
+def spec_code_list(text):
+    """(list name or "", [(value, label)]) from a specification's VALID VALUES cell: an optional list name
+    (d_AddrTyp, Domain:d_AddrTyp), then one value and its label per line, either way round. Lines that say
+    something else ("Possible values", "ISO Country Code") are passed over. Values are numbers; a value
+    given twice keeps its first label."""
+    name, pairs = "", {}
+    for line in str(text).splitlines():
+        line = " ".join(line.split()).strip(" ,;")
+        if not line:
+            continue
+        m = LIST_NAME.match(line)
+        if m and not name and not pairs:
+            name = m.group(1)
+            continue
+        first, label_first = _CODE_FIRST.match(line), _LABEL_FIRST.match(line)
+        if first:
+            value, label = first.group(1), first.group(2)
+        elif label_first:
+            value, label = label_first.group(2), label_first.group(1) + (f" - {label_first.group(3)}" if label_first.group(3) else "")
+        else:
+            continue
+        pairs.setdefault(value, label.strip(" -–:,;"))
+    return name, list(pairs.items())
+
+
+def sheet_code_list(sheets, *names):
+    """(sheet name, [(value, label)]) from a sheet of codes (BaNCS CODE, BaNCS DESCRIPTION) named like one of
+    names: the column's own name, or what its valid values say (Profession, SUB_GROUP). ("", []) when none."""
+    key = lambda n: re.sub(r"[^a-z0-9]", "", str(n).casefold())
+    for sheet, d in sheets.items():
+        if any(key(sheet) == key(n) or (len(key(n)) > 6 and header_similarity(_name(sheet), _name(n)) >= 0.85) for n in names if n) and d.shape[1] >= 2:
+            code, label = d.columns[0], d.columns[1]
+            if "code" in str(code).casefold():
+                return sheet, [(str(v).strip(), str(t).strip()) for v, t in zip(d[code], d[label]) if str(v).strip()]
+    return "", []
+
+
 def allowed_values(text):
     """[(value, what it means or "")] from the values a column may take, written in one cell:
     "1=Active; 2=Dormant" or "A, B, C". Parts are divided by ; | or a new line, else by commas."""

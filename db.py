@@ -188,11 +188,31 @@ mapping_notes = sa.Table(
 )
 
 
+RENAMED = {"IDS_GBP_BP_DOCUMNT": "BP_DOCUMNT"}  # target tables renamed: what was saved under the old name moves with them
+KEEP_AS_IS = {("target_tables", "data")}  # rows as they were given: never rewritten (uploads hold bytes, not text)
+
+
 @cache
 def get_engine():
     engine = sa.create_engine(os.environ["DATABASE_URL"])
     metadata.create_all(engine)  # creates missing tables only; see the note on `mappings`
+    _rename_tables(engine)
     return engine
+
+
+def _rename_tables(engine):
+    """Once per rename: every text the database holds that names the old table (a target column, a table
+    choice, a family, a threshold, a note, a draft) names the new one. Files as they were given are left."""
+    with engine.begin() as conn:
+        for old, new in RENAMED.items():
+            mark = f"renamed {old}"
+            if conn.scalar(sa.select(settings.c.value).where(settings.c.key == mark)) is not None:
+                continue
+            for t in metadata.sorted_tables:
+                for c in t.columns:
+                    if isinstance(c.type, sa.Text) and (t.name, c.name) not in KEEP_AS_IS:
+                        conn.execute(sa.update(t).where(c.like(f"%{old}%")).values({c.name: sa.func.replace(c, old, new)}))
+            conn.execute(sa.insert(settings).values(key=mark, value=new))
 
 
 # ---- column mappings ---------------------------------------------------------------------

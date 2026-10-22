@@ -1,5 +1,5 @@
 """Logical names: what a table or a column is called in words ("Document Status" for DOC_STAT,
-"Business Partner Document" for IDS_GBP_BP_DOCUMNT), on the source side and on the target side.
+"Business Partner Document" for BP_DOCUMNT), on the source side and on the target side.
 
 Two terms are added to a pair's score, each with its own weight:
   the field term  how alike the source column's and the target column's logical names are;

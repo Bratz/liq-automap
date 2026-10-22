@@ -1,0 +1,24 @@
+table,column,datatype,code_name,mandatory,key,name,status,default
+BP_DOCUMNT,ROW_ID,VARCHAR2(20),,Y,Y,Row Id,,
+BP_DOCUMNT,OU_ID,VARCHAR2(15),,Y,,Operational Unit,,
+BP_DOCUMNT,OLD_BP_NUM,VARCHAR2(60),,Y,,Old BP Reference,,
+BP_DOCUMNT,DOC_PRPS,NUMBER(3),d_DocRqdPurpose,Y,,Document Purpose,,
+BP_DOCUMNT,DOC_CODE,NUMBER(3),d_RcvDocCode,Y,,Document Code,,
+BP_DOCUMNT,DOC_STAT,NUMBER(2),d_DocStatus,Y,,Document Status,,7
+BP_DOCUMNT,REMARKS,VARCHAR2(400),,,,Remarks,,
+BP_DOCUMNT,ISSUE_DT,DATE,,Y,,Issue date,,
+BP_DOCUMNT,DEMAND_DT,DATE,,,,Demand Date,,
+BP_DOCUMNT,SIGNED_DT,DATE,,,,Signed Date,,
+BP_DOCUMNT,NXT_REVIEW_DT,DATE,,,,Next Review Date,,
+BP_DOCUMNT,RCVD_DT,DATE,,,,Received Date,,
+BP_DOCUMNT,EXPIRY_DT,DATE,,,,Expiry Date,,
+BP_DOCUMNT,IMG_LOC,VARCHAR2(2000),,,,Image Location,,
+BP_DOCUMNT,IMG_EXT,VARCHAR2(5),,,,Image Extension,,
+BP_DOCUMNT,SCANNED_DT,DATE,,,,Scanned Date,,
+BP_DOCUMNT,VRSN_NUM,NUMBER(3),,Y,,Version Number,,1
+BP_DOCUMNT,DCMNT_LVL_TYPE,NUMBER(2),d_DocLvl,Y,,Document Level Type,,41
+BP_DOCUMNT,OLD_ACNT_NO,VARCHAR2(20),,,,Old Account no,NA,
+BP_DOCUMNT,OLD_REF_ACNT_NO,VARCHAR2(20),,,,Old reference account no,NA,
+BP_DOCUMNT,OLD_INSTRMNT_ID,NUMBER(9),,,,Old Instrument ID,NA,
+BP_DOCUMNT,OLD_BP_NUM_REF,VARCHAR2(15),,,,Old reference customer no,NA,
+BP_DOCUMNT,DOC_TXN_NUM,NUMBER(9),,,,Document Txn number,DERIVED,

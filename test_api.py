@@ -600,21 +600,21 @@ def test_delete_a_source_system(monkeypatch):
 
 
 def test_a_target_beside_the_demo_schema_with_its_own_date_format():
-    """targets/ids_gbp_bp_documnt: a BaNCS document table that writes dates as YYYYMMDD."""
-    table = next(t for t in client.get("/api/v1/tables").json() if t["table"] == "IDS_GBP_BP_DOCUMNT")
-    assert len(table["targets"]) == 23 and table["keys"] == ["IDS_GBP_BP_DOCUMNT.ROW_ID"] and len(table["mandatory"]) == 9
-    assert table["coded"]["IDS_GBP_BP_DOCUMNT.DOC_STAT"] == "d_DocStatus"
-    target = pd.read_csv("targets/ids_gbp_bp_documnt/IDS_GBP_BP_DOCUMNT.csv", dtype=str).head(60)
+    """targets/bp_documnt: a BaNCS document table that writes dates as YYYYMMDD."""
+    table = next(t for t in client.get("/api/v1/tables").json() if t["table"] == "BP_DOCUMNT")
+    assert len(table["targets"]) == 23 and table["keys"] == ["BP_DOCUMNT.ROW_ID"] and len(table["mandatory"]) == 9
+    assert table["coded"]["BP_DOCUMNT.DOC_STAT"] == "d_DocStatus"
+    target = pd.read_csv("targets/bp_documnt/BP_DOCUMNT.csv", dtype=str).head(60)
     iso = lambda s: pd.to_datetime(s, format="%Y%m%d").dt.strftime("%Y-%m-%d")
     src = target[["ROW_ID", "OLD_BP_NUM", "ISSUE_DT", "IMG_EXT"]].assign(ISSUE_DT=iso(target.ISSUE_DT), PRINTED=iso(target.ISSUE_DT).str[8:] + "/" + iso(target.ISSUE_DT).str[5:7] + "/" + iso(target.ISSUE_DT).str[:4])
-    plan = {a["target"].split(".")[1]: a for a in _plan(src, "IDS_GBP_BP_DOCUMNT", "BANCS").json()["assignments"]}
+    plan = {a["target"].split(".")[1]: a for a in _plan(src, "BP_DOCUMNT", "BANCS").json()["assignments"]}
     issue = plan["ISSUE_DT"]
     assert (issue["rule"], issue["sources"], issue["params"]) == ("date", ["ISSUE_DT"], {"format": "YYYY-MM-DD", "to": "YYYYMMDD"})
     assert issue["sample"] == target.ISSUE_DT.head(3).tolist()                 # read as ISO, written as the target writes dates
     # a date rule the reviewer sets by hand writes the target's format too, in the file and in the SQL
-    by_hand = [{"target": "IDS_GBP_BP_DOCUMNT.ROW_ID", "rule": "copy", "sources": ["ROW_ID"], "params": {}},
-               {"target": "IDS_GBP_BP_DOCUMNT.SIGNED_DT", "rule": "date", "sources": ["PRINTED"], "params": {"format": "DD/MM/YYYY"}}]
-    spec = {"tables": _tables(("IDS_GBP_BP_DOCUMNT", by_hand))}
+    by_hand = [{"target": "BP_DOCUMNT.ROW_ID", "rule": "copy", "sources": ["ROW_ID"], "params": {}},
+               {"target": "BP_DOCUMNT.SIGNED_DT", "rule": "date", "sources": ["PRINTED"], "params": {"format": "DD/MM/YYYY"}}]
+    spec = {"tables": _tables(("BP_DOCUMNT", by_hand))}
     out = pd.read_csv(io.StringIO(client.post("/api/v1/export", files=_csv(src), data=spec).text), dtype=str)
     assert out.SIGNED_DT.tolist() == target.ISSUE_DT.tolist()
     sql = client.post("/api/v1/sql", files=_csv(src), data={**spec, "staging_table": "stg"}).text
@@ -625,8 +625,8 @@ def test_columns_left_out_and_a_generated_key(monkeypatch):
     """A source in the DOCUMENT_DETAILS shape against the BaNCS table: no column for ROW_ID, and two flags with no home."""
     monkeypatch.setattr(main, "ALLOW_WRITES", True)
     auth = _admin(monkeypatch)
-    T = "IDS_GBP_BP_DOCUMNT"
-    target = pd.read_csv(f"targets/ids_gbp_bp_documnt/{T}.csv", dtype=str).fillna("").head(40)
+    T = "BP_DOCUMNT"
+    target = pd.read_csv(f"targets/bp_documnt/{T}.csv", dtype=str).fillna("").head(40)
     src = target[["OU_ID", "OLD_BP_NUM", "DOC_PRPS", "DOC_CODE", "DOC_STAT", "ISSUE_DT", "VRSN_NUM", "DCMNT_LVL_TYPE"]].assign(REQ_BY_LAW_FLAG="Y")
 
     # two columns that both read like payment.reference do not make this a payment file
@@ -684,7 +684,7 @@ def test_columns_left_out_and_a_generated_key(monkeypatch):
 
 def test_glossary_and_logical_names(monkeypatch):
     auth = _admin(monkeypatch)
-    T = "IDS_GBP_BP_DOCUMNT"
+    T = "BP_DOCUMNT"
     sim = lambda a, b: automap.header_similarity(automap._name(a), automap._name(b))
     # the target's logical names: OLD_BP_NUM is also known as "Old BP Reference", so a header with that word finds it by name
     mapper = main.get_mapper(T)
@@ -721,7 +721,7 @@ def test_glossary_and_logical_names(monkeypatch):
 
 
 def test_a_named_column_is_placed_before_one_with_similar_values():
-    T = "IDS_GBP_BP_DOCUMNT"
+    T = "BP_DOCUMNT"
     mapper, src = main.get_mapper(T), pd.read_csv("samples/bancs_document_details.csv", dtype=str, keep_default_na=False)
     real = mapper.match
 
@@ -738,7 +738,7 @@ def test_a_named_column_is_placed_before_one_with_similar_values():
 
 
 def test_rules_from_instructions(monkeypatch):
-    T = "IDS_GBP_BP_DOCUMNT"
+    T = "BP_DOCUMNT"
     src = pd.read_csv("samples/bancs_document_details.csv", dtype=str, keep_default_na=False)
     ask = lambda text: client.post("/api/v1/describe", files=_csv(src), data={"table": T, "instructions": text})
     assert ask("Issue date").status_code == 503                                             # no model server: switched off
@@ -803,7 +803,7 @@ def test_rules_from_instructions(monkeypatch):
 
 def test_an_extract_with_repeats_blank_mandatory_values_and_mixed_case(monkeypatch):
     monkeypatch.setattr(main, "ALLOW_WRITES", True)
-    T = "IDS_GBP_BP_DOCUMNT"
+    T = "BP_DOCUMNT"
     raw = open("samples/bancs_document_details_extract.csv", "rb").read()
     files = lambda: _csv(raw, "extract.csv")
     plan = client.post("/api/v1/plan", files=files(), data={"table": T, "source_system": "EXTRACT"}).json()
@@ -848,7 +848,7 @@ def test_an_extract_with_repeats_blank_mandatory_values_and_mixed_case(monkeypat
 
 def test_logical_names(monkeypatch):
     auth = _admin(monkeypatch)
-    T = "IDS_GBP_BP_DOCUMNT"
+    T = "BP_DOCUMNT"
     src = pd.read_csv("samples/bancs_document_details.csv", dtype=str, keep_default_na=False)
     mapper = main.get_mapper(T)
     best = lambda col: mapper.match(src[[col]], k=1).iloc[0]
@@ -913,7 +913,7 @@ def test_logical_names(monkeypatch):
 
 def test_logical_names_in_bulk(monkeypatch):
     auth = _admin(monkeypatch)
-    T = "IDS_GBP_BP_DOCUMNT"
+    T = "BP_DOCUMNT"
     send = lambda text, **kw: client.post("/api/v1/names/import", files={"file": ("names.csv", text.encode(), "text/csv")}, **kw)
     assert send("side,table,column,name\n").status_code == 401
     assert send("table,name\nx,y\n", headers=auth).status_code == 422                        # not the columns it needs
@@ -1076,7 +1076,7 @@ def test_a_dictionary_in_another_layout_is_read_confirmed_and_kept(monkeypatch):
         assert mine["refers"] == {"PARTY_ID": "source_party.PARTY_ID"} and mine["key"] == ["PARTY_ID", "DCMNT_TYPE"]
 
         # what the dictionary declares is held against the target before any value is: 9000 characters into 400, text into a number
-        T = "IDS_GBP_BP_DOCUMNT"
+        T = "BP_DOCUMNT"
         src = pd.DataFrame({"PARTY_ID": ["1", "2"], "DCMNT_TYPE": ["RefLetter", "Passport"], "RMRKS": ["ok", "fine"], "ISSUE_DATE": ["14-Jul-2014", "05-Sep-2014"]})
         copy = lambda target, source: {"target": f"{T}.{target}", "rule": "copy", "sources": [source], "params": {}}
         job = _tables((T, [copy("REMARKS", "RMRKS"), copy("VRSN_NUM", "DCMNT_TYPE"), copy("OLD_BP_NUM", "PARTY_ID")]))
@@ -1141,7 +1141,7 @@ def test_a_target_table_is_added_on_the_page(monkeypatch):
     auth = _admin(monkeypatch)
     listed = client.get("/api/v1/targets", headers=auth).json()
     assert client.get("/api/v1/targets").status_code == 401 and listed["demo"] is True
-    assert {t["table"]: t["origin"] for t in listed["tables"]}["loan"] == "demo" and {t["table"]: t["origin"] for t in listed["tables"]}["IDS_GBP_BP_DOCUMNT"] == "repository"
+    assert {t["table"]: t["origin"] for t in listed["tables"]}["loan"] == "demo" and {t["table"]: t["origin"] for t in listed["tables"]}["BP_DOCUMNT"] == "repository"
 
     # its metadata as it came, with the code list a column takes its values from and the values in the list
     import io as _io
@@ -1273,7 +1273,7 @@ def test_notes_dialects_status_progress_a_specification_read_back_the_package_an
 
 
 def test_dates_under_names_that_say_nothing_are_told_apart_by_how_they_stand_in_a_row():
-    T = "IDS_GBP_BP_DOCUMNT"
+    T = "BP_DOCUMNT"
     src = pd.read_csv("samples/bancs_document_details.csv", dtype=str, keep_default_na=False)
     dates = {"DMND_DT": "DEMAND_DT", "SIGNED_DATE": "SIGNED_DT", "EXPRY_DT": "EXPIRY_DT", "ISSUE_DATE": "ISSUE_DT", "NEXT_RVW_DT": "NXT_REVIEW_DT", "RCVD_DT": "RCVD_DT"}
     hidden = {c: f"XQ{i:02d}ZV" for i, c in enumerate(src.columns)}
@@ -1399,7 +1399,7 @@ def test_target_tables_from_their_metadata_and_later_their_data(monkeypatch):
     kept = send("zip", meta, roles=json.dumps(read["roles"])).json()
     assert sorted(kept["added"]) == ["ACCOUNT_MASTER", "BRANCH_REF", "CARD_DETAILS", "CUSTOMER_PROFILE", "LOAN_SCHEDULE", "TXN_LEDGER"]
     listed = {t["table"]: t for t in kept["tables"]}
-    assert listed["CARD_DETAILS"]["data"] is False and listed["IDS_GBP_BP_DOCUMNT"]["data"] is True
+    assert listed["CARD_DETAILS"]["data"] is False and listed["BP_DOCUMNT"]["data"] is True
     read_data = send("data/read", data).json()
     got = {f["file"]: f for f in read_data["files"]}
     assert (got["ACCOUNT_MASTER.csv"]["guess"], got["ACCOUNT_MASTER.csv"]["kept"], got["TXN_LEDGER_data.csv"]["guess"], got["STANDING_ORDERS.csv"]["guess"]) == ("ACCOUNT_MASTER", 1000, "TXN_LEDGER", "")
@@ -1485,3 +1485,23 @@ def test_target_files_shaped_like_the_bancs_interface_specifications(monkeypatch
         assert plan["hints"] == {"BP_SAMPLE.CORR_LNG": "Defaulted to English. if none applicable"} and "BP_SAMPLE.OLD_ACNT_NO" in plan["held"]
     finally:
         assert client.delete("/api/v1/targets/BP_SAMPLE", headers=auth).status_code == 200
+
+
+def test_a_renamed_target_table_takes_what_was_saved_under_its_old_name(tmp_path):
+    # the BaNCS document table was IDS_GBP_BP_DOCUMNT; what the database holds under that name moves to BP_DOCUMNT
+    import importlib, json as _json, sqlalchemy as sa
+    import db as dbmod
+    url = "sqlite:///" + str(tmp_path / "old.db").replace("\\", "/")
+    engine = sa.create_engine(url)
+    dbmod.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(sa.insert(dbmod.families_table).values(table_name="IDS_GBP_BP_DOCUMNT", groups=_json.dumps([{"what": "ids", "columns": ["IDS_GBP_BP_DOCUMNT.OLD_BP_NUM", "IDS_GBP_BP_DOCUMNT.OLD_ACNT_NO"]}])))
+        conn.execute(sa.insert(dbmod.table_settings).values(table_name="IDS_GBP_BP_DOCUMNT", auto_approve=0.9))
+        conn.execute(sa.insert(dbmod.mapping_notes).values(source_system="S", target="IDS_GBP_BP_DOCUMNT.DOC_STAT", note="from IDS_GBP_BP_DOCUMNT_V1.0"))
+    dbmod._rename_tables(engine)
+    dbmod._rename_tables(engine)  # once only
+    with engine.connect() as conn:
+        fam = conn.execute(sa.select(dbmod.families_table)).one()
+        assert fam.table_name == "BP_DOCUMNT" and _json.loads(fam.groups)[0]["columns"] == ["BP_DOCUMNT.OLD_BP_NUM", "BP_DOCUMNT.OLD_ACNT_NO"]
+        assert conn.execute(sa.select(dbmod.table_settings.c.table_name)).scalar() == "BP_DOCUMNT"
+        assert conn.execute(sa.select(dbmod.mapping_notes.c.target)).scalar() == "BP_DOCUMNT.DOC_STAT"

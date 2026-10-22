@@ -4,7 +4,7 @@ LIQ_TARGET_DIR expects: the table's CSV, datatypes.csv, codes.csv and tables.csv
 Column names, datatypes, lengths, mandatory flags and code lists are the specification's. The values
 are invented: the specification gives formats only for ROW_ID and the dates (YYYYMMDD).
 
-  python targets/ids_gbp_bp_documnt/generate.py [ROWS]     default 1000
+  python targets/bp_documnt/generate.py [ROWS]     default 1000
 """
 import random
 import sys
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-TABLE = "IDS_GBP_BP_DOCUMNT"
+TABLE = "BP_DOCUMNT"
 TABLE_NAME = "Business Partner Document"  # what the table is called in words
 # (column, datatype, mandatory, code list) in the specification's order, S.No 1 to 23
 # What the specification says beyond the columns: its mapping status (NA: not mapped in this migration;
