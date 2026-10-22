@@ -197,7 +197,9 @@ class ArticleMapper:
             v = _clean(src[col])
             v = list(v.sample(min(len(v), PREDICT_VALUES), random_state=0))
             votes = self.name_model.votes(v)
-            yield col, votes, self._header_scores(col), self._code_evidence(v), None if field is None else field[i], table, None if meaning is None else meaning[i]
+            said = ((names.CONTEXT.get() or {}).get("labels") or {}).get(col, {})  # a copybook's 88 levels: M is Male
+            coded = [said.get(x.strip(), x) for x in v] if said else v
+            yield col, votes, self._header_scores(col), self._code_evidence(coded), None if field is None else field[i], table, None if meaning is None else meaning[i]
 
     def match(self, src, k=3):
         """One row per (source column, rank), sorted best first."""

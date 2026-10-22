@@ -23,6 +23,14 @@ their earlier name, `liq-automap`.
   admin can say otherwise per table.
 - **Several files as one source.** Files are joined only where the source dictionaries say how one
   points at another; files with no such link are refused.
+- **Legacy files.** A COBOL copybook is a source dictionary (names from its comments, types from PIC, sets
+  from OCCURS, value labels from 88 levels), and the fixed-width file it describes, EBCDIC or ASCII, packed
+  decimals included, is read into rows with it.
+- **Names in words.** Each source column's name in words comes from the dictionary, from what the source
+  system's earlier approvals remember, from the glossary, or from the language model; the reviewer checks
+  and corrects them, and a name is compared like a column name.
+- **Memory per source system.** A column like one approved before in the same system is recognised by its
+  header and its values, and leans to the same target (never approved automatically on that alone).
 - **A rule per target column.** Copy, tidy (trim, case, padding), split, join, date and number formats,
   one value or another by a test, a constant, a running number; up to two further rules can follow.
   Each rule shows a few outputs and counts the rows it does not fit. A rule can be written in words.
@@ -48,7 +56,8 @@ Six signals are weighed into one score per source and target column
 | The values vote | Counts of one to three characters (TF-IDF) into a logistic regression, one model per target table, trained on up to 500 values of each column |
 | The column name | Spelling against every name known for a target, short forms written out first (`dcmnt` = document) |
 | Code labels | The share of values found among a code list's descriptions |
-| Field and table logical names | What the columns and tables are called in business words, compared by meaning with an embedding model |
+| Field and table logical names | What the columns and tables are called in business words, compared by meaning with an embedding model: a source column's name against a target's name and against its document (name, long description, comments, code labels, type) |
+| Memory | A column like one the same source system had approved (header and values), toward that column's target |
 | What the values say | About 30 distinct values of each text column, compared by meaning; never dates, numbers or identifiers |
 
 The planner (`planner.plan`) then decides in a fixed order: rules approved for this source system,
@@ -72,7 +81,9 @@ either and sits behind an admin's choice, off by default and only where PyTorch 
 | Qwen2.5-Coder 7B, through llama.cpp | A rule from an instruction in words; proposals for lookalike columns | `liq-llm` on the VM |
 
 No hosted AI service is called. The rule builder shows the language model four sample values of every
-source column; the embedding model is given values of text columns only.
+source column and the documents of the eight target columns an instruction is most likely about (retrieved
+by embedding); the name proposer shows it four values of each column it names; the embedding model is given
+values of text columns only.
 
 ## Measured, and what that is worth
 
@@ -111,6 +122,8 @@ dictionary has not arrived, so its long description is kept and not used.
 | `rules.py` | The rules a target column can be filled by; each reports the rows it does not fit |
 | `structure.py` | One file to several tables: which tables a file feeds, row filters, repeating groups, one row per key |
 | `joins.py` | Several source files read as one, joined by what the source dictionaries declare |
+| `memory.py` | A source system's approved columns, recalled for its next file by header and values |
+| `copybook.py` | COBOL copybooks as source dictionaries, and fixed-width (EBCDIC) files read with them |
 | `codemap.py` | Code values: a source column's values matched to a target code list's descriptions |
 | `names.py` | Logical names and what values say, compared by meaning (an embedding model, `liq-embed`). Off unless `LIQ_EMBED_URL` is set |
 | `describe.py` | A rule from an instruction in words, and proposals for lookalike columns, by a language model on the same machine (`liq-llm`). The answer is held to the rule catalogue by a JSON schema and is never approved by itself. Off unless `LIQ_LLM_URL` is set |

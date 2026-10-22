@@ -1830,3 +1830,37 @@ tests, the bench, an entry here and a question before it is pushed.
   its own score (avail_amt, 3 lost on NameGuess); taking only the rise lost what lowering the column's other
   targets gave (a mobile number remembered as such stops competing for OLD_BP_NUM). Both kept as above.
 - CUSTCOMM's truth is in `bench/custmast.json` ("second"), with CUSTMAST's: both drafts for the user to check.
+
+### Phase D: COBOL copybooks and fixed-width files (built; measured, kept)
+- `copybook.py` reads a copybook (levels, PIC X/A/9/S/V, DISPLAY, COMP/BINARY, COMP-3, COMP-1/2, SIGN
+  LEADING/TRAILING SEPARATE, OCCURS, REDEFINES, FILLER, 88 levels, comment lines) and a fixed-length file with
+  it, in cp037 unless another code page is chosen (cp500, cp1047, cp273, ASCII). As the user chose: an OCCURS
+  field is named ADR-TYP-1, ADR-TYP-2; REDEFINES reads the first layout and lists the others; several 01
+  records are record types (a record goes to the layout whose first field holds its VALUE or one of its 88
+  values, and RECORD-LAYOUT says which); 88 values are the labels of their field's values. OCCURS DEPENDING
+  ON and variable-length records (RDW) are refused with a sentence.
+- Admin > Source dictionaries takes a .cpy: each field with its name from the comment above it, its type and
+  length; the copybook is kept with the dictionary (setting `copybook:<object>`) and an edit keeps it. Map a
+  file takes a .dat: the reviewer picks the source object whose copybook reads it, and the code page.
+- The 88 labels count twice: a coded column's labels evidence reads M as Male (`article_model.signals`), and
+  the code values offered for a copied column are matched by their labels and shown as their values.
+- `samples/vsam/CUSTMAST.cpy` and `CUSTMAST.dat` (12 records of 531 bytes, EBCDIC, the last maintenance date
+  packed): written from the CSV and read back the same, value for value.
+- Measured (`bench.py --copybook`, embedding server local), CUSTMAST against the BaNCS tables, 36 with a target:
+
+| | right | placed |
+|---|---|---|
+| the CSV, no names | 17 | 30 |
+| the CSV, names a reviewer would accept | 18 | 31 |
+| the fixed-width file with its copybook | 21 | 32 |
+
+  BP_BASIC goes from 10 to 13: the copybook's comments ("date of birth or of incorporation", "title or
+  salutation") and its labels say more than the short names a reviewer would accept.
+
+### Where the plan stands (2026-10-22)
+- Built and committed locally, nothing pushed (the user chose: all local first, one push at the end).
+- Measured here: A neutral, C and D kept. Still to measure on the VM after the push, with the 7B model: the
+  names it proposes (`bench.py --names`, workflow "Bench: proposed source names") and the rule builder with
+  retrieval (`bench.py --instructions`, before and after).
+- For the user to check: the truth of CUSTMAST and CUSTCOMM in `bench/custmast.json` (drafts; "unsure" lists
+  the choices that could go either way).

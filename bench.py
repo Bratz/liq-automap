@@ -13,6 +13,8 @@ target data only. Everything here is scored through planner.plan, as the site do
   python bench.py --joined   several source files joined for one target table (see joined()); also part of the full run
   python bench.py --bancs    CUSTMAST.csv against the four BaNCS tables of bench/bancs (IDS workbooks, BP_ADDRESS with
                              names only), as the site plans it, with and without names in words and target documents
+  python bench.py --copybook CUSTMAST read from its fixed-width EBCDIC file with its copybook (phase D): the copybook's names
+                             and 88-level labels, against the CSV with and without names a reviewer would accept
   python bench.py --memory   a source system's memory (phase C): CUSTMAST's truth approved, then a second file of the system
                              (CUSTCOMM.csv) scored with and without it; and each simulated table's legacy disguise approved,
                              its other disguises scored with and without it
@@ -429,6 +431,36 @@ def bancs(mappers=None):
     return pd.DataFrame(records)
 
 
+def copybook_bancs(mappers=None):
+    """CUSTMAST three ways against the BaNCS tables, planned as the site plans it: the CSV with no names, the CSV with
+    the names a reviewer would accept, and the fixed-width file read with its copybook (its fields' comments as names,
+    its 88 levels as labels). The copybook names a set's fields ADR-TYP-1, the CSV ADR1-TYP: the truth is renamed."""
+    import copybook
+    case = json.load(open(CUSTMAST, encoding="utf-8"))
+    book = open("samples/vsam/CUSTMAST.cpy", encoding="utf-8").read()
+    rename = lambda c: re.sub(r"^(ADR|ID)(\d)-(.+)$", r"\1-\3-\2", c)
+    rows, labels = copybook.dictionary(book)
+    ways = {"CSV, no names": (pd.read_csv(case["file"], dtype=str, keep_default_na=False), lambda c: c, None),
+            "CSV, names a reviewer would accept": (pd.read_csv(case["file"], dtype=str, keep_default_na=False), lambda c: c,
+                                                   {"columns": {c: n for c, n in case["names"].items() if n}, "tables": {}}),
+            "fixed-width file and its copybook": (copybook.read(open("samples/vsam/CUSTMAST.dat", "rb").read(), book), rename,
+                                                  {"columns": {r["column"]: r["name"] for r in rows if r["name"]}, "tables": {}, "labels": labels})}
+    mappers = mappers or bancs_tables()
+    records = []
+    for label, (src, named, context) in ways.items():
+        tables = {t: {"group": [[named(x) for x in m] for m in c["group"]] if c["group"] else None, "truth": {named(k): v for k, v in c["truth"].items()}}
+                  for t, c in case["tables"].items()}
+        specs = {t: {"filter": None, "group": {"members": c["group"]} if c["group"] else None} for t, c in tables.items()}
+        names.CONTEXT.set(context)
+        for t, c in tables.items():
+            frame = structure.frame(src, specs[t])
+            offered = structure.offered(mappers, specs, t, src)
+            truth = {col: f"{t}.{c['truth'][col]}" if col in c["truth"] else None for col in frame.columns}
+            records += score(mappers[t], frame[offered], truth, set=label, table=t)
+        names.CONTEXT.set(None)
+    return pd.DataFrame(records)
+
+
 def remembered_from(src, tables, names_said=None):
     """The memory an admin's approval of `tables` ({table: {"group", "truth"}}) for the file src would leave:
     one entry per approved column, with its raw values (the rows that fed its table) and its name in words."""
@@ -803,6 +835,11 @@ def main(argv):
         return weights(*targets(), SEEDS)
     if "--joined" in argv:
         return show_joined(*targets(), SEEDS[:1] if "--fast" in argv else SEEDS)
+    if "--copybook" in argv:
+        found = copybook_bancs()
+        show("CUSTMAST against the BaNCS tables: CSV, or its fixed-width file read with its copybook", report(found, "set"))
+        show("... by table", report(found, ["set", "table"]))
+        return
     if "--memory" in argv:
         found = memory_bancs()
         show("CUSTCOMM.csv, the system's second file, after CUSTMAST.csv was approved", report(found, "set"))

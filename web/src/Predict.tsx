@@ -2,8 +2,8 @@ import { ChevronDown, Download, FileSpreadsheet, Save, Search, Table2, Upload, W
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  check, deleteDraft, DIALECTS, draftFile, exportFile, getDrafts, getPlan, keepDraft, namesJob, openDraft, proposeNames, reconciliationFile, saveMappings, setMoreFiles,
-  setSourceNames, setSourceObject, sqlFile, startDraft, suggestTables,
+  check, deleteDraft, DIALECTS, draftFile, exportFile, getDrafts, getPlan, keepDraft, getCopybooks, namesJob, openDraft, proposeNames, reconciliationFile, saveMappings, setMoreFiles,
+  setCodePage, setSourceNames, setSourceObject, sqlFile, startDraft, suggestTables,
 } from "./api";
 import type { ProposedName } from "./api";
 import ImportSpec from "./ImportSpec";
@@ -66,6 +66,16 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const [named, setNamed] = useState<Record<string, string>>({});
   const [inUse, setInUse] = useState<Record<string, string>>({});
   const [naming, setNaming] = useState(""); // the model's job while it reads the columns; "" = not reading
+  // a fixed-width file: read with the copybook of the source object chosen for it, in a code page chosen for it
+  const fixedWidth = !!file && /\.(dat|bin|ebc|vsam)$/i.test(file.name);
+  const [books, setBooks] = useState<{ objects: { object: string; name: string }[]; code_pages: Record<string, string> } | null>(null);
+  const [bookObject, setBookObject] = useState("");
+  const [page, setPage] = useState("cp037");
+  useEffect(() => {
+    setCodePage(fixedWidth ? page : "");
+    if (fixedWidth) setSourceObject(bookObject);
+    if (fixedWidth && !books) void getCopybooks().then(setBooks).catch(() => setBooks({ objects: [], code_pages: {} }));
+  }, [fixedWidth, page, bookObject]);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const info = (table: string) => tables.find((t) => t.table === table)!;
@@ -509,7 +519,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
           </span>
           {found && !found.files && <span className="caption shrink-0 tabular-nums">{found.rows} × {found.columns.length}</span>}
           <input
-            ref={fileInput} type="file" accept=".csv" multiple className="sr-only" aria-label="Source file"
+            ref={fileInput} type="file" accept=".csv,.dat,.bin" multiple className="sr-only" aria-label="Source file"
             onChange={(e) => {
               const chosen = [...(e.target.files ?? [])];
               request({ what: "Choosing another file", file: true, apply: () => { setFile(chosen[0] ?? null); setMore(chosen.slice(1)); setMoreFiles(chosen.slice(1)); setSourceObject(""); reset(); } });
@@ -573,8 +583,22 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             ))}
           </select>
         )}
+        {fixedWidth && (
+          <div className="space-y-1.5">
+            <select className="control w-full" aria-label="Copybook of the fixed-width file" value={bookObject} disabled={busy}
+                    onChange={(e) => request({ what: "Changing the copybook", apply: () => { setBookObject(e.target.value); reset(); } })}>
+              <option value="">Read with the copybook of…</option>
+              {(books?.objects ?? []).map((o) => <option key={o.object} value={o.object}>{o.name || o.object}</option>)}
+            </select>
+            <select className="control w-full" aria-label="Code page of the fixed-width file" value={page} disabled={busy}
+                    onChange={(e) => request({ what: "Changing the code page", apply: () => { setPage(e.target.value); reset(); } })}>
+              {Object.entries(books?.code_pages ?? { cp037: "EBCDIC, US and Canada" }).map(([k, label]) => <option key={k} value={k}>{k}: {label}</option>)}
+            </select>
+            {books && books.objects.length === 0 && <p className="caption m-0">No source object has a copybook yet: an admin adds one on the Admin page, Source dictionaries.</p>}
+          </div>
+        )}
         <Button type="submit" variant={found ? "outline" : "accent"} className="w-full" icon={<Search className="h-4 w-4" aria-hidden />}
-                disabled={busy || !file || !system.trim() || pending !== null}>
+                disabled={busy || !file || !system.trim() || pending !== null || (fixedWidth && !bookObject)}>
           Find target tables
         </Button>
       </form>

@@ -833,7 +833,7 @@ type Draft = { object: string; name: string; rows: DictionaryRow[]; file?: File;
 function Dictionaries({ found, busy, onRead, onKeep, onDelete }: {
   found: Dictionary[]; busy: boolean;
   onRead: (file: File, roles?: Record<string, string>, sheet?: string) => Promise<DictionaryRead | null>;
-  onKeep: (object: string, name: string, rows: DictionaryRow[]) => Promise<boolean>; onDelete: (object: string) => void;
+  onKeep: (object: string, name: string, rows: DictionaryRow[], copybook?: string) => Promise<boolean>; onDelete: (object: string) => void;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -850,13 +850,13 @@ function Dictionaries({ found, busy, onRead, onKeep, onDelete }: {
       <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
         <h2 className="section-title">Source dictionaries</h2>
         <Help label="About source dictionaries">
-          A dictionary says what a source object's columns are. Upload it as it came, as CSV or Excel: the headings are read and you
+          A dictionary says what a source object's columns are. Upload it as it came, as CSV, Excel or a COBOL copybook: the headings are read and you
           confirm which is the technical name, the logical name and so on before anything is kept. Then say, per column, which column of
           another object it refers to: files are only joined along those links. The datatype and length a dictionary declares are held
           against the target, and a column wider than its target is pointed out on its rule.
         </Help>
         <span className="flex-1" />
-        <input ref={input} type="file" accept=".csv,.xlsx" className="sr-only" aria-label="Dictionary file"
+        <input ref={input} type="file" accept=".csv,.xlsx,.cpy,.cbl,.cob" className="sr-only" aria-label="Dictionary file"
                onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ""; }} />
         <Button size="xs" disabled={busy} icon={<Upload className="h-3.5 w-3.5" aria-hidden />} onClick={() => input.current?.click()}>
           Upload a dictionary
@@ -871,14 +871,21 @@ function Dictionaries({ found, busy, onRead, onKeep, onDelete }: {
                    value={draft.object} onChange={(e) => setDraft({ ...draft, object: e.target.value })} />
             <input type="text" className="control-sm w-44" placeholder="called" aria-label="Logical name of the source object" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
             <Button size="xs" variant="accent" disabled={busy || !draft.object.trim() || draft.rows.length === 0}
-                    onClick={async () => { if (await onKeep(draft.object.trim(), draft.name.trim(), draft.rows)) setDraft(null); }}>
+                    onClick={async () => { if (await onKeep(draft.object.trim(), draft.name.trim(), draft.rows, draft.read ? draft.read.copybook ?? "" : undefined)) setDraft(null); }}>
               Keep
             </Button>
             <Button size="xs" variant="ghost" onClick={() => setDraft(null)}>
               Cancel
             </Button>
           </div>
-          {draft.read && draft.file && (
+          {draft.read?.copybook !== undefined && (
+            <p className="caption m-0">
+              A COBOL copybook: each field with its name from the comment above it. Its files, fixed-width, can now be mapped
+              {Object.keys(draft.read.labels ?? {}).length > 0 && `; ${Object.keys(draft.read.labels ?? {}).length} fields have their values named by 88 levels`}
+              {(draft.read.redefines ?? []).length > 0 && `; not read, as redefinitions: ${draft.read.redefines!.join(", ")}`}.
+            </p>
+          )}
+          {draft.read && draft.file && draft.read.copybook === undefined && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 caption">
               {draft.read.sheets.length > 1 && (
                 <label className="flex items-center gap-1">
@@ -1898,9 +1905,9 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
           });
           return got;
         }}
-        onKeep={(object, name, rows) =>
+        onKeep={(object, name, rows, copybook) =>
           act(async () => {
-            setDictionaries(await keepDictionary(token, object, name, rows));
+            setDictionaries(await keepDictionary(token, object, name, rows, copybook));
             return `The dictionary of ${object} is in use from the next file.`;
           })
         }

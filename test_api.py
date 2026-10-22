@@ -1598,3 +1598,33 @@ def test_a_source_system_remembers_its_approved_columns_for_its_next_file(monkey
         assert next(c for c in other if c["column"] == "LOAN-IDENT")["by"] != "remembered"                       # per source system only
     finally:
         client.post("/api/v1/mappings/delete", json={"ids": ids}, headers=auth)
+
+
+def test_a_copybook_is_a_dictionary_and_its_fixed_width_files_are_read_with_it(monkeypatch):
+    import copybook
+    auth = _admin(monkeypatch)
+    book = open("samples/vsam/CUSTMAST.cpy", encoding="utf-8").read()
+    read = client.post("/api/v1/dictionaries/read", files={"file": ("CUSTMAST.cpy", book.encode())}, headers=auth).json()
+    rows = {r["column"]: r for r in read["rows"]}
+    assert rows["ADR-CITY-1"]["name"] == "City" and rows["CIF-NO"]["name"] == "Customer Information File Number" and read["copybook"] == book
+    assert read["labels"]["GNDR"] == 2 and "FILLER" not in rows
+    try:
+        kept = client.put("/api/v1/dictionaries/custmast", json={"name": "Customer master", "rows": read["rows"], "copybook": read["copybook"]}, headers=auth)
+        assert kept.status_code == 200, kept.text
+        assert {"object": "custmast", "name": "Customer master"} in client.get("/api/v1/copybooks").json()["objects"]
+        dat = open("samples/vsam/CUSTMAST.dat", "rb").read()
+        found = client.post("/api/v1/suggest", files={"file": ("CUSTMAST.dat", dat)}, data={"source_system": "VSAM", "source_object": "custmast", "code_page": "cp037"}).json()
+        assert found["rows"] == 12 and found["source_object"] == "custmast" and "ADR-TYP-2" in found["columns"]
+        # an edit of the dictionary keeps its copybook; a .dat with no source object is refused with a sentence
+        assert client.put("/api/v1/dictionaries/custmast", json={"name": "Customer master", "rows": read["rows"]}, headers=auth).status_code == 200
+        assert client.post("/api/v1/suggest", files={"file": ("CUSTMAST.dat", dat)}, data={"source_system": "VSAM", "source_object": "custmast"}).status_code == 200
+        refused = client.post("/api/v1/suggest", files={"file": ("CUSTMAST.dat", dat)}, data={"source_system": "VSAM"})
+        assert refused.status_code == 422 and "copybook" in refused.json()["detail"]
+        wrong = client.post("/api/v1/suggest", files={"file": ("CUSTMAST.dat", dat[:-3])}, data={"source_system": "VSAM", "source_object": "custmast"})
+        assert wrong.status_code == 422 and "whole number" in wrong.json()["detail"]
+        # 88 levels: GNDR's M and F are matched to a code list by their labels Male and Female
+        frame = copybook.read(dat, book)
+        assert frame["GNDR"].tolist()[:3] == ["M", "F", ""] and main._source_names()["custmast"]["labels"]["GNDR"] == {"M": "Male", "F": "Female"}
+    finally:
+        client.delete("/api/v1/dictionaries/custmast", headers=auth)
+        main.db.set_setting("copybook:custmast", "")

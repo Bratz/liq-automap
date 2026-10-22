@@ -145,6 +145,7 @@ function upload(file: File, extra: Record<string, string> = {}) {
   for (const f of moreFiles) body.append("more", f);
   if (sourceObject) body.append("source_object", sourceObject);
   if (Object.keys(sourceNames).length) body.append("source_names", JSON.stringify(sourceNames));
+  if (codePage) body.append("code_page", codePage);
   for (const [k, v] of Object.entries(extra)) body.append(k, v);
   return { method: "POST", body } satisfies RequestInit;
 }
@@ -351,7 +352,10 @@ export type Dictionary = {
   object: string; name: string; origin: "file" | "admin"; columns: number; key: string[]; mandatory: string[]; refers: Record<string, string>; rows: DictionaryRow[];
 };
 // A dictionary file as read: its headings, which heading is taken for what, and the rows it would be kept as
-export type DictionaryRead = { headings: string[]; roles: Record<string, string>; rows: DictionaryRow[]; sheets: string[]; sheet: string };
+export type DictionaryRead = {
+  headings: string[]; roles: Record<string, string>; rows: DictionaryRow[]; sheets: string[]; sheet: string;
+  copybook?: string; labels?: Record<string, number>; redefines?: string[]; // read from a COBOL copybook: its text, 88-level values per field, layouts not read
+};
 export const getDictionaries = (token: string) => call<Dictionary[]>("/dictionaries", { headers: auth(token) });
 /** Reads a CSV or Excel dictionary in any layout; nothing is stored. roles: the admin's own choice of headings. */
 export const readDictionary = (token: string, file: File, roles?: Record<string, string>, sheet?: string) => {
@@ -361,8 +365,16 @@ export const readDictionary = (token: string, file: File, roles?: Record<string,
   if (sheet) body.append("sheet", sheet);
   return call<DictionaryRead>("/dictionaries/read", { method: "POST", body, headers: auth(token) });
 };
-export const keepDictionary = (token: string, object: string, name: string, rows: DictionaryRow[]) =>
-  call<Dictionary[]>(`/dictionaries/${encodeURIComponent(object)}`, json("PUT", { name, rows }, token));
+// copybook: the text it was read from; "" for a dictionary read from another file; undefined for an edit (the object keeps its copybook)
+export const keepDictionary = (token: string, object: string, name: string, rows: DictionaryRow[], copybook?: string) =>
+  call<Dictionary[]>(`/dictionaries/${encodeURIComponent(object)}`, json("PUT", { name, rows, ...(copybook === undefined ? {} : { copybook }) }, token));
+
+// A fixed-width file is read with its source object's copybook, in a code page chosen for the file
+let codePage = "";
+export const setCodePage = (page: string) => {
+  codePage = page;
+};
+export const getCopybooks = () => call<{ objects: { object: string; name: string }[]; code_pages: Record<string, string> }>("/copybooks");
 export const deleteDictionary = (token: string, object: string) =>
   call<Dictionary[]>(`/dictionaries/${encodeURIComponent(object)}`, { method: "DELETE", headers: auth(token) });
 
