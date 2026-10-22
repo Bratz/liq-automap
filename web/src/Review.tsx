@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode }
 import {
   addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getFamilies, getWaiting, getValueModel, setValueModel, getRuleExamples, getTargets, proposeFamilies, getProposed, setFamilies, keepDictionary,
   readDictionary, readTargetZip, uploadTargetZip, readTargetData, uploadTargetData, setDemoTables, setRepeats, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
-  getValueMappings, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
+  getValueMappings, getTables, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
 } from "./api";
 import type { DataRead, Progress, ServiceStatus, ValueModels, ZipRead } from "./api";
 import type { Changes, Dictionary, Families, Family, DictionaryRead, DictionaryRow, DraftInfo, GlossaryEntry, Targets, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
@@ -1545,10 +1545,10 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
   const train = () => {
     setNote({ kind: "", text: "Retraining… this can take a minute or more. Suggestions keep working meanwhile." });
     void act(async () => {
-      const t = await retrain(token);
-      onTables(t);
+      const done = await retrain(token);
+      onTables(await getTables());
       load(); // the tables, the names and what waited are as the new models have them
-      return `Retrained the models for ${n(t.length, "table")}.`;
+      return `Retrained the models for ${n(done.tables, "table")}.`;
     });
   };
 

@@ -373,4 +373,4 @@ export const importNames = (token: string, file: File) => {
   body.append("file", file);
   return call<LogicalNames & { updated: number; unchanged: number; refused: number; refused_examples: string[] }>("/names/import", { method: "POST", body, headers: auth(token) });
 };
-export const retrain = (token: string) => call<TargetTable[]>("/train", { method: "POST", headers: auth(token) });
+export const retrain = (token: string) => call<{ tables: number; model_run: string }>("/train", { method: "POST", headers: auth(token) });

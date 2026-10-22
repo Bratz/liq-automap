@@ -2083,12 +2083,14 @@ def import_logical_names(file: UploadFile):
 @app.post("/api/v1/train", dependencies=[Depends(require_admin)])
 def train():
     """Retrain every table's model on its target data plus the approved columns of the stored
-    uploads, then swap them in."""
+    uploads, then swap them in. The answer is short: the page reads the tables with GET /tables. The whole list
+    (a quarter of a megabyte with the BaNCS code lists) at the end of a long request came through the Vercel
+    proxy cut short, and the page could not read it."""
     global _mappers, _sources
     mappers = _train()
     with _lock:
         _mappers, _sources = mappers, _source_names()
-    return tables()
+    return {"tables": len(mappers), "model_run": _run()}
 
 
 # Local convenience only: serves the built page if `npm run build` has been run in web/.

@@ -1163,7 +1163,8 @@ def test_a_target_table_is_added_on_the_page(monkeypatch):
     assert give(data)["added"] == ["T_INVOICE"]
     try:
         assert "T_INVOICE" not in {t["table"] for t in client.get("/api/v1/tables").json()}
-        trained = {t["table"]: t for t in client.post("/api/v1/train", headers=auth).json()}
+        assert client.post("/api/v1/train", headers=auth).json()["model_run"] == client.get("/api/v1/health").json()["model_run"]
+        trained = {t["table"]: t for t in client.get("/api/v1/tables").json()}
         assert trained["T_INVOICE"]["mandatory"] == ["T_INVOICE.INV_ID", "T_INVOICE.INV_DT"] and trained["T_INVOICE"]["coded"] == {"T_INVOICE.STAT": "d_InvStat"}
         src = data.set_axis(["invoice_id", "invoice_dt", "amount", "status"], axis=1).head(20)
         plan = {a["target"].split(".")[1]: a["sources"] for a in _plan(src, "T_INVOICE", "INV-SYS").json()["assignments"]}
