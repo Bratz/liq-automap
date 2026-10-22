@@ -23,7 +23,7 @@ _MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT",
 # date format -> where year, month and day start (1-based); the month is two digits unless given as a name
 _DATE_PARTS = {
     "YYYY-MM-DD": (1, 6, 9), "DD/MM/YYYY": (7, 4, 1), "DD-MM-YYYY": (7, 4, 1), "DD.MM.YYYY": (7, 4, 1), "MM/DD/YYYY": (7, 1, 4),
-    "YYYY/MM/DD": (1, 6, 9), "YYYYMMDD": (1, 5, 7), "DD-Mon-YYYY": (8, 4, 1), "DD Mon YYYY": (8, 4, 1),
+    "YYYY/MM/DD": (1, 6, 9), "YYYYMMDD": (1, 5, 7), "DD-Mon-YYYY": (8, 4, 1), "DD Mon YYYY": (8, 4, 1), "YYYY-MM-DD HH:MM:SS.f": (1, 6, 9),
 }
 
 
@@ -218,6 +218,7 @@ def _one(rule, params, cols, names):
             mm = f"CASE UPPER({_sub(x, month, 3)}) {whens} END"
         notes.append(f"Date read as {fmt} by character position: assumes two-digit days and months.")
         part = {"YYYY": _sub(x, year, 4), "MM": mm, "DD": _sub(x, day, 2)}
+        to = to.replace("HH:MM:SS.f", "00:00:00.0")  # a date: the time is midnight
         written = " || ".join(part.get(piece, lit(piece)) for piece in re.split("(YYYY|MM|DD)", to) if piece)  # e.g. YYYYMMDD, DD/MM/YYYY
         return f"CASE WHEN {_blank(x)} THEN '' ELSE {written} END", notes
     if rule == "number":

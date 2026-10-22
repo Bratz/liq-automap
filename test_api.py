@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 
 import api.main as main
 import automap
+import bench
+import planner
 
 client = TestClient(main.app)
 LOAN = automap.synthetic()["loan"].head(100)
@@ -1156,7 +1158,8 @@ def test_a_target_table_is_added_on_the_page(monkeypatch):
     added = {t["table"]: t for t in up("zip", "T_INVOICE_metadata.xlsx", book.getvalue(), roles=roles).json()["tables"]}["T_INVOICE"]
     assert (added["origin"], added["columns"], added["waiting"], added["data"]) == ("uploaded", 4, "added", False)  # not offered until the model is retrained
     give = lambda frame: up("data", "invoices.csv", frame.to_csv(index=False).encode(), pairs=json.dumps({"invoices.csv": "T_INVOICE"})).json()
-    assert give(data.drop(columns="AMT"))["left_out"][0]["problem"].endswith("not in the data: AMT") and "not in the dictionary: EXTRA" in give(data.assign(EXTRA="x"))["left_out"][0]["problem"]
+    assert give(data.drop(columns="AMT"))["left_out"][0]["problem"].endswith("not in the data: AMT")              # a column missing: refused
+    assert give(data.assign(EXTRA="x"))["dropped"] == {"T_INVOICE": ["EXTRA"]}                                   # one the metadata has not: left out, listed
     assert give(data)["added"] == ["T_INVOICE"]
     try:
         assert "T_INVOICE" not in {t["table"] for t in client.get("/api/v1/tables").json()}
@@ -1334,8 +1337,8 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     assert "not in the data: VALUE_DT, NARRATIVE" in files["LOAN_SCHEDULE.xlsx"]["problem"]
     assert "ACCOUNT_MASTER" not in {t["table"] for t in client.get("/api/v1/targets", headers=auth).json()["tables"]}   # reading keeps nothing
     # a heading the admin points elsewhere is applied to every file
-    wrong = send("/read", roles=json.dumps({"column": "Short Description"})).json()
-    assert wrong["roles"]["column"] == "Short Description" and all("the data and the dictionary must have the same columns" in f["problem"] for f in wrong["files"] if f["file"] != "READ_ME.txt")
+    wrong = send("/read", roles=json.dumps({"column": "Short Description"})).json()   # no sheet has those as its columns: no data sheet is found
+    assert wrong["roles"]["column"] == "Short Description" and all(f["note"].startswith("No data yet") for f in wrong["files"] if f["file"] != "READ_ME.txt")
     assert "none has the heading No Such" in send("/read", roles=json.dumps({"column": "No Such"})).json()["files"][0]["problem"]
     one = send("", roles=json.dumps(read["roles"]), tables=json.dumps(["BRANCH_REF"])).json()   # only the ones chosen
     assert one["added"] == ["BRANCH_REF"] and {"file": "TXN_LEDGER.xlsx", "problem": "not chosen"} in one["left_out"] and one["zip"] == {"files": 60, "mb": 50}
@@ -1422,14 +1425,14 @@ def test_target_tables_from_their_metadata_and_later_their_data(monkeypatch):
 
 def test_a_table_that_comes_with_the_application_is_replaced_by_its_uploaded_metadata(monkeypatch):
     import io as _io
-    auth, T = _admin(monkeypatch), "IDS_GBP_BP_DOCUMNT"
+    auth, T = _admin(monkeypatch), "covenant"
     meta = pd.DataFrame([["DOC_TXN_NUM", "Document transaction number", "VARCHAR2", "20", "Y", "Y"], ["DOC_STAT", "Document status", "CHAR", "1", "", ""]],
                         columns=["Column Name", "Short Description", "Data Type", "Length", "Mandatory", "Primary Key"])
     book = _io.BytesIO()
     meta.to_excel(book, index=False)
     up = lambda path, **form: client.post(f"/api/v1/targets/zip{path}", files={"file": (f"{T}_metadata.xlsx", book.getvalue())}, data=form, headers=auth)
     read = up("/read").json()
-    assert read["files"][0]["replaces"] == "repository" and read["files"][0]["problem"] == ""                     # the page asks before replacing it
+    assert read["files"][0]["replaces"] == "demo" and read["files"][0]["problem"] == ""                           # the page asks before replacing it
     try:
         assert up("", roles=json.dumps(read["roles"])).json()["added"] == [T]
         trained = main._train()[T]
@@ -1437,4 +1440,48 @@ def test_a_table_that_comes_with_the_application_is_replaced_by_its_uploaded_met
         assert trained.logical[f"{T}.DOC_STAT"] == "Document status"
     finally:
         assert client.delete(f"/api/v1/targets/{T}", headers=auth).status_code == 200
-    assert len(main._train()[T].targets) == 23                                                                 # back to the repository's own
+    assert len(main._train()[T].targets) == 8                                                                  # back to the demo's own
+
+
+def test_target_files_shaped_like_the_bancs_interface_specifications(monkeypatch):
+    # as the IDS workbooks and their extracts come: a change log before the dictionary, a title row, a source half,
+    # "NA" as a status, a mark revised in its cell, defaults plain and conditional, a type still TBD; data separated
+    # by |, rows ending in extra separators, load-control columns, a name in another case, dates with a time
+    import io as _io
+    auth = _admin(monkeypatch)
+    heads = ["S.No", "SHORT DESCRIPTION", "DATABASE FIELD NAME", "FIELD DESCRIPTION", "VALID VALUES", "TARGET COMMENTS", "DATA TYPE", "FIELD LENGTH",
+             "MAPPING STATUS", "M/O/CM", "SOURCE SYSTEM", "TABLE/FILE NAME", "DATA FIELD NAME", "FIELD DESCRIPTION"]
+    rows = [["1", "Row Id", "ROW_ID", "ROW_ID", "", "Not populated in BaNCS", "VARCHAR2", "20", "YES", "M", "", "", "", ""],
+            ["2", "Opening Date", "OPENG_DT", "Opened on", "", "Expected format is YYYYMMDD", "DATE", "8", "YES", "M", "", "", "", ""],
+            ["3", "BP Type", "BP_TYPE", "BP type", "", "Defaulted to 1", "NUMBER", "2", "DEFAULT", "M", "", "", "", ""],
+            ["4", "Language", "CORR_LNG", "Language", "", "Defaulted to English. if none applicable", "VARCHAR2", "10", "YES", "O", "", "", "", ""],
+            ["5", "Old Account no", "OLD_ACNT_NO", "Old Account no", "", "", "VARCHAR2", "20", "NA", "O", "", "", "", ""],
+            ["6", "Mobile", "TLPHN_NUM_Mobile", "Mobile number", "", "", "TBD", "", "NA\nYES", "O\nM", "", "", "", ""]]
+    book = _io.BytesIO()
+    with pd.ExcelWriter(book) as w:
+        pd.DataFrame([["Change Log"], ["Version", "Date", "Author", "Description of Change"], ["V1.0", "2020-10-25", "A", "Base"]]).to_excel(w, "Change_Log", header=False, index=False)
+        pd.DataFrame([["Target information"], [], heads, *rows]).to_excel(w, "Business_Partner", header=False, index=False)
+    up = lambda path, name, raw, **form: client.post(f"/api/v1/targets/{path}", files={"file": (name, raw)}, data=form, headers=auth)
+    read = up("zip/read", "IDS_GBP_BP_SAMPLE_V1.15.xlsx", book.getvalue()).json()
+    f = read["files"][0]
+    assert (f["table"], f["columns"], f["problem"]) == ("BP_SAMPLE", 6, "") and read["roles"]["code"] == ""   # the source half is not read
+    assert up("zip", "IDS_GBP_BP_SAMPLE_V1.15.xlsx", book.getvalue(), roles=json.dumps(read["roles"])).json()["added"] == ["BP_SAMPLE"]
+    try:
+        d = pd.read_csv(io.StringIO(main.db.targets()["BP_SAMPLE"]["dictionary"]), dtype=str, keep_default_na=False).set_index("column")
+        assert d["mandatory"].tolist() == ["Y", "Y", "Y", "", "", "Y"] and d.loc["TLPHN_NUM_Mobile", "status"] == ""     # O then M: M; NA then YES: mapped
+        assert d.loc["OLD_ACNT_NO", "status"] == "na" and d.loc["BP_TYPE", "default"] == "1" and d.loc["CORR_LNG", "default"] == ""
+        assert d.loc["CORR_LNG", "hint"].startswith("Defaulted to English") and d.loc["TLPHN_NUM_Mobile", "datatype"] == "VARCHAR(4000)"
+        extract = ("ROW_ID|OPENG_DT|BP_TYPE|CORR_LNG|OLD_ACNT_NO|TLPHN_NUM_MOBILE|STATUS|ERR_MSG\n"
+                   + "".join(f"R{i:09d}|2001-03-17 00:00:00.0|1|EN||9999{i:04d}|2|\n" for i in range(30)) + "R000000099|2001-03-17 00:00:00.0|1|NA||99990099|2||||\n")
+        got = up("data/read", "BP_SAMPLE.CSV", extract.encode()).json()["files"][0]
+        assert (got["guess"], len(got["columns"]), got["rows"], got["problem"]) == ("BP_SAMPLE", 8, 31, "")
+        added = up("data", "BP_SAMPLE.CSV", extract.encode(), pairs=json.dumps({"BP_SAMPLE.CSV": "BP_SAMPLE"})).json()
+        assert added["added"] == ["BP_SAMPLE"] and added["dropped"] == {"BP_SAMPLE": ["STATUS", "ERR_MSG"]}
+        kept = pd.read_csv(io.StringIO(main.db.targets()["BP_SAMPLE"]["data"]), dtype=str, keep_default_na=False)
+        assert list(kept.columns) == list(d.index) and "NA" in set(kept.CORR_LNG)                                       # the metadata's spelling; NA kept as text
+        trained = main._train()["BP_SAMPLE"]
+        assert trained.profiles["BP_SAMPLE.OPENG_DT"]["date_format"] == "YYYY-MM-DD HH:MM:SS.f"
+        plan = planner.plan(trained, pd.DataFrame({"opened": ["2001-03-17 00:00:00.0"] * 5, "lang": ["EN"] * 5}), bench.LOG, "s")
+        assert plan["hints"] == {"BP_SAMPLE.CORR_LNG": "Defaulted to English. if none applicable"} and "BP_SAMPLE.OLD_ACNT_NO" in plan["held"]
+    finally:
+        assert client.delete("/api/v1/targets/BP_SAMPLE", headers=auth).status_code == 200

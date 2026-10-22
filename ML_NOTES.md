@@ -1669,3 +1669,40 @@ mapping status was not used at all. Three changes, as the user chose:
   as the specification says, which the bench's truth (written before) does not.
 - Not done (item 4, asked separately): reading valid values written the specification's way, the list
   name and its values in one cell ("d_DocRqdPurpose : 1-AccountOpening", "2->Not Received").
+
+### The first real target files (2026-10-22)
+
+Four BaNCS interface specifications (IDS_GBP_BP_ADDRESS_V1.5, _BASIC_V1.15, _CONTACT_V1.4, _IDENTFN_V1.5)
+and their extracts (BP_ADDRESS.CSV and so on), uploaded through the page on the local preview. At first
+nothing could be added. What was wrong, and what was done:
+
+- **Every workbook was refused**: its change log, sign-off and issue sheets were taken for the data sheet.
+  A sheet is now taken for the data only if most of the dictionary's columns are among its headings.
+- **Three extracts are separated by |**, and some rows end in more separators than the header has
+  columns. A CSV is now read with whichever of , | ; or tab splits its first row most; empty trailing
+  fields are dropped, a row with real values beyond the header still fails. (The same reader serves the
+  source files on Map a file.)
+- **"NA" was read as a missing value** in workbooks and CSVs (pandas' default): a mapping status NA
+  looked blank (17 columns of BASIC), and a STATE value NA was lost. Only an empty cell is missing now.
+- **The source half of a specification was read**: TABLE/FILE NAME was taken for the code-list heading.
+  The headings from SOURCE SYSTEM on are now left out.
+- **Extracts carry ~23 load-control columns** (STATUS, ERR_MSG, LST_UPDATE, USR, BP_ID, NUM1-4,
+  ATRBT1-4 ...). As the user chose, they are left out of the kept data and listed; a column the
+  metadata has and the file lacks still refuses the file. Names are matched without regard to case and
+  spaces (TLPHN_NUM_Mobile, "AREA_CODE ", EXT_VAL21 with a non-breaking space).
+- **Dates are written 2011-02-22 00:00:00.0**, which no date format matched: added as
+  "YYYY-MM-DD HH:MM:SS.f" (read; written with the time at midnight, in SQL too).
+- **Revised marks** ("O" then "M" in one cell, "NA" then "YES"): the last line counts.
+- **Defaults**: only a plain "Defaulted to X" is a constant. One under a condition ("Defaulted to
+  English. if none applicable", "can be defaulted to 5 for Individual") is shown beside the column as a
+  hint; "default can be 01-01-1900" had been read as the value "can". A mapping status DEFAULT with no
+  value is a hint too.
+- **A datatype TBD** is taken as text.
+- **Table names**: the table is the data file's name, so the workbook's name loses its IDS_<system>_
+  prefix and its version: IDS_GBP_BP_ADDRESS_V1.5 is BP_ADDRESS.
+- Result: four tables added (101, 36, 26, 23 columns); data for BASIC, CONTACT and IDENTFN, 69
+  load-control columns left out; BP_ADDRESS stays on its names, because its metadata lists DIST and TALUK
+  and its extract does not. Trained: dates recognised in BASIC and IDENTFN; 17 NA columns held in BASIC.
+- Still open: no code lists from these workbooks, because their valid values are written in several
+  ways and some refer to code-list sheets (item 4, waiting on these very files); no column is marked as
+  the key; the repository's BaNCS table keeps the name IDS_GBP_BP_DOCUMNT while these lose the prefix.

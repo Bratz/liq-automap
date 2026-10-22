@@ -579,6 +579,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
                       <input type="text" className="control-sm mt-1 block w-full min-w-[11rem]" maxLength={500} placeholder="Note" aria-label={`The note on ${column(t)}`}
                              value={notes[t] ?? ""} onChange={(e) => ed.note(t, e.target.value)} />
                     )}
+                    {plan.hints?.[t] && <div className="caption mt-1 max-w-[16rem]">Specification: {plan.hints[t]}</div>}
                     </>
                   );
                   if (!r)
@@ -602,6 +603,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
                             {plan.held?.[t] && (
                               <Badge tone="neutral">{plan.held[t] === "na" ? "Not mapped in this migration (specification: NA)" : "Derived: needs a rule (specification)"}</Badge>
                             )}
+
                           </span>
                         </td>
                         <td data-label="Other sources">{otherSources(t, [])}</td>

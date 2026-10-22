@@ -423,9 +423,9 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
     const table = pairs[file];
     const want = dataRead?.tables[table]?.columns ?? [];
     if (!table) return "No table chosen: it is not added.";
-    const missing = want.filter((c) => !columns.includes(c)), extra = columns.filter((c) => !want.includes(c));
-    if (missing.length || extra.length)
-      return `Its columns are not ${table}'s` + (missing.length ? `; not in the file: ${missing.slice(0, 6).join(", ")}` : "") + (extra.length ? `; not in the metadata: ${extra.slice(0, 6).join(", ")}` : "") + ".";
+    const key = (c: string) => c.replace(/\s+/g, "").toUpperCase(); // TLPHN_NUM_Mobile is TLPHN_NUM_MOBILE
+    const missing = want.filter((c) => !columns.some((g) => key(g) === key(c)));
+    if (missing.length) return `Not in the file, and the metadata has them: ${missing.slice(0, 8).join(", ")}${missing.length > 8 ? ` and ${missing.length - 8} more` : ""}.`;
     if (Object.entries(pairs).some(([f, t]) => t === table && f !== file)) return `Another file is chosen for ${table} too.`;
     return "";
   };
@@ -612,6 +612,11 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
                           <td>
                             {f.file}
                             {!f.problem && <div className="caption tabular-nums">{f.columns.length} columns · {f.rows > f.kept ? `${f.kept} of ${f.rows}` : f.kept} {f.kept === 1 ? "row" : "rows"} kept</div>}
+                            {!f.problem && table && !why && (() => {
+                              const key = (c: string) => c.replace(/\s+/g, "").toUpperCase();
+                              const extra = f.columns.filter((c) => !dataRead.tables[table].columns.some((w) => key(w) === key(c)));
+                              return extra.length ? <div className="caption">Left out, not in the metadata: {extra.slice(0, 8).join(", ")}{extra.length > 8 ? ` and ${extra.length - 8} more` : ""}</div> : null;
+                            })()}
                           </td>
                           <td>
                             {!f.problem && (
@@ -1762,7 +1767,8 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
             act(async () => {
               const r = await uploadTargetData(token, file, chosen);
               setTargets(r);
-              return `Added the data of ${n(r.added.length, "table")}: ${r.added.join(", ")}. Retrain to use it.`;
+              const left = Object.values(r.dropped ?? {}).reduce((sum, cols) => sum + cols.length, 0);
+              return `Added the data of ${n(r.added.length, "table")}: ${r.added.join(", ")}.${left ? ` ${n(left, "column")} not in the metadata left out.` : ""} Retrain to use it.`;
             })
           }
           onAddZip={(file, roles, chosen) =>

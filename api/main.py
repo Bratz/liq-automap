@@ -1416,7 +1416,7 @@ def _sheet(file, sheet):
         if raw[:2] == b"PK":  # a workbook
             book = pd.ExcelFile(io.BytesIO(raw))
             sheets = [str(s) for s in book.sheet_names]
-            table = book.parse(sheet if sheet in sheets else sheets[0], header=None, dtype=str)
+            table = book.parse(sheet if sheet in sheets else sheets[0], header=None, dtype=str, **automap.TEXT_ONLY)
         else:
             table = pd.read_csv(io.BytesIO(raw), header=None, dtype=str, sep=None, engine="python")
     except Exception:
@@ -1502,6 +1502,9 @@ def target_tables():
     return _targets()
 
 
+UNDECIDED = re.compile(r"(?i)^(tbd|tbc|to be decided|\?)$")  # a datatype not yet decided in the specification
+
+
 def _target(table, name, said, frame, codes, spec=""):
     """What is kept of an uploaded target table (db.set_target), from its dictionary in the kept form, its data
     and its code lists (code_name, code_value, description; or None). ValueError says what does not fit."""
@@ -1512,10 +1515,10 @@ def _target(table, name, said, frame, codes, spec=""):
         raise ValueError("the data and the dictionary must have the same columns"
                          + (f"; not in the data: {', '.join(missing[:6])}" if missing else "") + (f"; not in the dictionary: {', '.join(extra[:6])}" if extra else ""))
     get = lambda c: said[c].str.strip() if c in said else pd.Series("", index=said.index)
-    typed = [f"{t}({n})" if t and n else t or "VARCHAR(4000)" for t, n in zip(get("datatype"), get("length"))]  # a column of no declared type is text
+    typed = [f"{t}({n})" if t and n else t or "VARCHAR(4000)" for t, n in zip(get("datatype").str.replace(UNDECIDED, "", regex=True), get("length"))]  # no declared type: text
     dictionary = pd.DataFrame({"table": table, "column": said["column"], "datatype": typed, "code_name": get("code"), "mandatory": get("mandatory"),
                                "key": get("key"), "name": get("name"), "long": get("long"),  # long: kept, not used in any score yet
-                               "status": get("status"), "default": get("default")})
+                               "status": get("status"), "default": get("default"), "hint": get("hint")})
     used = set(dictionary.code_name) - {""}
     if used - (set(codes.code_name) if codes is not None else set()):
         raise ValueError(f"no values given for the code lists the dictionary names: {', '.join(sorted(used - (set(codes.code_name) if codes is not None else set()))[:6])}")
@@ -1533,7 +1536,7 @@ def _workbook(name, read, mark):
     sheets = _zip_sheets.setdefault(mark, {})
     if name not in sheets:
         try:
-            sheets[name] = {s: automap.dictionary_table(t) for s, t in pd.read_excel(io.BytesIO(read()), sheet_name=None, header=None, dtype=str).items()}
+            sheets[name] = {s: automap.dictionary_table(t) for s, t in pd.read_excel(io.BytesIO(read()), sheet_name=None, header=None, dtype=str, **automap.TEXT_ONLY).items()}
         except Exception:
             sheets[name] = None
     if sheets[name] is None:
@@ -1542,13 +1545,18 @@ def _workbook(name, read, mark):
 
 
 NO_DATA = "No data yet: added with its columns, types, names and code lists; suggestions for it rest on names until its data is added."
+VERSION = re.compile(r"[\s_\-]*v\d+(\.\d+)*$", re.I)  # IDS_GBP_BP_ADDRESS_V1.5
+IDS_PREFIX = re.compile(r"^IDS_[A-Za-z0-9]+_", re.I)  # an interface specification's name: IDS_<system>_<table>
 META_SUFFIX = re.compile(r"[\s_\-.]*(meta[\s_\-]?data|meta|data[\s_\-]?dictionary|dictionary|dict|schema)$", re.I)  # ACCOUNT_MASTER_metadata
 DATA_SUFFIX = re.compile(r"[\s_\-.]*(data|sample)$", re.I)  # ACCOUNT_MASTER_data
 
 
 def _table_of(name, suffix):
     """The table a file is for: its name without the extension and a suffix such as _metadata or _data."""
-    return re.sub(r"\W+", "_", suffix.sub("", Path(name).stem)).strip("_")
+    stem = Path(name).stem
+    if suffix is META_SUFFIX:  # a workbook: the table is named as its data file is (BP_ADDRESS.csv)
+        stem = IDS_PREFIX.sub("", VERSION.sub("", META_SUFFIX.sub("", stem)))
+    return re.sub(r"\W+", "_", suffix.sub("", stem)).strip("_")
 
 
 def _upload_files(file, kind):
@@ -1577,6 +1585,19 @@ def _upload_files(file, kind):
 def _has_data(t):
     """Whether a kept uploaded table has rows of data, or only its columns."""
     return len(pd.read_csv(io.StringIO(t["data"]), dtype=str)) > 0
+
+
+def _target_half(d):
+    """A specification's sheet without its "Source information" half: the headings from SOURCE SYSTEM on."""
+    names = [re.sub(r"\s+", " ", str(c)).strip().upper() for c in d.columns]
+    return d.iloc[:, :names.index("SOURCE SYSTEM")] if "SOURCE SYSTEM" in names else d
+
+
+def _same_names(wanted, given):
+    """{given column: wanted column} for the columns that are the same but for case and spaces (TLPHN_NUM_Mobile)."""
+    key = lambda c: re.sub(r"\s+", "", str(c)).upper()
+    want = {key(c): c for c in wanted}
+    return {c: want[key(c)] for c in given if key(c) in want}
 
 
 def _zip_tables(file, roles):
@@ -1608,7 +1629,7 @@ def _zip_tables(file, roles):
                 raise ValueError("its name gives no table name")
             if _origin(table) != "uploaded" and table in get_mappers():
                 row["replaces"] = _origin(table)  # "repository" or "demo": the page asks before replacing it
-            sheets = _workbook(path, read, mark)
+            sheets = {s: _target_half(d) for s, d in _workbook(path, read, mark).items()}
             found = {s: {**automap.dictionary_roles(d, automap.TARGET_ROLES), **{r: h for r, h in given.items() if r in automap.TARGET_ROLES and (h in d.columns or h == "")}}
                      for s, d in sheets.items() if not d.empty}
             found = {s: r for s, r in found.items() if r["column"] and (not given.get("column") or r["column"] == given["column"])}
@@ -1620,7 +1641,9 @@ def _zip_tables(file, roles):
             said = pd.DataFrame(automap.dictionary_rows(sheets[at], found[at]), dtype=str).fillna("")
             row["columns"] = len(said)
             row["detail"] = {"columns": said[["column", "name", "datatype", "length", "code"]].to_dict("records"), "codes": {}}
-            others = [d for s, d in sheets.items() if s != at and len(d)]  # a sheet holding the data, if there is one
+            # a sheet holding the data, if there is one: most of the dictionary's columns among its headings. A change
+            # log, a sign-off or a list of codes is no data sheet, and is passed over.
+            others = [d for s, d in sheets.items() if s != at and len(d) and len(_same_names(said["column"], d.columns)) >= 0.5 * len(said)]
             kept = pd.read_csv(io.StringIO(existing[table]["data"]), dtype=str).fillna("") if table in existing else None
             if others:  # the one nearest the dictionary's columns; one that does not fit is reported, not passed over
                 data = max(others, key=lambda d: len(set(said["column"]) & set(d.columns)))
@@ -1655,7 +1678,7 @@ def _data_tables(file, pairs=None):
         name = Path(path).name
         plain = _table_of(name, re.compile(r"(?!)"))  # CUSTOMER_DATA.csv is the table CUSTOMER_DATA if there is one, else CUSTOMER
         guess = plain if plain in existing else _table_of(name, DATA_SUFFIX)
-        row = {"file": name, "guess": guess if guess in existing else "", "table": "", "columns": [], "rows": 0, "kept": 0, "problem": ""}
+        row = {"file": name, "guess": guess if guess in existing else "", "table": "", "columns": [], "rows": 0, "kept": 0, "problem": "", "dropped": []}
         out.append(row)
         try:
             if not name.lower().endswith(".csv"):
@@ -1675,7 +1698,10 @@ def _data_tables(file, pairs=None):
             if table not in existing:
                 raise ValueError("no table chosen for it" if not table else f"no uploaded target table is called {table}")
             t = existing[table]
-            said = pd.read_csv(io.StringIO(t["dictionary"]), dtype=str).fillna("").rename(columns={"code_name": "code"})
+            said = pd.read_csv(io.StringIO(t["dictionary"]), dtype=str, **automap.TEXT_ONLY).fillna("").rename(columns={"code_name": "code"})
+            same = _same_names(said["column"], data.columns)
+            row["dropped"] = [c for c in data.columns if c not in same]  # load-control columns and the like: not the table's
+            data = data[list(same)].rename(columns=same)
             codes = pd.read_csv(io.StringIO(t["codes"]), dtype=str).fillna("") if t["codes"] else None
             row["keep"] = {**t, "data": _target(table, t["name"], said, data.sample(row["kept"], random_state=0).sort_index(), codes, t["spec"])["data"]}
         except ValueError as e:
@@ -1688,7 +1714,7 @@ def read_target_data(file: UploadFile):
     """Data CSVs, read for the admin to pair with the uploaded target tables: per file its columns and the table
     its name suggests, and per table its columns and whether it has data. Nothing is kept."""
     tables = {t: {"columns": list(pd.read_csv(io.StringIO(f["dictionary"]), dtype=str)["column"]), "data": _has_data(f)} for t, f in sorted(db.targets().items())}
-    return {"files": _data_tables(file), "tables": tables, "sample_rows": SAMPLE_ROWS}
+    return {"files": [{k: v for k, v in f.items() if k != "keep"} for f in _data_tables(file)], "tables": tables, "sample_rows": SAMPLE_ROWS}
 
 
 @app.post("/api/v1/targets/data", dependencies=[Depends(require_admin)])
@@ -1706,7 +1732,8 @@ def upload_target_data(file: UploadFile, pairs: str = Form(...)):
     for f in files:
         if "keep" in f:
             db.set_target(f["table"], f["keep"])
-    return {**_targets(), "added": [f["table"] for f in files if "keep" in f], "left_out": [{"file": f["file"], "problem": f["problem"]} for f in files if "keep" not in f]}
+    return {**_targets(), "added": [f["table"] for f in files if "keep" in f], "left_out": [{"file": f["file"], "problem": f["problem"]} for f in files if "keep" not in f],
+            "dropped": {f["table"]: f["dropped"] for f in files if "keep" in f and f["dropped"]}}
 
 
 @app.post("/api/v1/targets/zip/read", dependencies=[Depends(require_admin)])

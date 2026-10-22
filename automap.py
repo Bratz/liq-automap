@@ -248,7 +248,8 @@ def dictionary_rows(d, roles):
     """The table in the kept form: one {DICTIONARY} per row that names a column. key and mandatory become Y or
     blank (MANDATORY / OPTIONAL, PRIMARY KEY, Y / N are all read); VARCHAR2(60) gives its length."""
     get = lambda role: d[roles[role]].astype(str).str.strip() if roles.get(role) in d.columns else pd.Series("", index=d.index)
-    yes = lambda s: ["Y" if v.casefold().strip() in YES else "" for v in s]
+    last = lambda s: s.str.split("\n").str[-1].str.strip()  # "O\nM": changed from O to M, as a change log says
+    yes = lambda s: ["Y" if v.casefold().strip() in YES else "" for v in last(s)]
     datatype = get("datatype").str.upper()
     inline = datatype.str.extract(r"^([A-Z_0-9 ]+?)\s*\(\s*(\d+)")
     length = get("length").str.extract(r"(\d+)")[0].fillna(inline[1]).fillna("")
@@ -256,7 +257,8 @@ def dictionary_rows(d, roles):
                         "datatype": inline[0].fillna(datatype).str.strip(), "length": length, "refers": get("refers")})
     if "code" in roles:  # a target's dictionary: the code list a column takes its values from, and no links
         out = out.drop(columns="refers").assign(code=get("code"), long=get("long"), allowed=get("allowed"),
-                                                status=[mapping_status(v) for v in get("status")], default=[default_of(v) for v in get("comments")])
+                                                status=[mapping_status(v) for v in last(get("status"))], default=[default_of(v) for v in get("comments")],
+                                                hint=[hint_of(c, s) for c, s in zip(get("comments"), last(get("status")))])
     return out[out["column"] != ""].to_dict("records")
 
 
@@ -267,10 +269,22 @@ def mapping_status(text):
     return "na" if v in ("na", "notapplicable", "notmapped", "notrequired") else "derived" if v.startswith("deriv") else ""
 
 
+CONDITION_WORDS = re.compile(r"\b(if|can|could|may|when|unless|otherwise|else|for|in case)\b", re.I)
+
+
 def default_of(text):
-    """The value a comment says a column is defaulted to ("Hence defaulted to 7" -> "7"), or ""."""
-    m = re.search(r"default(?:ed)?\s+(?:to|is|as|=)?\s*['\"]?([^\s'\",;]+?)['\"]?(?:[.,;\s]|$)", str(text), re.I)
-    return m.group(1) if m else ""
+    """The value a comment says a column is defaulted to ("Hence defaulted to 7" -> "7"), or "". Only a plain one:
+    "Defaulted to English. if none applicable" or "can be defaulted to 5 for Individual" is a hint (hint_of)."""
+    m = re.search(r"\bdefaulted\s+to\s+['\"]?([^\s'\",;]+?)['\"]?(?:[.,;\s]|$)", str(text), re.I)
+    return m.group(1) if m and not CONDITION_WORDS.search(str(text)) else ""
+
+
+def hint_of(comment, status=""):
+    """What the reviewer is shown beside a column: a default the specification gives under a condition."""
+    said = " ".join(str(comment).split())
+    if re.search(r"\bdefault", said, re.I) and not default_of(said):
+        return said[:200]
+    return "The specification's mapping status is DEFAULT." if re.sub(r"[^a-z]", "", str(status).casefold()) == "default" and not default_of(said) else ""
 
 
 def load_spec(target_dir):
@@ -279,8 +293,8 @@ def load_spec(target_dir):
     d = pd.read_csv(Path(target_dir) / DATATYPES_FILE, dtype=str, keep_default_na=False)
     out = {}
     for _, r in d.iterrows():
-        said = {"status": mapping_status(r.get("status", "")), "default": str(r.get("default", "")).strip()}
-        if said["status"] or said["default"]:
+        said = {"status": mapping_status(r.get("status", "")), "default": str(r.get("default", "")).strip(), "hint": str(r.get("hint", "")).strip()}
+        if said["status"] or said["default"] or said["hint"]:
             out[f"{r['table'].strip()}.{r['column'].strip()}"] = said
     return out
 
@@ -302,16 +316,30 @@ def load_table_names(target_dir):
     return {t.strip(): n.strip() for t, n in zip(d["table"], d["name"]) if n.strip()}
 
 
+TEXT_ONLY = {"keep_default_na": False, "na_values": [""]}  # only an empty cell is missing: "NA" (Namibia, not applicable) is kept
+
+
 def read_source(raw):
     """Uploaded CSV bytes -> DataFrame of strings. The first row is the column names: source files
-    always have headers."""
-    src = pd.read_csv(io.BytesIO(raw), dtype=str)
+    always have headers. Separated by commas, or by |, ; or tabs: whichever splits the first row most."""
+    head = raw[:4096].split(b"\n", 1)[0].decode("utf-8", "replace")
+    sep = max([",", "|", ";", "\t"], key=head.count)
+    try:
+        src = pd.read_csv(io.BytesIO(raw), dtype=str, sep=sep, **TEXT_ONLY)
+    except pd.errors.ParserError:  # rows ending in more separators than the header has columns
+        n = len(pd.read_csv(io.BytesIO(raw), dtype=str, sep=sep, nrows=0).columns)
+
+        def trim(fields):
+            if any(str(f).strip() for f in fields[n:]):
+                raise ValueError(f"a row has more values than the header has columns: {fields[:3]}")
+            return fields[:n]  # the extra fields are empty: dropped
+        src = pd.read_csv(io.BytesIO(raw), dtype=str, sep=sep, engine="python", on_bad_lines=trim, **TEXT_ONLY)
     src.columns = [str(c) for c in src.columns]
     return src
 
 
 def load_tables(target_dir):
-    return {p.stem: pd.read_csv(p, dtype=str) for p in sorted(Path(target_dir).glob("*.csv"))
+    return {p.stem: pd.read_csv(p, dtype=str, **TEXT_ONLY) for p in sorted(Path(target_dir).glob("*.csv"))
             if p.name not in (DATATYPES_FILE, CODES_FILE, TABLES_FILE)}
 
 

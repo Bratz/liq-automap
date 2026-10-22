@@ -28,6 +28,7 @@ export type Plan = {
   mandatory_unfilled: string[];
   unused: string[];
   fits_none: string[]; // unused columns that look like one of a family of lookalike targets and fit none of them well
+  hints?: Record<string, string>; // what the specification says of a column under a condition ("Defaulted to English. if none applicable")
   held?: Record<string, "na" | "derived">; // target columns the specification says are not mapped here, or are worked out: not filled by matching
   ranking: Record<string, Ranked[]>; // per target: every source column, best first
   sources: { name: string; sample: string }[]; // the columns the table's rules can read
@@ -320,7 +321,7 @@ export const readTargetData = (token: string, file: File) => call<DataRead>("/ta
 export const uploadTargetData = (token: string, file: File, pairs: Record<string, string>) => {
   const body = zipBody(file);
   body.append("pairs", JSON.stringify(pairs));
-  return call<Targets & { added: string[]; left_out: { file: string; problem: string }[] }>("/targets/data", { method: "POST", body, headers: auth(token) });
+  return call<Targets & { added: string[]; left_out: { file: string; problem: string }[]; dropped: Record<string, string[]> }>("/targets/data", { method: "POST", body, headers: auth(token) });
 };
 export const deleteTarget = (token: string, table: string) => call<Targets>(`/targets/${encodeURIComponent(table)}`, { method: "DELETE", headers: auth(token) });
 export const setDemoTables = (token: string, on: boolean) => call<Targets>("/targets/demo", json("PUT", { on }, token));

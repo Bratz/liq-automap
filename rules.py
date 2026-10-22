@@ -22,8 +22,9 @@ import pandas as pd
 DATE_FORMATS = {  # name shown to the reviewer -> strptime format. A date rule reads "format" and writes "to" (default ISO).
     "YYYY-MM-DD": "%Y-%m-%d", "DD/MM/YYYY": "%d/%m/%Y", "MM/DD/YYYY": "%m/%d/%Y", "DD-MM-YYYY": "%d-%m-%Y",
     "DD.MM.YYYY": "%d.%m.%Y", "YYYY/MM/DD": "%Y/%m/%d", "YYYYMMDD": "%Y%m%d", "DD-Mon-YYYY": "%d-%b-%Y",
-    "DD Mon YYYY": "%d %b %Y",
+    "DD Mon YYYY": "%d %b %Y", "YYYY-MM-DD HH:MM:SS.f": "%Y-%m-%d %H:%M:%S.%f",  # 2011-02-22 00:00:00.0, as database extracts write a date
 }
+DATE_WRITE = {"YYYY-MM-DD HH:MM:SS.f": "%Y-%m-%d %H:%M:%S.0"}  # a date written in that form: the time is always midnight
 NUMBER_STYLES = {  # name -> (thousands separator, decimal separator). The target style is plain: 1234.56
     "1,234.56": (",", "."), "1.234,56": (".", ","), "1 234,56": (" ", ","), "1234,56": ("", ","),
 }
@@ -232,7 +233,8 @@ def _one(rule, columns, params=None, index=None):
         out = pd.Series([separator.join(v for v in row if v) for row in zip(*stripped)], index=s.index)
         return out, none
     if rule == "date":
-        fmt, to = (DATE_FORMATS.get(params.get(k), "%Y-%m-%d") for k in ("format", "to"))
+        fmt = DATE_FORMATS.get(params.get("format"), "%Y-%m-%d")
+        to = DATE_WRITE.get(params.get("to")) or DATE_FORMATS.get(params.get("to"), "%Y-%m-%d")
         parsed = s.map(lambda v: _parse_date(v, fmt, to) if v else "")
         return parsed.fillna(s).where(parsed.notna(), s), parsed.isna()          # unparseable: left as it was, and reported
     if rule == "number":
