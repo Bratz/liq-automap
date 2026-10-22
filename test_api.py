@@ -1505,3 +1505,25 @@ def test_a_renamed_target_table_takes_what_was_saved_under_its_old_name(tmp_path
         assert fam.table_name == "BP_DOCUMNT" and _json.loads(fam.groups)[0]["columns"] == ["BP_DOCUMNT.OLD_BP_NUM", "BP_DOCUMNT.OLD_ACNT_NO"]
         assert conn.execute(sa.select(dbmod.table_settings.c.table_name)).scalar() == "BP_DOCUMNT"
         assert conn.execute(sa.select(dbmod.mapping_notes.c.target)).scalar() == "BP_DOCUMNT.DOC_STAT"
+
+
+
+def test_several_files_chosen_at_once_are_one_upload(monkeypatch):
+    # the four workbooks, or the four CSVs, picked together in the file chooser rather than zipped
+    import io as _io, zipfile
+    auth = _admin(monkeypatch)
+    z = zipfile.ZipFile(open("samples/bulk/fictitious_metadata.zip", "rb"))
+    books = [("file", (n, z.read(n))) for n in ("ACCOUNT_MASTER_metadata.xlsx", "BRANCH_REF_metadata.xlsx")]
+    read = client.post("/api/v1/targets/zip/read", files=books, headers=auth).json()
+    assert [f["table"] for f in read["files"]] == ["ACCOUNT_MASTER", "BRANCH_REF"]
+    assert client.post("/api/v1/targets/zip", files=books, data={"roles": json.dumps(read["roles"])}, headers=auth).json()["added"] == ["ACCOUNT_MASTER", "BRANCH_REF"]
+    try:
+        d = zipfile.ZipFile(open("samples/bulk/fictitious_data.zip", "rb"))
+        csvs = [("file", (n, d.read(n))) for n in ("ACCOUNT_MASTER.csv", "BRANCH_REF.csv")]
+        got = client.post("/api/v1/targets/data/read", files=csvs, headers=auth).json()
+        assert [(f["file"], f["guess"]) for f in got["files"]] == [("ACCOUNT_MASTER.csv", "ACCOUNT_MASTER"), ("BRANCH_REF.csv", "BRANCH_REF")]
+        pairs = json.dumps({"ACCOUNT_MASTER.csv": "ACCOUNT_MASTER", "BRANCH_REF.csv": "BRANCH_REF"})
+        assert client.post("/api/v1/targets/data", files=csvs, data={"pairs": pairs}, headers=auth).json()["added"] == ["ACCOUNT_MASTER", "BRANCH_REF"]
+    finally:
+        for table in ("ACCOUNT_MASTER", "BRANCH_REF"):
+            client.delete(f"/api/v1/targets/{table}", headers=auth)

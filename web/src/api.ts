@@ -302,24 +302,25 @@ export type ZipFile = {
   detail?: { columns: { column: string; name: string; datatype: string; length: string; code: string }[]; codes: Record<string, string[]> }; // to look inside before adding
 };
 export type ZipRead = { roles: Record<string, string>; headings: string[]; files: ZipFile[]; sample_rows: number };
-const zipBody = (file: File, roles?: Record<string, string>, tables?: string[]) => {
+// several files chosen at once go as one upload; the server reads each, or each file of a zip
+const zipBody = (files: File[], roles?: Record<string, string>, tables?: string[]) => {
   const body = new FormData();
-  body.append("file", file);
+  files.forEach((f) => body.append("file", f));
   if (roles) body.append("roles", JSON.stringify(roles));
   if (tables) body.append("tables", JSON.stringify(tables));
   return body;
 };
-export const readTargetZip = (token: string, file: File, roles?: Record<string, string>) =>
-  call<ZipRead>("/targets/zip/read", { method: "POST", body: zipBody(file, roles), headers: auth(token) });
-export const uploadTargetZip = (token: string, file: File, roles: Record<string, string>, tables: string[]) =>
-  call<Targets & { added: string[]; left_out: { file: string; problem: string }[] }>("/targets/zip", { method: "POST", body: zipBody(file, roles, tables), headers: auth(token) });
+export const readTargetZip = (token: string, files: File[], roles?: Record<string, string>) =>
+  call<ZipRead>("/targets/zip/read", { method: "POST", body: zipBody(files, roles), headers: auth(token) });
+export const uploadTargetZip = (token: string, files: File[], roles: Record<string, string>, tables: string[]) =>
+  call<Targets & { added: string[]; left_out: { file: string; problem: string }[] }>("/targets/zip", { method: "POST", body: zipBody(files, roles, tables), headers: auth(token) });
 // Data CSVs for target tables added from their metadata, paired by name.
 // guess: the table the file's name suggests ("" if none); the admin pairs each file with a table.
 export type DataFile = { file: string; guess: string; columns: string[]; rows: number; kept: number; problem: string };
 export type DataRead = { files: DataFile[]; tables: Record<string, { columns: string[]; data: boolean }>; sample_rows: number };
-export const readTargetData = (token: string, file: File) => call<DataRead>("/targets/data/read", { method: "POST", body: zipBody(file), headers: auth(token) });
-export const uploadTargetData = (token: string, file: File, pairs: Record<string, string>) => {
-  const body = zipBody(file);
+export const readTargetData = (token: string, files: File[]) => call<DataRead>("/targets/data/read", { method: "POST", body: zipBody(files), headers: auth(token) });
+export const uploadTargetData = (token: string, files: File[], pairs: Record<string, string>) => {
+  const body = zipBody(files);
   body.append("pairs", JSON.stringify(pairs));
   return call<Targets & { added: string[]; left_out: { file: string; problem: string }[]; dropped: Record<string, string[]> }>("/targets/data", { method: "POST", body, headers: auth(token) });
 };

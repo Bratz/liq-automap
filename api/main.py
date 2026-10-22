@@ -1568,27 +1568,32 @@ def _table_of(name, suffix):
     return re.sub(r"\W+", "_", suffix.sub("", stem)).strip("_")
 
 
-def _upload_files(file, kind):
-    """(the upload's bytes, [(name, size, read)]): the file itself, or the files of a zip of them. kind: ".xlsx"
-    or ".csv", what the upload is for, said in the refusal."""
-    raw = file.file.read(UPLOAD_MB * 2**20 + 1)
+def _upload_files(uploads, kind):
+    """(the uploads' bytes together, [(name, size, read)]): each file itself, or the files of a zip of them. Several
+    files may be chosen at once. kind: ".xlsx" or ".csv", what the upload is for, said in a refusal."""
     refuse = HTTPException(400, f"could not read the file: it must be {'an Excel workbook (.xlsx)' if kind == '.xlsx' else 'a CSV'}, or a zip of them")
-    alone = [(Path(file.filename or "").name, len(raw), lambda: raw)]
-    if raw[:2] != b"PK":  # no zip, and so no workbook either
-        if kind != ".csv":
-            raise refuse
-        members = alone
-    else:
+    raws, members = [], []
+    for upload in uploads:
+        raw = upload.file.read(UPLOAD_MB * 2**20 + 1)
+        raws.append(raw)
+        if sum(map(len, raws)) > UPLOAD_MB * 2**20:
+            raise HTTPException(413, f"the upload is too large: at most {UPLOAD_MB} MB and {MAX_ZIP_FILES} files")
+        alone = [(Path(upload.filename or "").name, len(raw), lambda raw=raw: raw)]
+        if raw[:2] != b"PK":  # no zip, and so no workbook either
+            if kind != ".csv":
+                raise refuse
+            members += alone
+            continue
         try:
             z = zipfile.ZipFile(io.BytesIO(raw))
         except zipfile.BadZipFile:
             raise refuse
         inside = [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename and not Path(i.filename).name.startswith((".", "~$"))]
         # a workbook is itself a zip: it is one file, not the parts it is made of
-        members = alone if "[Content_Types].xml" in z.namelist() else [(i.filename, i.file_size, lambda i=i: z.read(i)) for i in inside]
-    if len(raw) > UPLOAD_MB * 2**20 or len(members) > MAX_ZIP_FILES or sum(size for _, size, _ in members) > 4 * UPLOAD_MB * 2**20:  # sizes as the zip declares them: nothing is unpacked before this
+        members += alone if "[Content_Types].xml" in z.namelist() else [(i.filename, i.file_size, lambda i=i, z=z: z.read(i)) for i in inside]
+    if len(members) > MAX_ZIP_FILES or sum(size for _, size, _ in members) > 4 * UPLOAD_MB * 2**20:  # sizes as the zip declares them: nothing is unpacked before this
         raise HTTPException(413, f"the upload is too large: at most {UPLOAD_MB} MB and {MAX_ZIP_FILES} files")
-    return raw, sorted(members, key=lambda m: m[0])
+    return b"".join(raws), sorted(members, key=lambda m: m[0])
 
 
 def _has_data(t):
@@ -1727,7 +1732,7 @@ def _data_tables(file, pairs=None):
 
 
 @app.post("/api/v1/targets/data/read", dependencies=[Depends(require_admin)])
-def read_target_data(file: UploadFile):
+def read_target_data(file: list[UploadFile]):
     """Data CSVs, read for the admin to pair with the uploaded target tables: per file its columns and the table
     its name suggests, and per table its columns and whether it has data. Nothing is kept."""
     tables = {t: {"columns": list(pd.read_csv(io.StringIO(f["dictionary"]), dtype=str)["column"]), "data": _has_data(f)} for t, f in sorted(db.targets().items())}
@@ -1735,7 +1740,7 @@ def read_target_data(file: UploadFile):
 
 
 @app.post("/api/v1/targets/data", dependencies=[Depends(require_admin)])
-def upload_target_data(file: UploadFile, pairs: str = Form(...)):
+def upload_target_data(file: list[UploadFile], pairs: str = Form(...)):
     """Keep the data of each file for the table the admin paired it with ({file: table}, JSON), replacing what
     the table had. A file whose columns are not exactly its table's is left out, with the reason. Learned
     from once the model is retrained."""
@@ -1754,7 +1759,7 @@ def upload_target_data(file: UploadFile, pairs: str = Form(...)):
 
 
 @app.post("/api/v1/targets/zip/read", dependencies=[Depends(require_admin)])
-def read_target_zip(file: UploadFile, roles: str = Form("")):
+def read_target_zip(file: list[UploadFile], roles: str = Form("")):
     """Several target tables in one zip, read for the admin to confirm: which heading is which (once, for every
     file), and per file its table, what was found, and what does not fit. Nothing is kept."""
     chosen, headings, files = _zip_tables(file, roles)
@@ -1763,7 +1768,7 @@ def read_target_zip(file: UploadFile, roles: str = Form("")):
 
 
 @app.post("/api/v1/targets/zip", dependencies=[Depends(require_admin)])
-def upload_target_zip(file: UploadFile, roles: str = Form(...), tables: str = Form("")):
+def upload_target_zip(file: list[UploadFile], roles: str = Form(...), tables: str = Form("")):
     """Keep the tables of the zip that fit, read with the headings the admin confirmed; an uploaded table of
     the same name is replaced. tables: a JSON list of the ones wanted (default: every one that fits).
     {"added": [tables], "left_out": [{"file", "problem"}]} with the target tables. They are learned from, and

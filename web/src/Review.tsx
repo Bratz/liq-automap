@@ -369,13 +369,14 @@ const TARGET_ROLE_LABEL: [string, string][] = [
 const ZIP_ROLE_LABEL: [string, string][] = [...TARGET_ROLE_LABEL, ["long", "Long description"], ["allowed", "Values it may take"]];
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");
 function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData, onDelete, onDemo }: {
-  onReadZip: (file: File, roles?: Record<string, string>) => Promise<ZipRead>; onAddZip: (file: File, roles: Record<string, string>, tables: string[]) => Promise<boolean>;
-  onReadData: (file: File) => Promise<DataRead>; onAddData: (file: File, pairs: Record<string, string>) => Promise<boolean>;
+  onReadZip: (files: File[], roles?: Record<string, string>) => Promise<ZipRead>; onAddZip: (files: File[], roles: Record<string, string>, tables: string[]) => Promise<boolean>;
+  onReadData: (files: File[]) => Promise<DataRead>; onAddData: (files: File[], pairs: Record<string, string>) => Promise<boolean>;
   found: Targets; busy: boolean;
   onDelete: (table: string) => void; onDemo: (on: boolean) => void; onRetrain: () => void;
 }) {
   const [several, setSeveral] = useState(false);
-  const [zip, setZip] = useState<File | null>(null);
+  const [zip, setZip] = useState<File[] | null>(null);
+  const chosenNames = (files: File[]) => (files.length === 1 ? files[0].name : `${files.length} files`);
   const [zipRead, setZipRead] = useState<ZipRead | null>(null);
   const [working, setWorking] = useState(""); // what the zip is waited for, in words
   const [zipProblem, setZipProblem] = useState("");
@@ -384,7 +385,7 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
   const [off, setOff] = useState<Set<string>>(new Set()); // the tables not to add
   const [dragging, setDragging] = useState(false);
   const closeZip = () => { setSeveral(false); setZip(null); setZipRead(null); setZipProblem(""); setShowHeadings(false); };
-  const readZip = async (file: File, roles?: Record<string, string>) => {
+  const readZip = async (file: File[], roles?: Record<string, string>) => {
     setZip(file);
     setZipProblem("");
     setWorking("Reading the file…");
@@ -400,11 +401,11 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
   };
   // the data upload: CSVs for tables already added, paired by name
   const [dataOpen, setDataOpen] = useState(false);
-  const [dataFile, setDataFile] = useState<File | null>(null);
+  const [dataFile, setDataFile] = useState<File[] | null>(null);
   const [dataRead, setDataRead] = useState<DataRead | null>(null);
   const [pairs, setPairs] = useState<Record<string, string>>({}); // file: the table it is the data of, "" for none
   const closeData = () => { setDataOpen(false); setDataFile(null); setDataRead(null); setZipProblem(""); };
-  const readData = async (file: File) => {
+  const readData = async (file: File[]) => {
     setDataFile(file);
     setZipProblem("");
     setWorking("Reading the file…");
@@ -460,18 +461,18 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
         <div className="space-y-3 border-b border-edge-subtle bg-surface-muted/40 px-4 py-3">
           <label
             onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
-            onDrop={(e) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f && !working) void readZip(f); }}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); const f = [...e.dataTransfer.files]; if (f.length && !working) void readZip(f); }}
             className={cn("flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-4 text-center caption focus-within:ring-2 focus-within:ring-accent-500",
                           dragging ? "border-accent-500 bg-surface-card" : "border-edge")}>
             <Upload className="h-5 w-5" aria-hidden />
-            <span className="text-body-sm font-medium text-neutral-800 dark:text-neutral-100">{zip ? `${zip.name} · choose or drop another` : "Drop the metadata here: an Excel workbook, or a zip of them, or choose one"}</span>
+            <span className="text-body-sm font-medium text-neutral-800 dark:text-neutral-100">{zip ? `${chosenNames(zip)} · choose or drop others` : "Drop the metadata here: Excel workbooks, or a zip of them, or choose one"}</span>
             <span>
               One workbook per table, named after it (ACCOUNT_MASTER.xlsx or ACCOUNT_MASTER_metadata.xlsx). The tables are added with their
               columns, types, names and code lists; their data comes next, under Add data. At most {found.zip.files} files and {found.zip.mb} MB.
               Nothing is kept until you add the tables.
             </span>
             <input type="file" accept=".zip,.xlsx" className="sr-only" aria-label="Metadata: an Excel workbook, or a zip of them" disabled={busy || !!working}
-                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void readZip(f); e.target.value = ""; }} />
+                   multiple onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length) void readZip(f); e.target.value = ""; }} />
           </label>
           {working && <p role="status" className="flex items-center gap-2 text-body-sm"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{working}</p>}
           {zipProblem && <Alert tone="error" role="alert">{zipProblem}</Alert>}
@@ -558,17 +559,15 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
               </table>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                {fit.length > 0 && (
-                  <Button size="xs" variant="accent" disabled={busy || !!working || chosen.length === 0}
-                          onClick={async () => {
-                            setWorking("Adding the tables…");
-                            const done = await onAddZip(zip, zipRead.roles, chosen.map((f) => f.table));
-                            setWorking("");
-                            if (done) closeZip();
-                          }}>
-                    {chosen.length === 0 ? "Tick a table to add it" : `Add ${chosen.length} ${chosen.length === 1 ? "table" : "tables"}`}
-                  </Button>
-                )}
+                <Button size="xs" variant="accent" disabled={busy || !!working || chosen.length === 0}
+                        onClick={async () => {
+                          setWorking("Adding the tables…");
+                          const done = await onAddZip(zip, zipRead.roles, chosen.map((f) => f.table));
+                          setWorking("");
+                          if (done) closeZip();
+                        }}>
+                  {fit.length === 0 ? "Add tables" : chosen.length === 0 ? "Tick a table to add it" : `Add ${chosen.length} ${chosen.length === 1 ? "table" : "tables"}`}
+                </Button>
                 <Button size="xs" variant="ghost" disabled={!!working} onClick={closeZip}>Cancel</Button>
                 <span className="caption">
                   {fit.length === 0 ? "Nothing here can be added: see why above, then choose another file."
@@ -584,17 +583,17 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
         <div className="space-y-3 border-b border-edge-subtle bg-surface-muted/40 px-4 py-3">
           <label
             onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
-            onDrop={(e) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f && !working) void readData(f); }}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); const f = [...e.dataTransfer.files]; if (f.length && !working) void readData(f); }}
             className={cn("flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-4 text-center caption focus-within:ring-2 focus-within:ring-accent-500",
                           dragging ? "border-accent-500 bg-surface-card" : "border-edge")}>
             <Upload className="h-5 w-5" aria-hidden />
-            <span className="text-body-sm font-medium text-neutral-800 dark:text-neutral-100">{dataFile ? `${dataFile.name} · choose or drop another` : "Drop the data here: a CSV, or a zip of them, or choose one"}</span>
+            <span className="text-body-sm font-medium text-neutral-800 dark:text-neutral-100">{dataFile ? `${chosenNames(dataFile)} · choose or drop others` : "Drop the data here: CSV files, or a zip of them, or choose one"}</span>
             <span>
               One CSV per table, named after it (ACCOUNT_MASTER.csv or ACCOUNT_MASTER_data.csv), its columns as the metadata lists them.
               The table must be added already, from its metadata; its data is replaced. Of each, at most 1000 rows are kept.
             </span>
             <input type="file" accept=".zip,.csv" className="sr-only" aria-label="Data: a CSV, or a zip of them" disabled={busy || !!working}
-                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void readData(f); e.target.value = ""; }} />
+                   multiple onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length) void readData(f); e.target.value = ""; }} />
           </label>
           {working && <p role="status" className="flex items-center gap-2 text-body-sm"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{working}</p>}
           {zipProblem && <Alert tone="error" role="alert">{zipProblem}</Alert>}
@@ -639,21 +638,21 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
                 </table>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                {dataChosen.length > 0 && (
-                  <Button size="xs" variant="accent" disabled={busy || !!working}
-                          onClick={async () => {
-                            setWorking("Adding the data…");
-                            const done = await onAddData(dataFile, Object.fromEntries(dataChosen.map((f) => [f.file, pairs[f.file]])));
-                            setWorking("");
-                            if (done) closeData();
-                          }}>
-                    Add the data of {dataChosen.length} {dataChosen.length === 1 ? "table" : "tables"}
-                  </Button>
-                )}
+                <Button size="xs" variant="accent" disabled={busy || !!working || dataChosen.length === 0}
+                        onClick={async () => {
+                          setWorking("Adding the data…");
+                          const done = await onAddData(dataFile, Object.fromEntries(dataChosen.map((f) => [f.file, pairs[f.file]])));
+                          setWorking("");
+                          if (done) closeData();
+                        }}>
+                  {dataChosen.length === 0 ? "Add the data" : `Add the data of ${dataChosen.length} ${dataChosen.length === 1 ? "table" : "tables"}`}
+                </Button>
                 <Button size="xs" variant="ghost" disabled={!!working} onClick={closeData}>Cancel</Button>
                 <span className="caption">
                   {Object.keys(dataRead.tables).length === 0 ? "No target table has been added from its metadata yet: add the metadata first."
-                    : dataChosen.length === 0 ? "Choose the table each file is the data of." : "Used once the model is retrained."}
+                    : dataChosen.length > 0 ? "Used once the model is retrained."
+                    : dataRead.files.some((f) => !f.problem && pairs[f.file]) ? "Nothing here can be added yet: see the reason beside each file."
+                    : "Choose the table each file is the data of."}
                 </span>
               </div>
             </>
