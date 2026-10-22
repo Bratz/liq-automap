@@ -1573,6 +1573,7 @@ def test_source_names_proposed_then_used_as_the_reviewer_accepted_them(monkeypat
 
 
 def test_a_source_system_remembers_its_approved_columns_for_its_next_file(monkeypatch):
+    monkeypatch.setattr(main, "ALLOW_WRITES", True)   # whatever a local .env says
     auth = _admin(monkeypatch)
     system = "MEMORY-SYS"
     first = LOAN.head(60).rename(columns={"loan_id": "LN-ID", "start_date": "ST-DT"})
