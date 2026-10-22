@@ -1,0 +1,73 @@
+code_name,code_value,description
+d_BPNationalID,1,RSA ID
+d_BPNationalID,2,Passport Number
+d_BPNationalID,3,RegistrationNumber
+d_BPNationalID,4,National ID Number
+d_BPNationalID,5,Tax Code
+d_BPNationalID,6,Employee ID Number
+d_BPNationalID,7,Swift Code
+d_BPNationalID,15,Foreign Passport
+d_BPNationalID,16,Settlement
+d_BPNationalID,17,EMSO Number
+d_BPNationalID,18,Social Security Number
+d_BPNationalID,19,Commercial Registration Number
+d_BPNationalID,20,Trade License No
+d_BPNationalID,21,Passport Number
+d_BPNationalID,22,Swiss Identification Card
+d_BPNationalID,25,Resident ID Number
+d_BPNationalID,26,Chambers Of Commerce ID Number
+d_BPNationalID,29,ElectricityBill
+d_BPNationalID,31,LPGConsumerNumber
+d_BPNationalID,35,Employee ID Card
+d_BPNationalID,36,Income Tax Return
+d_BPNationalID,38,GST ID
+d_BPNationalID,41,Trade License
+d_BPNationalID,42,Certificate of Incorporation
+d_BPNationalID,43,Articles of Association
+d_BPNationalID,45,Passport
+d_BPNationalID,46,Memorandum of Association
+d_BPNationalID,50,RFC
+d_BPNationalID,51,CURP
+d_BPNationalID,52,INAPAM
+d_BPNationalID,54,FFM
+d_BPNationalID,55,Milatary ID
+d_BPNationalID,56,Actual Milatary ID
+d_BPNationalID,57,Business Working II
+d_BPNationalID,58,Driver Licence
+d_BPNationalID,59,INE
+d_BPNationalID,64,PAN
+d_BPNationalID,65,Driving Licence
+d_BPNationalID,66,TIN
+d_BPNationalID,69,Partnership Agreement
+d_BPNationalID,70,Instrument trust
+d_BPNationalID,75,Registered Company ID Number
+d_BPNationalID,76,Civil ID Number
+d_BPNationalID,79,PA identity card
+d_BPNationalID,80,New immigrant certificate
+d_BPNationalID,81,Disability certificate
+d_BPNationalID,83,ID from a foreign country
+d_BPNationalID,86,Green card
+d_BPNationalID,87,Professional diploma
+d_BPNationalID,88,Worker Card
+d_BPNationalID,89,Medical Insurance card
+d_BPNationalID,90,Employer approval
+d_BPNationalID,91,Foreign Company Id
+d_BPNationalID,95,Birth certificate
+d_BPNationalID,96,ID Unregistered Company
+d_BPNationalID,97,ID Non Judicial Entity
+d_BPNationalID,98,Aadhar
+d_BPNationalID,99,Aadhaar
+d_BPNationalID,100,NREGA Card
+d_BPNationalID,101,Ration Card
+d_BPNationalID,103,TAN
+d_BPNationalID,104,Telephone Bill
+d_BPNationalID,105,VoterID
+d_BPNationalID,106,WaterBill
+d_BPNationalID,107,Shop and Establishment Registration
+d_BPNationalID,108,GST-In
+d_BPNationalID,121,Bankers Verification
+d_BPNationalID,122,Education ID card
+d_BPNationalID,123,Government Origination ID Card
+d_BPNationalID,124,Photo Credit Card
+d_BPNationalID,125,Document of Local Bodies
+d_BPNationalID,126,Document of Central State Government

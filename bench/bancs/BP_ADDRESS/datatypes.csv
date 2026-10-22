@@ -1,0 +1,51 @@
+table,column,datatype,code_name,mandatory,key,name,long,comments,status,default,hint
+BP_ADDRESS,ROW_ID,VARCHAR2(20),,Y,Y,ROW_ID,ROW_ID,Not populated in BaNCS. Required for technical reference and expected format is : R0000000000000001,,,
+BP_ADDRESS,OLD_BP_NUM,VARCHAR2(60),,Y,,Old BP Reference,BP Reference from Legacy,,,,
+BP_ADDRESS,ADRS_TYPE,NUMBER(5),d_AddrTyp,Y,,Address Purpose,"Type of address e.g. Legal, Permanent, Work, Home etc.",H,,,
+BP_ADDRESS,FRST_LN_OF_ADRS,VARCHAR2(50),,Y,,First Line Of Address,"Adress Line 1 
+Building No",,,,
+BP_ADDRESS,SCND_LN_OF_ADRS,VARCHAR2(35),,Y,,Second Line Of Address,"Address Line 2
+Unit No",,,,
+BP_ADDRESS,THRD_LN_OF_ADRS,VARCHAR2(35),,,,Third Line Of Address,"Adress line 3
+Po Box",,,,
+BP_ADDRESS,PLC,VARCHAR2(35),,Y,,Place,"Name of the town or city
+District",,,,
+BP_ADDRESS,CNTRY_CODE,VARCHAR2(2),,Y,,Country Code,Country Code,,,,
+BP_ADDRESS,AREA_CODE,VARCHAR2(35),,Y,,Area/Zip Code,Postal District or Zone Number,,,,
+BP_ADDRESS,ADDRS_SHRTCODE,VARCHAR2(35),,Y,,Address Short Code,Specific Code assigned to address type. If not required then defined as address type only.,Same as Address type,,,
+BP_ADDRESS,FOURTH_LN_OF_ADRS,VARCHAR2(35),,,,Fouth Line of Address,"Address Line 4
+Street Name Extended
+Taluk",,,,
+BP_ADDRESS,VLD_FRM,DATE(8),,Y,,Valid From,Date from which address is captured in the system.,,,,
+BP_ADDRESS,STATE,VARCHAR2(35),,Y,,State,State,,,,
+BP_ADDRESS,DIST,VARCHAR(4000),,,,District,District,,na,,
+BP_ADDRESS,TALUK,VARCHAR(4000),,,,Taluk,TALUK,,na,,
+BP_ADDRESS,ADD_INDICATOR,NUMBER(4),d_AddIndicator,,,Address Indicator,Indication Customer Address,Can be targetted as null in data file,,,
+BP_ADDRESS,ADD_EFF_FORM,DATE,,,,Address Effective From,Address effective Date,Can be targetted as null in data file,,,
+BP_ADDRESS,CITY,VARCHAR2(65),,,,City,Name of the City,,,,
+BP_ADDRESS,NTNL_ADD_VERIFICATION,NUMBER(1),,,,National Address verification,National Address,Can be targetted as null in data file,,,
+BP_ADDRESS,OLD_ACNT_NO,VARCHAR2(20),,,,Old Account no,Old Account no,,na,,
+BP_ADDRESS,OLD_REF_ACNT_NO,VARCHAR2(20),,,,Old reference account no,Old reference account no,,na,,
+BP_ADDRESS,OLD_INSTRMNT_ID,NUMBER(9),,,,Old Instrument ID,Old Instrument ID,,na,,
+BP_ADDRESS,OLD_BP_NUM_REF,VARCHAR2(15),,,,Old reference customer no,Old reference customer no,,na,,
+BP_ADDRESS,POST_REGION_CODE,VARCHAR2(20),,,,POST_REGION_CODE,Code value of the Region,TCS to check the list of postal code values,,,
+BP_ADDRESS,CITY_CODE,VARCHAR2(20),,,,CITY_CODE,Code value of the City,TCS to check the list of city code values,,,
+BP_ADDRESS,FRTH_LN_OF_ADRS,VARCHAR2(140),,,,Fifth Line of Address,"Address Line 5
+District/Area
+City",,,,
+BP_ADDRESS,FRST_LN_OF_ADRS_L,VARCHAR2(140),,,,Third Line Of Address in Local,"Adress line 3 in Local
+Po Box in Local","No address defined in local language, hence can be targetted as null",,,
+BP_ADDRESS,PLC_L,VARCHAR2(140),,,,Place in Local,Name of the town or city in Local,"No address defined in local language, hence can be targetted as null",,,
+BP_ADDRESS,REGION_CODE_L,VARCHAR2(140),,,,Second Line Of Address in Local,"Address Line 2 in Local
+Unit No in Local","No address defined in local language, hence can be targetted as null",,,
+BP_ADDRESS,SCND_LN_OF_ADRS_L,VARCHAR2(140),,,,Fourth Line of Address in Local,"Address Line 4 in Local
+Street Name Extended in Local","No address defined in local language, hence can be targetted as null",,,
+BP_ADDRESS,THRD_LN_OF_ADRS_L,VARCHAR2(140),,,,State in Local,"State in Local
+Region in Local","No address defined in local language, hence can be targetted as null",,,
+BP_ADDRESS,MAILBOX_NAME_L,VARCHAR2(140),,,,First Line Of Address in Local,"Adress Line 1 in Local
+Building No in  Local","No address defined in local language, hence can be targetted as null",,,
+BP_ADDRESS,FRTH_LN_OF_ADRS_L,VARCHAR2(140),,,,Fifth Line of Address in Local,"Address Line 5 in Local
+District/Area in Local","No address defined in local language, hence can be targetted as null",,,
+BP_ADDRESS,EXT_VAL1,VARCHAR2(300),,,,Post Office,Post office flag,,,,
+BP_ADDRESS,VILLAGE,VARCHAR2(80),,,,Village,To capture Village Details,,,,
+BP_ADDRESS,EXT_VAL16,NUMBER(9),,,,Address Type,To indicate if Customer or Account Address,,,,

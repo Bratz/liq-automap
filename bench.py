@@ -11,6 +11,8 @@ target data only. Everything here is scored through planner.plan, as the site do
                              prints the lines of bench/renames.csv (run on the VM, by a workflow)
   python bench.py --weights  weights learned from the simulated sources, scored on tables they were not fitted on (--again: collect anew)
   python bench.py --joined   several source files joined for one target table (see joined()); also part of the full run
+  python bench.py --bancs    CUSTMAST.csv against the four BaNCS tables of bench/bancs (IDS workbooks, BP_ADDRESS with
+                             names only), as the site plans it, with and without names in words and target documents
   python bench.py --names    the disguised sources scored twice: as they are, and with the logical names the page proposes for
                              a file with no dictionary (the glossary, then the language model at LIQ_LLM_URL); run on the VM
   python bench.py --instructions   the rule builder on bench/instructions.json: each instruction in words against
@@ -375,6 +377,54 @@ def real_sets(tables, fit_args, variants=True):
     return pd.DataFrame(records), pd.DataFrame(parts)
 
 
+# ---- the BaNCS tables uploaded from their IDS workbooks, and a legacy file that knows nothing of them ---------------
+
+BANCS = Path("bench/bancs")       # one folder per table, written by bench/bancs/make.py from the workbooks and CSVs in raw/
+CUSTMAST = Path("bench/custmast.json")  # the file, per table its repeating group and truth, and names a reviewer would accept
+
+
+def bancs_tables():
+    """(mappers, the folders' parts) for the tables of BANCS, trained as the site trains uploaded tables."""
+    parts = [[{}, {}, {}, {}, [], [], {}, {}, {}]]
+    for d in sorted(p for p in BANCS.glob("*") if (p / automap.DATATYPES_FILE).exists()):
+        tables = automap.load_tables(d)
+        parts.append([tables, automap.load_datatypes(d, tables), *automap.load_codes(d), automap.load_mandatory(d), automap.load_keys(d),
+                      automap.load_names(d), automap.load_spec(d), automap.load_documents(d)])
+    merged = parts[0]
+    for part in parts[1:]:
+        for into, add in zip(merged, part):
+            into.update(add) if isinstance(into, dict) else into.extend(add)
+    tables, datatypes, links, codes, mandatory, keys, logical, spec, documents = merged
+    return article_model.fit_tables(tables, datatypes, (), links, codes, mandatory, keys, logical, None, None, spec, documents)
+
+
+def bancs(mappers=None):
+    """One record per source column and table of CUSTMAST, as the site plans each table: the columns offered to it
+    (structure.offered), its repeating group, then the planner. Four ways: with or without the names in words a reviewer
+    would accept, and with or without the target columns' documents (phase A of ML_NOTES section 16)."""
+    case = json.load(open(CUSTMAST, encoding="utf-8"))
+    src = pd.read_csv(case["file"], dtype=str, keep_default_na=False)
+    mappers = mappers or bancs_tables()
+    specs = {t: {"filter": None, "group": {"members": c["group"]} if c["group"] else None} for t, c in case["tables"].items()}
+    kept = {t: m.documents for t, m in mappers.items()}
+    records = []
+    for named in (False, True):
+        for documents in (False, True):
+            for t, m in mappers.items():
+                m.documents = kept[t] if documents else {}
+            names.CONTEXT.set({"columns": {c: n for c, n in case["names"].items() if n}, "tables": {}} if named else None)
+            label = f"{'names' if named else 'no names'}, {'documents' if documents else 'no documents'}"
+            for t, c in case["tables"].items():
+                rows = structure.frame(src, specs[t])
+                offered = structure.offered(mappers, specs, t, src)
+                truth = {col: f"{t}.{c['truth'][col]}" if col in c["truth"] else None for col in rows.columns}
+                records += score(mappers[t], rows[offered], truth, set=label, table=t)
+            names.CONTEXT.set(None)
+    for t, m in mappers.items():
+        m.documents = kept[t]
+    return pd.DataFrame(records)
+
+
 # ---- weights learned from the simulated sources (ML_NOTES.md: the plan of 2026-10-06) ---------
 
 PAIRS = Path("bench_data/pairs.csv")
@@ -693,6 +743,13 @@ def main(argv):
         return weights(*targets(), SEEDS)
     if "--joined" in argv:
         return show_joined(*targets(), SEEDS[:1] if "--fast" in argv else SEEDS)
+    if "--bancs" in argv:
+        found = bancs()
+        show(f"CUSTMAST.csv against the BaNCS tables (logical-name terms {'on' if names.EMBED_URL else 'off: LIQ_EMBED_URL is not set'})", report(found, "set"))
+        show("... by table", report(found, ["set", "table"]))
+        if "--out" in argv:
+            json.dump(report(found, ["set", "table"]), open(argv[argv.index("--out") + 1], "w"), indent=1)
+        return
     quick, fast = "--quick" in argv, "--fast" in argv
     seeds = SEEDS[:1] if quick or fast else SEEDS
     tables, fit_args = targets()

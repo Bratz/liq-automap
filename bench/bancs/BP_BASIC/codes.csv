@@ -1,0 +1,4142 @@
+code_name,code_value,description
+d_BPCat,1,Individual
+d_BPCat,2,Company
+d_BPCat,3,Bank
+d_LanguageCode,1,English
+d_LanguageCode,2,French
+d_LanguageCode,3,Arabic
+d_LanguageCode,4,Spanish
+d_LanguageCode,5,German
+d_LanguageCode,6,Japanese
+d_LanguageCode,7,Portugese
+d_LanguageCode,8,Italian
+d_LanguageCode,9,Hebrew
+d_LanguageCode,10,Swedish
+d_LegalFormCode,10001,GOVERNMENT AGENCY
+d_LegalFormCode,10002,GOVERNMENT
+d_LegalFormCode,10003,COOPERATIVE COMPANY
+d_LegalFormCode,10004,OTHER PUBLIC INSTITUTION
+d_LegalFormCode,10005,GENERAL PARTNERSHIP
+d_LegalFormCode,10006,MIXED LIAB PRTSHP OR LTD PRTSHP BY SHARE
+d_LegalFormCode,10007,JOINT STOCK COMPANY
+d_LegalFormCode,10008,FOREIGN GOVERNMENT
+d_LegalFormCode,10009,LIMITED LIABILITY PARTNERSHIP/COMPANY
+d_LegalFormCode,10010,MIXED LIABILITY OR LIMITED PARTNERSHIP
+d_LegalFormCode,10011,COPRPORATE JOINT ACCOUNT
+d_LegalFormCode,10012,PRIVATE INDIVIDUAL
+d_LegalFormCode,10013,QUASI GOVERNEMENT
+d_LegalFormCode,10014,PRIVATE JOINT ACCOUNT
+d_LegalFormCode,10015,SOLE PROPRIETORSHIP
+d_LegalFormCode,10016,UNDER INCORPORATION
+d_LegalFormCode,10017,Created for Migration
+d_LegalFormCode,10018,JOINT PUBLIC /LISTED STOCK COMPANY
+d_LegalFormCode,10019,CLOSED STOCK COMPANY
+d_LegalFormCode,10020,UNDER RECEIVERSHIP
+d_LegalFormCode,10021,NOTFOUND
+d_SexFlg,1,Male
+d_SexFlg,2,Female
+d_SexFlg,3,Others
+d_SalutationCode,78,DR.
+d_SalutationCode,79,ENGR.
+d_SalutationCode,80,PRINCESS
+d_SalutationCode,81,HER HIGHNESS PRINCESS
+d_SalutationCode,82,HER ROYAL HIGHNESS PRINCESS
+d_SalutationCode,83,HIS EXCELLENCY
+d_SalutationCode,84,HIS EXCELLENCY DR.
+d_SalutationCode,85,HIS HIGHNESS PRINCE
+d_SalutationCode,86,HIS ROYAL HIGHNESS PRINCE
+d_SalutationCode,87,SDFSDF
+d_SalutationCode,88,LH.R.H
+d_SalutationCode,89,LNOTIT
+d_SalutationCode,90,MESSRS.
+d_SalutationCode,3,MISS
+d_SalutationCode,1,MR.
+d_SalutationCode,2,MRS.
+d_SalutationCode,92,PRINCE
+d_SalutationCode,93,PROF.
+d_SalutationCode,94,SHAIKH
+SUB_GROUP,293,Charitable/Philanthropic Orgs licensed by Min of Social Affairs MS
+SUB_GROUP,295,Charitable/Philanthropic Orgs of Govt Entities/Contributions WR
+SUB_GROUP,294,Charitable/Philanthropic Orgs of Govt Entities/FA
+SUB_GROUP,292,Charity Orgs Spl Public Welfare RD
+SUB_GROUP,290,Charity Welfare Orgs Dawah Offices IA
+SUB_GROUP,291,Charity Welfare Orgs Main MS
+SUB_GROUP,286,Company under Liquidation Settlement to Avoid Bankruptcy GB
+SUB_GROUP,309,Economic and Technical Liaison Offices GI
+SUB_GROUP,284,Establishments Electronic Commerce AL
+SUB_GROUP,283,Establishments Electronic Commerce CR
+SUB_GROUP,278,Expat Non Resident Diplomat Female DC
+SUB_GROUP,277,Expat Non Resident Diplomat Male DC
+SUB_GROUP,276,GCC Non Resident Diplomat Female DC
+SUB_GROUP,275,GCC Non Resident Diplomat Male DC
+SUB_GROUP,287,Haj & Omra - Pilgrim's Affairs Offices SM
+SUB_GROUP,288,Haj & Omra - Pilgrim's Arrivals CR
+SUB_GROUP,289,Haj & Omra - Saudi Companies CR
+SUB_GROUP,297,Professional Societies/Committees AL
+SUB_GROUP,298,Public Endowment IA
+SUB_GROUP,296,Public Welfare Committees Organizations AL
+SUB_GROUP,285,Resident Corps/Intermediation Co CR
+SUB_GROUP,299,Sport Clubs Licensed by the General Presidency for Youth Welfare FA
+SUB_GROUP,326,Beuet El Maal (Finance Houses) SM
+SUB_GROUP,1,BSF Staff Expat Bedouin Nrth  Female BD
+SUB_GROUP,2,BSF Staff Expat Bedouin Nrth  Male BD
+SUB_GROUP,3,BSF Staff Expat Resident  Female HM
+SUB_GROUP,4,BSF Staff Expat Resident  Female IQ
+SUB_GROUP,5,BSF Staff Expat Resident  Female MQ
+SUB_GROUP,6,BSF Staff Expat Resident  Female PP
+SUB_GROUP,7,BSF Staff Expat Resident  Male HM
+SUB_GROUP,8,BSF Staff Expat Resident  Male IQ
+SUB_GROUP,9,BSF Staff Expat Resident  Male MQ
+SUB_GROUP,10,BSF Staff Expat Resident  Male PP
+SUB_GROUP,11,BSF Staff GCC Resident  Female GP
+SUB_GROUP,12,BSF Staff GCC Resident  Male GP
+SUB_GROUP,13,BSF Staff Saudi Resident  Female ID
+SUB_GROUP,14,BSF Staff Saudi Resident  Male ID
+SUB_GROUP,15,BSF Staff Saudi Resiedent Female FC
+SUB_GROUP,16,BSF Staff Saudi Resiedent Male FC
+SUB_GROUP,17,Business Corporations CR
+SUB_GROUP,18,Business Corporations MC
+SUB_GROUP,19,Business Corporations MH
+SUB_GROUP,20,Business Credit Agricole Commercial Enterprise BM
+SUB_GROUP,21,Business Foreign Corporations CR
+SUB_GROUP,22,Business Foreign Corporations MH
+SUB_GROUP,23,Business Insurance SM
+SUB_GROUP,24,Business Internal BM
+SUB_GROUP,25,Business Internal CR
+SUB_GROUP,26,Business Money Changers SM
+SUB_GROUP,27,Business Non-resident Companies MC
+SUB_GROUP,28,Business Non-resident Companies SM
+SUB_GROUP,29,Business Non-Resident Non-Banking GCC Companies CH
+SUB_GROUP,30,Business Partnership CR
+SUB_GROUP,31,Business Partnership IL
+SUB_GROUP,32,Business Pre-Incorporation Accounts
+SUB_GROUP,33,Business Sole Proprietorship CR
+SUB_GROUP,34,Business Sole Proprietorship IL
+SUB_GROUP,35,Business Sole Proprietorship MC
+SUB_GROUP,36,Business Sole Proprietorship PL
+SUB_GROUP,37,Business Under Receivership JR
+SUB_GROUP,330,Charity and Welfare Organizations - Collections of Shoppers Donation CR
+SUB_GROUP,310,Civil Rights - Private Debt Settlement Account WR
+SUB_GROUP,308,Committees of Friendship and Official External Relation of the Kingdom SM
+SUB_GROUP,301,"Construction, Renovation or Expansion of the Mosque WR"
+SUB_GROUP,329,Discharge Receivables SM
+SUB_GROUP,264,Expat (incl w/ other dependents in sponsor ) Female HM
+SUB_GROUP,331,Expat (incl w/ other dependents in sponsor ) Male HM
+SUB_GROUP,339,Expat (incl w/ other dependents in sponsor ) Male HM
+SUB_GROUP,38,Expat Airline/Ship Crew etc.  Female PP
+SUB_GROUP,39,Expat Airline/Ship Crew etc.  Male PP
+SUB_GROUP,40,Expat Bedouin Nrth  Female BD
+SUB_GROUP,41,Expat Bedouin Nrth  Male BD
+SUB_GROUP,340,Expat Beluchi/Turkistanian  Female IQ
+SUB_GROUP,42,Expat Beluchi/Turkistanian  Female IQ
+SUB_GROUP,44,Expat Beluchi/Turkistanian  Male IQ
+SUB_GROUP,341,Expat Beluchi/Turkistanian  Male IQ
+SUB_GROUP,46,Expat Burmese  Female IQ
+SUB_GROUP,47,Expat Burmese  Male IQ
+SUB_GROUP,270,Expat Dependent working in Educ Inst Female HM
+SUB_GROUP,269,Expat Dependent working in Educ Inst Male HM
+SUB_GROUP,48,Expat Nn Resident  Female SM
+SUB_GROUP,49,Expat Nn Resident  Male SM
+SUB_GROUP,52,Expat Nn Resident Diplomat  Female PP
+SUB_GROUP,53,Expat Nn Resident Diplomat  Male DC
+SUB_GROUP,54,Expat Nn Resident Diplomat  Male DP
+SUB_GROUP,55,Expat Nn Resident Diplomat  Male PP
+SUB_GROUP,56,Expat Nt working with sponsor  Female HM
+SUB_GROUP,57,Expat Nt working with sponsor  Female IQ
+SUB_GROUP,58,Expat Nt working with sponsor  Female MQ
+SUB_GROUP,59,Expat Nt working with sponsor  Male HM
+SUB_GROUP,60,Expat Nt working with sponsor  Male IQ
+SUB_GROUP,61,Expat Nt working with sponsor  Male MQ
+SUB_GROUP,62,Expat on visit visa Female PV Non-Resident
+SUB_GROUP,63,Expat on visit visa Female PV Resident
+SUB_GROUP,64,Expat on visit visa Male PV Non-Resident
+SUB_GROUP,65,Expat on visit visa Male PV Resident
+SUB_GROUP,272,Expat Recon Blood Money MI
+SUB_GROUP,333,Expat Recon Blood Money MI
+SUB_GROUP,66,Expat Resident  Female HM
+SUB_GROUP,67,Expat Resident  Female HM - Household Staff
+SUB_GROUP,68,Expat Resident  Female IQ
+SUB_GROUP,69,Expat Resident  Female MQ
+SUB_GROUP,70,Expat Resident  Female PP
+SUB_GROUP,71,Expat Resident  Male HM
+SUB_GROUP,72,Expat Resident  Male HM - Household Staff
+SUB_GROUP,73,Expat Resident  Male IQ
+SUB_GROUP,74,Expat Resident  Male MQ
+SUB_GROUP,75,Expat Resident  Male PP
+SUB_GROUP,76,Expat Resident Dependent  >18H  Female HM
+SUB_GROUP,77,Expat Resident Dependent  >18H  Female IQ
+SUB_GROUP,78,Expat Resident Dependent  >18H  Female MQ
+SUB_GROUP,79,Expat Resident Dependent  >18H  Male HM
+SUB_GROUP,80,Expat Resident Dependent  >18H  Male IQ
+SUB_GROUP,81,Expat Resident Dependent  >18H  Male MQ
+SUB_GROUP,82,Expat Resident Dependent MiNr  Female HM
+SUB_GROUP,83,Expat Resident Dependent MiNr  Female IQ
+SUB_GROUP,84,Expat Resident Dependent MiNr  Female MQ
+SUB_GROUP,85,Expat Resident Dependent MiNr  Male HM
+SUB_GROUP,86,Expat Resident Dependent MiNr  Male IQ
+SUB_GROUP,87,Expat Resident Dependent MiNr  Male MQ
+SUB_GROUP,88,Expat Resident Diplomat  Female DC
+SUB_GROUP,89,Expat Resident Diplomat  Female PP
+SUB_GROUP,90,Expat Resident Diplomat  Male DC
+SUB_GROUP,91,Expat Resident Diplomat  Male PP
+SUB_GROUP,92,"Expat with 3 months work visa, Female PW"
+SUB_GROUP,93,"Expat with 3 months work visa, Male PW"
+SUB_GROUP,94,Expat With Iqama  N passport  Female HM
+SUB_GROUP,95,Expat With Iqama  N passport  Female IQ
+SUB_GROUP,96,Expat With Iqama  N passport  Female MQ
+SUB_GROUP,97,Expat With Iqama  N passport  Male HM
+SUB_GROUP,98,Expat With Iqama  N passport  Male IQ
+SUB_GROUP,99,Expat With Iqama  N passport  Male MQ
+SUB_GROUP,100,Expat With Saudi passport only  Female SA
+SUB_GROUP,101,Expat With Saudi passport only  Male SA
+SUB_GROUP,268,Expat with Saudi PP only Female SA
+SUB_GROUP,267,Expat with Saudi PP only Male SA
+SUB_GROUP,266,Expat with visit visa Resident Female PV
+SUB_GROUP,265,Expat with visit visa Resident male PV
+SUB_GROUP,102,Expat Working without Iqama  Female SM
+SUB_GROUP,103,Expat Working without Iqama  Male SM
+SUB_GROUP,271,Expats on the sponsorship of official bodies or companies PW
+SUB_GROUP,332,Expats on the sponsorship of official bodies or companies PW
+SUB_GROUP,212,Financial Brokers BM
+SUB_GROUP,210,Financial Central Banks BM
+SUB_GROUP,228,Financial Correspondents SM
+SUB_GROUP,218,Financial Credit Agricole - Others BM
+SUB_GROUP,215,Financial Credit Agricole France (HO/BRH) BM
+SUB_GROUP,217,Financial Credit Agricole Local Branches BM
+SUB_GROUP,216,Financial Credit Agricole Non Fin. Institutions BM
+SUB_GROUP,213,Financial Credit Agricole Subsidiaries A Group BM
+SUB_GROUP,214,Financial Credit Agricole Subsidiaries B Group BM
+SUB_GROUP,229,Financial Institutions SM
+SUB_GROUP,219,Financial International Banking Facilities BM
+SUB_GROUP,338,Financial Organized Exchange BM
+SUB_GROUP,211,Financial Saudi Banks in Saudi Arabia BM
+SUB_GROUP,220,Financial Supra National Organization Bank BM
+SUB_GROUP,104,FOREIGN EDUCATIONAL INSTITUTIONS ME
+SUB_GROUP,322,Foreign Financial Institutions (FFI ) Eligible to Invest in Saudi capital Market CH
+SUB_GROUP,105,GCC Nn Resident Diplomat  Female DC
+SUB_GROUP,106,GCC Nn Resident Diplomat  Male DC
+SUB_GROUP,107,GCC Nn Residentÿ Female NI
+SUB_GROUP,108,GCC Nn Residentÿ Male NI
+SUB_GROUP,274,GCC Non Residentÿ Female NI
+SUB_GROUP,273,GCC Non Residentÿ Male NI
+SUB_GROUP,109,GCC Resident  Female GP
+SUB_GROUP,110,GCC Resident  Male GP
+SUB_GROUP,111,GCC Resident Diplomat  Female DC
+SUB_GROUP,112,GCC Resident Diplomat  Male DC
+SUB_GROUP,113,GCC Resident Minorÿ Female GP
+SUB_GROUP,114,GCC Resident Minorÿ Male GP
+SUB_GROUP,351,GCC Residentÿ Female NI
+SUB_GROUP,115,GCC Residentÿ Female NI
+SUB_GROUP,352,GCC Residentÿ Male NI
+SUB_GROUP,117,GCC Residentÿ Male NI
+SUB_GROUP,119,GCC ResidentÿMinor Female NI
+SUB_GROUP,120,GCC ResidentÿMinor Male NI
+SUB_GROUP,304,General Courts/Attachment and Execution Departments WR
+SUB_GROUP,325,Government Bodies for Activities and Services Financed Outside the State Budget WR
+SUB_GROUP,324,Government Departments For the Collection of Donation for their account SM
+SUB_GROUP,327,Governmental and Semi Governmental Entities of the GCC Countries SM
+SUB_GROUP,321,Intermediary Investment Accounts CH
+SUB_GROUP,121,Joint Business Corporations
+SUB_GROUP,122,Joint Relationship
+SUB_GROUP,302,Local Committees for the Disbursement and Settlement of Labor Wages WR
+SUB_GROUP,306,Multilateral Orgs-Arab Red Crescent and Red Cross Organization and Cross Development Organization WR
+SUB_GROUP,305,"Multilateral Orgs-Insts and Orgs of Muslim World League (MWL), Intl Islamic Relief Org (IIRO) WR"
+SUB_GROUP,303,National Societies and Committees WR
+SUB_GROUP,328,"Nn- Resident Governmental, Quasi Governmental Entities Nn-GCC Countries not pilgrim missions MI"
+SUB_GROUP,319,Non Resident Payment Card Companies in the Kingdom or of the Gulf Countries AC
+SUB_GROUP,123,Non Saudi Heirs- Nn resident  MiNr Female SD
+SUB_GROUP,342,Non Saudi Heirs- Nn resident  MiNr Female SD
+SUB_GROUP,343,Non Saudi Heirs- Nn resident  MiNr Male SD
+SUB_GROUP,125,Non Saudi Heirs- Nn resident  MiNr Male SD
+SUB_GROUP,127,Non Saudi Heirs- Nn Resident Female SD
+SUB_GROUP,344,Non Saudi Heirs- Nn Resident Female SD
+SUB_GROUP,129,Non Saudi Heirs- Nn Resident Male SD
+SUB_GROUP,345,Non Saudi Heirs- Nn Resident Male SD
+SUB_GROUP,131,Non Saudi Heirs- Resident  MiNr Female SD
+SUB_GROUP,346,Non Saudi Heirs- Resident  MiNr Female SD
+SUB_GROUP,133,Non Saudi Heirs- Resident  MiNr Male SD
+SUB_GROUP,347,Non Saudi Heirs- Resident  MiNr Male SD
+SUB_GROUP,348,Non Saudi Heirs- Resident Female SD
+SUB_GROUP,135,Non Saudi Heirs- Resident Female SD
+SUB_GROUP,137,Non Saudi Heirs- Resident Male SD
+SUB_GROUP,349,Non Saudi Heirs- Resident Male SD
+SUB_GROUP,311,Non-Banking Corps and Businesses: Other Than GCC with No KSA projects CH
+SUB_GROUP,314,Non-Banking Corps and Businesses: With KSA Projects GH
+SUB_GROUP,313,Non-Banking Corps and Businesses: With KSA Projects GI
+SUB_GROUP,312,Non-Banking Corps and Businesses: With KSA Projects MC
+SUB_GROUP,281,Non-Resident - Investing in Local and Foreign Shares GP
+SUB_GROUP,336,Non-Resident - Investing in Local and Foreign Shares GP
+SUB_GROUP,282,Non-Resident - Investing in Local and Foreign Shares NI
+SUB_GROUP,337,Non-Resident - Investing in Local and Foreign Shares NI
+SUB_GROUP,280,Non-Resident - Investing in Local and Foreign Shares PP
+SUB_GROUP,335,Non-Resident - Investing in Local and Foreign Shares PP
+SUB_GROUP,320,Non-Resident Commercial Banks - Investing in Local and Foreign Shares CH
+SUB_GROUP,315,Non-Resident Commercial Banks (including Gulf banks) CH
+SUB_GROUP,318,Non-Resident Insurance Companies AC
+SUB_GROUP,317,Non-Resident Money Changer AC
+SUB_GROUP,316,Non-Resident Money Changer CH
+SUB_GROUP,258,Others 	Government Authorities LI
+SUB_GROUP,230,Others Government Authorities BO
+SUB_GROUP,231,Others Government Authorities SM
+SUB_GROUP,221,Others Government Foreign BM
+SUB_GROUP,257,Others Government Foreign LI
+SUB_GROUP,259,Others Government LI
+SUB_GROUP,246,Others Government Others BM
+SUB_GROUP,248,Others Government Others BO
+SUB_GROUP,262,Others Government Others RD
+SUB_GROUP,247,Others Government Others SM
+SUB_GROUP,232,Others Government Saudi Arabia SM
+SUB_GROUP,222,Others Internal BM
+SUB_GROUP,251,Others Muslim World League
+SUB_GROUP,233,Others Pilgrim Mission TL
+SUB_GROUP,350,Others Social/Charitable Organization IA
+SUB_GROUP,238,Others Social/Charitable Organization IA
+SUB_GROUP,237,Others Social/Charitable Organization ML
+SUB_GROUP,250,Others Social/Charitable Organization Private Endowment WL
+SUB_GROUP,239,Others Social/Charitable Organization RD
+SUB_GROUP,240,Others Social/Charitable Organization SM
+SUB_GROUP,254,Others Social/Charitable Organization with Royal Decree
+SUB_GROUP,255,Others Social/Charitable Organization With Social Affairs License
+SUB_GROUP,241,Others Social/Charitable Organization YW
+SUB_GROUP,253,Others Social/Government Philanthropic Activity
+SUB_GROUP,236,Others Societies/ Associations/ Trade Bodies BO
+SUB_GROUP,235,Others Societies/ Associations/ Trade Bodies LI
+SUB_GROUP,234,Others Societies/ Associations/ Trade Bodies ML
+SUB_GROUP,242,Others Supra National Organization HC
+SUB_GROUP,243,Others Supra National Organization SM
+SUB_GROUP,300,Public Corporation and Public Sector Entities BO
+SUB_GROUP,307,Relief Campaigns and Committees SM
+SUB_GROUP,279,Resident - Investing in Local and Foreign Shares HM
+SUB_GROUP,334,Resident - Investing in Local and Foreign Shares HM
+SUB_GROUP,139,Saudi Bedouin South  Female SA
+SUB_GROUP,140,Saudi Bedouin South  Male SA
+SUB_GROUP,141,Saudi Blind/Illiterate  Female CC
+SUB_GROUP,142,Saudi Blind/Illiterate  Female FC
+SUB_GROUP,143,Saudi Blind/Illiterate  Female ID
+SUB_GROUP,144,Saudi Blind/Illiterate  Male FC
+SUB_GROUP,145,Saudi Blind/Illiterate  Male ID
+SUB_GROUP,146,Saudi CAC Female JR
+SUB_GROUP,147,Saudi CAC Male JR
+SUB_GROUP,148,Saudi Heirs- Nn resident  MiNr Female SD
+SUB_GROUP,149,Saudi Heirs- Nn resident  MiNr Male SD
+SUB_GROUP,150,Saudi Heirs- Nn Resident Female SD
+SUB_GROUP,151,Saudi Heirs- Nn Resident Male SD
+SUB_GROUP,154,Saudi Heirs- Resident Female SD
+SUB_GROUP,155,Saudi Heirs- Resident Male SD
+SUB_GROUP,156,Saudi Juvenile (15 yr distinguished)  Female ID
+SUB_GROUP,157,Saudi Juvenile (15 yr distinguished)  Male ID
+SUB_GROUP,158,Saudi Legally Incompetent  Female CC
+SUB_GROUP,159,Saudi Legally Incompetent  Female FC
+SUB_GROUP,160,Saudi Legally Incompetent  Female ID
+SUB_GROUP,161,Saudi Legally Incompetent  Male FC
+SUB_GROUP,162,Saudi Legally Incompetent  Male ID
+SUB_GROUP,165,Saudi Mentally Disabled  Female ID
+SUB_GROUP,166,Saudi Mentally Disabled  Male ID
+SUB_GROUP,163,Saudi Mentally Disabled Female CB
+SUB_GROUP,167,Saudi Mentally Disabled Female FC
+SUB_GROUP,168,Saudi Mentally Disabled Male CB
+SUB_GROUP,164,Saudi Mentally Disabled Male FC
+SUB_GROUP,169,Saudi Mentally Disabled MiNr Female CB
+SUB_GROUP,170,Saudi Mentally Disabled MiNr Female FC
+SUB_GROUP,171,Saudi Mentally Disabled MiNr Male CB
+SUB_GROUP,172,Saudi Mentally Disabled MiNr Male FC
+SUB_GROUP,323,Saudi Ministries and Departments SM
+SUB_GROUP,175,Saudi MiNrs (w/o ID)  Female FC
+SUB_GROUP,173,Saudi MiNrs (w/o ID)  Male FC
+SUB_GROUP,176,Saudi MiNrs (w/o ID)ÿ Female CB
+SUB_GROUP,174,Saudi MiNrs (w/o ID)ÿ Male CB
+SUB_GROUP,177,Saudi Nn Resident  Female ID
+SUB_GROUP,178,Saudi Nn Resident  Male ID
+SUB_GROUP,179,Saudi Prisoner  Female CC
+SUB_GROUP,180,Saudi Prisoner  Female FC
+SUB_GROUP,181,Saudi Prisoner  Female ID
+SUB_GROUP,182,Saudi Prisoner  Male FC
+SUB_GROUP,183,Saudi Prisoner  Male ID
+SUB_GROUP,184,Saudi Requested by Govt entity  Female CC
+SUB_GROUP,185,Saudi Resident  Female CC
+SUB_GROUP,186,Saudi Resident  Female FC
+SUB_GROUP,187,Saudi Resident  Female ID
+SUB_GROUP,188,Saudi Resident  Male FC
+SUB_GROUP,189,Saudi Resident  Male ID
+SUB_GROUP,190,Saudi Special Children (w/ spl circumstances)  Female CB
+SUB_GROUP,191,Saudi Special Children (w/ spl circumstances)  Male CB
+SUB_GROUP,192,Saudi Special Needs Female ID
+SUB_GROUP,193,Saudi Special Needs Male ID
+SUB_GROUP,194,Saudi Veiled  Female CC
+SUB_GROUP,195,Saudi Veiled  Female FC
+SUB_GROUP,196,Saudi Veiled  Female ID
+SUB_GROUP,197,Visitor's Iqama  Female MQ
+SUB_GROUP,198,Visitor's Iqama Male VQ
+d_MarketSegment,1,HOLDINGS
+d_MarketSegment,2,GROUP TREASURY
+d_MarketSegment,3,CORPORATE BANKING GROUP
+d_MarketSegment,4,PRIVATE FINANCIAL SERVICES
+d_MarketSegment,5,RETAIL BANKING GROUP
+d_MarketSegment,6,HOLDINGS STAFF
+d_MarketSegment,7,SPECIAL PRIVATE FINANCIAL SERVICES
+d_MarketSegment,8,Commercial Banking
+d_MarketSegment,9,BUSINESS BANKING GROUP
+d_MarketSegment,10,WEALTH MANAGEMENT GROUP
+d_BPStat,1,On Hold
+d_BPStat,2,Pending Authorisation
+d_BPStat,4,Active
+d_BPStat,6,Closed
+d_BPStat,7,Rejected
+d_BPStat,8,Complete
+d_BPStat,9,In Complete
+d_BPStat,10,Awaiting Delivery Advice
+d_BPStat,11,Delivery Advice Received
+d_BPStat,12,Deceased
+d_BPStat,13,Modify On Hold
+d_BPStat,14,Modify Pending Auth
+d_BPStat,15,Pending Close
+d_BPStat,16,Pending Close
+d_BPStat,17,Archived
+d_BPStat,18,To be closed
+d_BPStat,19,BusRegNum
+d_BPStat,21,Pending Deceased
+d_BPStat,22,Bankrupt
+d_BPStat,23,Sick
+d_BPStat,24,Deleted
+d_BPStat,25,Inactive
+d_BPStat,30,Anonymsd Pndng Auth
+d_BsnsStats,1,DebitCreditBlocked
+d_BsnsStats,2,DebitFrozen
+d_BsnsStats,3,CreditFrozen
+d_BsnsStats,4,NotApplcbl
+d_BsnsStats,5,WhereAboutNotKnown
+d_BsnsStats,6,Dormant
+d_BsnsStats,8,Inactive
+d_BsnsStats,10,Inoperative
+d_BsnsStats,11,Active
+d_BsnsStats,12,CashWithdrawalsBlocked
+d_BsnsStats,13,CashInPaymentsBlocked
+d_BsnsStats,14,CashWthdrwl&InPaymentBlocked
+d_BsnsStats,15,Debits&CashInpaymentBlocked
+d_BsnsStats,16,CreditsAndCashWithdrawBlocked
+d_BsnsStats,17,NotBookable
+d_BsnsStats,18,DebitCreditBlockedInProvisionalClosure
+d_BsnsStats,19,DebitCreditBlockedInProcessOfClosing
+d_BsnsStats,20,NoTransactionBlock
+d_BsnsStats,21,ReactivationCBT
+d_BsnsStats,22,PendingDormant
+d_BsnsStats,23,PendingFirstDeposit
+d_BsnsStats,24,ActualFrozen
+d_BsnsStats,25,ActualDebitFrozen
+d_BsnsStats,26,ActualCreditFrozen
+Profession,1,ADMINISTRATOR
+Profession,2,COMMUNICATION ENGINEER
+Profession,3,COMPUTER ENGINEER
+Profession,4,CARPENTER
+Profession,5,DOCTOR OF MEDICINE
+Profession,6,MECHANICAL ENGINEER
+Profession,7,MINISTER
+Profession,8,SCHOOL PROFESSOR
+Profession,9,TECHNICIAN
+Profession,10,BANKER
+Profession,11,CIVIL ENGINEER
+Profession,12,CERTIFIED PUBLIC ACCOUNTANT
+Profession,13,DIPLOMAT
+Profession,14,HOUSEWIFE
+Profession,15,MANAGEMENT ENGINEER
+Profession,16,OPERATOR
+Profession,17,SALESMAN
+Profession,18,SYSTEM PROGRAMMER
+Profession,19,LAWYER
+Profession,20,CHEMIST
+Profession,21,SCHOOL COUNSELLOR
+Profession,22,GOVERNMENT OFFICIAL
+Profession,23,MEDICAL TECHNOLOGIST
+Profession,24,MASON
+Profession,25,NURSE
+Profession,26,SKILLED WORKER
+Profession,27,OTHERS/UNCLASSIFIED
+Profession,28,CHEMICAL ENGINNER
+Profession,29,POLICEMAN
+Profession,30,CONTRACTOR
+Profession,31,DRIVER
+Profession,32,MECHANIC
+Profession,33,MESSENGER
+Profession,34,SCHOOL PRINCIPAL
+Profession,35,SECURITY GUARD
+Profession,36,SCHOOL TEACHER
+Profession,37,BUSINESSMAN
+Profession,38,CLERICAL/ADMINISTRATIVE STAFF
+Profession,39,CREDIT OFFICER
+Profession,40,DOCTOR OF DENTISTRY
+Profession,41,LABORER
+Profession,42,MILITARY
+Profession,43,PHARMACIST
+Profession,44,SYSTEM ANALYST
+Profession,45,STUDENT
+Profession,46,PILOT
+Profession,47,NOT WORKING
+Profession,48,NOT PROVIDED
+Profession,49,RETIRED
+Profession,50,MINOR
+Profession,51,SELF EMPLOYED
+Profession,52,ADMINISTRATIVE OFFICIAL
+Profession,53,AREA MANAGER
+Profession,54,ASSISTANT
+Profession,55,CAPTAIN
+Profession,56,COUNSELLOR
+Profession,57,DIRECTOR
+Profession,58,DEPARTMENT MANAGER
+Profession,59,DEPUTY SCHOOL PRINCIPAL
+Profession,60,ENGINEER
+Profession,61,HEAD OF MISSION
+Profession,62,HOSPITAL MANAGER
+Profession,63,INSPECTOR
+Profession,64,JUDGE
+Profession,65,LECTURER
+Profession,66,MANAGER
+Profession,67,PRESIDENT
+Profession,68,RESIDENT DOCTOR
+Profession,69,SECTION HEAD
+Profession,70,SPECIALIST DOCTOR
+Profession,71,SERVICEMAN
+Profession,72,SPECIALIST
+Profession,73,SENIOR ENGINEER
+Profession,74,SENIOR MANAGER
+Profession,75,STUDENT COUNSELOR
+Profession,76,SUPERVISOR
+Profession,77,SENIOR VICE PRESIDENT
+Profession,78,TEACHING ASSISTANT
+Profession,79,TECHNICAL
+Profession,80,VICE PRESIDENT
+Profession,81,VICE PRINCIPAL
+Profession,82,HAFIZ
+Profession,83,MURAFIQ
+Profession,84,FARMER
+Profession,85,NOT ALLOWED TO WORK
+Profession,86,SPECIALIST INSURANCE RESTORATION
+Profession,87,SPECIALIST GENERAL INSURANCE
+Profession,88,PROGRAMMER TOURS
+Profession,89,Agricultural machinery operator
+Profession,90,LEGAL SYSTEM
+Profession,91,GENERAL RANK AND ABOVE
+Profession,92,agricultural machinery Technical maintenance
+Profession,93,REFERENCE
+Profession,94,INTERNAL
+Profession,95,PAIR CITIZENSHIP
+Profession,96,MONITOR OUTPUT
+Profession,97,Agricultural machines Technician
+Profession,98,PLASTIC INDUSTRY
+Profession,99,Agricultural pest Specialist
+Profession,100,Agricultural Products Marketing Driver
+Profession,101,Agricultural science Specialist
+Profession,102,Agricultural supervisor
+Profession,103,Agricultural Technician
+Profession,104,DESIGNER ADVERTISING
+Profession,105,Agricultural tools and machinery Seller
+Profession,106,NEWS EDITOR
+Profession,107,HOME GUARD
+Profession,108,Agricultural Tractor Mechanic
+Profession,109,GEOLIGIST
+Profession,110,Agricultural Vocational Teacher
+Profession,111,Agricultural workers
+Profession,112,FAMILY CAREGIVER
+Profession,113,FAMILY CARETAKER
+Profession,114,FAMILY CHEF/COOK
+Profession,115,FAMILY BUTLER
+Profession,116,FAMILY PERSONAL ASSISTANTS
+Profession,117,FAMILY HOUSE MANAGER
+Profession,118,FAMILY ESTATE MANAGER
+Profession,119,FAMILY DRIVER
+Profession,120,FAMILY CARE GIVER
+Profession,121,Air cargo Broker
+Profession,122,Vice Governor
+Profession,123,Air Compressor operator
+Profession,124,Air Conditioner Mechanic
+Profession,125,Air conditioning Assistant mechanic
+Profession,126,Air conditioning device assistant Mechanics
+Profession,127,Air Conditioning Mechanic
+Profession,128,air network Assistant electrician
+Profession,129,air network Electrician
+Profession,130,Air Overseer
+Profession,131,Air Pilot
+Profession,132,Air pressure Riveter
+Profession,133,PUBLICITY AND ADVERTISING AGENT
+Profession,134,Air Shipping services Supervisor
+Profession,135,SMITH
+Profession,136,Aircraft and artillery Gearbox Engineer
+Profession,137,Aircraft Carpenter
+Profession,138,Aircraft Chassis Engineer
+Profession,139,aircraft chassis Mechanic
+Profession,140,Aircraft Electrician
+Profession,141,Housemaid
+Profession,142,Nanny
+Profession,143,Governor of Province
+Profession,144,(Acid) oil wells Operator
+Profession,145,(Brother s)Nephew Muharem
+Profession,146,(Daughter) Grandson
+Profession,147,(Sister s) nephew Muharem
+Profession,148,A C Draftsman
+Profession,149,A C Installation Technician
+Profession,150,A C Maintenance Technician
+Profession,151,A C Supplies Seller
+Profession,152,A/C Engineer
+Profession,153,Abrasion machine Worker
+Profession,154,AC Electrician
+Profession,155,AC Engineer
+Profession,156,AC Operator
+Profession,157,AC Vehicle mechanic
+Profession,158,Accident surveyor
+Profession,159,accoucheur (midwife)
+Profession,160,Account Clerk
+Profession,161,Accountant
+Profession,162,Acting
+Profession,163,Acting Assignee
+Profession,164,Actor
+Profession,165,Actuarial statistician
+Profession,166,adjusting equipment operation Worker
+Profession,167,Administrative Attach
+Profession,168,Administrative Clerk
+Profession,169,Ads Editor
+Profession,170,Advertisement Agent
+Profession,171,Advertisement Representative
+Profession,172,Advertising Technician
+Profession,173,Adviser
+Profession,174,Advisor / A
+Profession,175,Advisor / B
+Profession,176,Aerial lines Electrician
+Profession,177,Aerial photography technician
+Profession,178,Aerial Surveying Engineer
+Profession,179,Aeronaut
+Profession,180,Aeroplane landing Gear Engineer
+Profession,181,Agricultural and Irrigation Affairs Director
+Profession,182,Agricultural Aviator
+Profession,183,agricultural Driver
+Profession,184,Agricultural Engineer
+Profession,185,Agricultural equipment Driver
+Profession,186,Agricultural equipment Electrician
+Profession,187,Agricultural equipment Seller
+Profession,188,Agricultural fertilizers Seller
+Profession,189,Agricultural guidance Specialist
+Profession,190,Agricultural investors
+Profession,191,Agricultural machine assembly Mechanic
+Profession,192,Agricultural machinery assembling worker
+Profession,193,Agricultural Machinery Engineer
+Profession,194,Agricultural machinery Mechanic - general
+Profession,195,Aircraft engine filing mechanic
+Profession,196,Aircraft engine mechanic
+Profession,197,Aircraft engines technician
+Profession,198,Aircraft Fire Fighting specialist
+Profession,199,aircraft hulls Technician
+Profession,200,Aircraft maintenance engineer
+Profession,201,Aircraft maintenance Mechanic
+Profession,202,Aircraft maintenance technician
+Profession,203,Aircraft Radio and Radar Engineer
+Profession,204,Aircraft Radio Operator
+Profession,205,aircraft Service Mechanic
+Profession,206,Aircraft Supply Specialist Supply
+Profession,207,Aircraft thrust Propeller Engineer
+Profession,208,Aircraft Tinner
+Profession,209,aircraft turbo engine Mechanic
+Profession,210,Airlines station Manager
+Profession,211,Airplane landing Overseer
+Profession,212,Airplane take off Overseer
+Profession,213,Airport director
+Profession,214,Airports Engineer
+Profession,215,Allergist
+Profession,216,Allergy Consultant
+Profession,217,Aluminium furnace operator
+Profession,218,Aluminium Technician
+Profession,219,Ammunition Technician
+Profession,220,Anaesthesia Technician
+Profession,221,Anaesthesiology Consultant
+Profession,222,Anaesthetist
+Profession,223,Analysis chemist
+Profession,224,Anatomist
+Profession,225,Anatomy consultant
+Profession,226,Anesthesiologist
+Profession,227,Animal breeding Specialist
+Profession,228,Animal Breeding Worker
+Profession,229,Animal cart driver
+Profession,230,Animal Ranch Manager
+Profession,231,Animal wealth Specialist
+Profession,232,Animation Caricaturist
+Profession,233,Antenna Telephone network Installer
+Profession,234,Anthropology Specialist
+Profession,235,Antiquity Restoration Specialist
+Profession,236,Antiquity Searching Specialist
+Profession,237,Apiary manager
+Profession,238,Applied Mathematician
+Profession,239,Applied statistician
+Profession,240,Aquatic Specialist
+Profession,241,Aquatic Surveying Engineer
+Profession,242,Arab clothes Cutter and Tailor
+Profession,243,Arab food Cook
+Profession,244,Arabian coffee maker
+Profession,245,Arabic bellows Blacksmith
+Profession,246,Arabic language Teacher
+Profession,247,Arc welder
+Profession,248,Architect worker
+Profession,249,architectural draftsman
+Profession,250,Architectural models Maker
+Profession,251,Archive Officer
+Profession,252,Archivist
+Profession,253,Ariel and digital survey equipment operator
+Profession,254,Armament systems technician
+Profession,255,Art cars
+Profession,256,Art Teacher
+Profession,257,ART THERAPIST
+Profession,258,artificial ceiling installer
+Profession,259,Artificial flower seller
+Profession,260,Artificial flowers Maker
+Profession,261,Artificial jewellery seller
+Profession,262,Artificial Limbs Technician
+Profession,263,Artistic critic
+Profession,264,Asbestos products making Worker
+Profession,265,Asphalt heater operator
+Profession,266,Asphalt mixer operator
+Profession,267,asphalt mixture Overseer
+Profession,268,Asphalt roofing worker
+Profession,269,Asphalting Machine Driver
+Profession,270,Assembly filing Mechanic
+Profession,271,Assistant accoucheur (midwife)
+Profession,272,Assistant Administrative
+Profession,273,Assistant Administrative Attach
+Profession,274,Assistant agricultural machinery mechanic
+Profession,275,Assistant Blacksmith
+Profession,276,Assistant catering site Manager
+Profession,277,Assistant Chief cook
+Profession,278,Assistant Chief Editor
+Profession,279,Assistant Construction Blacksmith
+Profession,280,Assistant Construction Installation Worker
+Profession,281,Assistant Consul
+Profession,282,Assistant cook
+Profession,283,Assistant dentist
+Profession,284,Assistant dentists
+Profession,285,Assistant Diplomatic Attach
+Profession,286,Assistant Director of Airlines Station
+Profession,287,Assistant Electric Welder
+Profession,288,Assistant electrical maintenance stations
+Profession,289,Assistant Farmer
+Profession,290,Assistant filing Worker
+Profession,291,Assistant maintenance mechanic
+Profession,292,Assistant Metal furniture Blacksmith
+Profession,293,Assistant Metal Painter
+Profession,294,Assistant metal plates Blacksmith
+Profession,295,Assistant military Attach
+Profession,296,Assistant Milling Worker
+Profession,297,Assistant Nurse
+Profession,298,Assistant paint vehicles
+Profession,299,Assistant painter
+Profession,300,Assistant Pharmacist
+Profession,301,Assistant Physician
+Profession,302,Assistant Plumber
+Profession,303,Assistant seller
+Profession,304,Assistant tiller
+Profession,305,Assistant Turner
+Profession,306,Assistant Upholsterer
+Profession,307,Assistant vet
+Profession,308,Assistant Waiter
+Profession,309,Assistant welding oxygen
+Profession,310,Assisting Power Units Engineer
+Profession,311,Associate surveyor
+Profession,312,Astrologist
+Profession,313,astronomical Cartographer
+Profession,314,astronomy Physicist
+Profession,315,Athlete expert
+Profession,316,Athletic Coach
+Profession,317,Athletic Referee
+Profession,318,Attach
+Profession,319,Attar
+Profession,320,Attorney General
+Profession,321,Auctioneer
+Profession,322,Audio equipment operation Worker
+Profession,323,Audio Technician
+Profession,324,Audio-visual Education specialist
+Profession,325,Auditor
+Profession,326,Author
+Profession,327,Automatic bread oven Overseer
+Profession,328,automatic carpet Weaving Worker
+Profession,329,Automatic cloth Weaving Worker
+Profession,330,Automatic cutting Worker
+Profession,331,Automatic hammer Operator
+Profession,332,Automatic Lathe Operator
+Profession,333,Automatic loom preparation Mechanic
+Profession,334,Automatic metal machine Worker
+Profession,335,Automatic metal saw operator
+Profession,336,Automatic network preparation Worker
+Profession,337,Automatic oven kneading Worker
+Profession,338,Automatic paper box manufacturing machine Worker
+Profession,339,Automatic plait Preparation worker
+Profession,340,Automatic Printing clich_x001A_ Workers
+Profession,341,Automatic Riveter
+Profession,342,Automatic tin folding operator
+Profession,343,Automatic tin Scissors Operator
+Profession,344,Automating Loom operator
+Profession,345,automotive glass Specialist
+Profession,346,Autopsy Specialist
+Profession,347,Aviation Engineer
+Profession,348,Aviation Engineering Technician
+Profession,349,Aviation Instructor
+Profession,350,Aviation Officer
+Profession,351,Aviator
+Profession,352,Aviator Engineer
+Profession,353,Awaiting Citizenship
+Profession,354,bacteria and drugs Specialist
+Profession,355,Bacteriologist
+Profession,356,bag making Machine operator
+Profession,357,Bag Repairing Worker
+Profession,358,Bag Seller
+Profession,359,Baggage service Officer
+Profession,360,Baker
+Profession,361,Balance technician
+Profession,362,Bamboo furniture Carpenter
+Profession,363,Band Saw operator
+Profession,364,Bank clerk
+Profession,365,Bank manager
+Profession,366,Banking manager
+Profession,367,Barbecue Master
+Profession,368,Barber male
+Profession,369,Bars casting Machine operator
+Profession,370,Basketball Coach
+Profession,371,Baskets making Worker
+Profession,372,Basting Worker
+Profession,373,Beadsman
+Profession,374,Beans and Falafel Master
+Profession,375,Beauty Specialist
+Profession,376,Bee Breeder
+Profession,377,Bee breeding Technician
+Profession,378,Bee Specialist
+Profession,379,Beekeeper
+Profession,380,beet milling and press machine Operator
+Profession,381,belt carrier operator
+Profession,382,Beshet Tailor
+Profession,383,Bestrema making Worker
+Profession,384,Bicycle mechanic
+Profession,385,Bicycle repair technician
+Profession,386,Bicycles assembling worker
+Profession,387,Bicycles seller
+Profession,388,Binding machine operator
+Profession,389,binding worker
+Profession,390,Biochemistry Sciences Instructor
+Profession,391,Biochemistry Specialist
+Profession,392,Biological Laboratory Technician
+Profession,393,Biologist
+Profession,394,Biology Researcher
+Profession,395,Biology Teacher
+Profession,396,Biology Technician
+Profession,397,BIOMEDICAL SPECIALIST
+Profession,398,Biophysics Specialist
+Profession,399,Bird Preparation and Embalming Worker
+Profession,400,Biscuit Maker
+Profession,401,bitumen spreading Machine operator
+Profession,402,Blacksmith
+Profession,403,Blanket Loom Operator
+Profession,404,Blind Teacher
+Profession,405,Blood Bank Laboratory Technician
+Profession,406,Blood transfusion Nurse
+Profession,407,Blowing instrument making Worker
+Profession,408,Blue painting Worker
+Profession,409,Boat Carpenter
+Profession,410,boat Mechanic
+Profession,411,Boat Sailor
+Profession,412,Boatswain
+Profession,413,Boiler Maintenance mechanic
+Profession,414,Boiler plate manufacturing Worker
+Profession,415,Book and Publication Indexer
+Profession,416,Book Cutting machine operator
+Profession,417,book decoration Machine operator
+Profession,418,Book tailor
+Profession,419,Bookkeeper
+Profession,420,Bookkeeping Clerk
+Profession,421,Bookkeeping Machine Operator
+Profession,422,Books Nailing Machine operator
+Profession,423,Books Reviser
+Profession,424,books Seller
+Profession,425,Boring Machine operator
+Profession,426,Boring machine preparation worker
+Profession,427,Boring machine Worker
+Profession,428,Botanist
+Profession,429,Brake components treatment Engineer
+Profession,430,Brake Mechanic
+Profession,431,Bread and Pastry seller
+Profession,432,Bread kneading and baking Worker
+Profession,433,Bread yeast drying Worker
+Profession,434,Bread yeast filtration Operator
+Profession,435,Bread yeast separation Operator
+Profession,436,Brick and tile hand casting Worker
+Profession,437,Brick and tiles Furnace operator
+Profession,438,Brick builder
+Profession,439,Brick Roasting furnace Operator
+Profession,440,brick shed Carpenter
+Profession,441,Bridges Engineer
+Profession,442,broadcast Engineer
+Profession,443,Broadcaster
+Profession,444,Broasted chicken Master
+Profession,445,Brocader
+Profession,446,Broom hand making Worker
+Profession,447,Brother Muharem
+Profession,448,Brush painter
+Profession,449,Budget organizer
+Profession,450,Buffett worker
+Profession,451,Builder
+Profession,452,Building and drilling equipment Overseer
+Profession,453,building Carpenter
+Profession,454,Building Construction Draftsman
+Profession,455,Building demolishing worker
+Profession,456,Building Electrician
+Profession,457,Building Guard
+Profession,458,Building Mechanisms Seller
+Profession,459,building Painter
+Profession,460,Buildings carpenter Assistant
+Profession,461,Buildings materials Seller
+Profession,462,Buildings Surveyor
+Profession,463,Buildings Technician
+Profession,464,Bulldozer driver
+Profession,465,bus and truck Mechanic
+Profession,466,bus Collector
+Profession,467,Bus driver
+Profession,468,buses and trucks Technical maintenance
+Profession,469,Business Administration Teacher
+Profession,470,business Visit
+Profession,471,Butcher
+Profession,472,Butchery Butcher
+Profession,473,Butter maker
+Profession,474,Buttonhole Worker
+Profession,475,buttons Installation Worker
+Profession,476,Cable Clerk
+Profession,477,Cable Operator
+Profession,478,Cable technician
+Profession,479,Cable Welder
+Profession,480,cable welding Assistant electrician
+Profession,481,Calculator Operator
+Profession,482,Calligrapher
+Profession,483,Camel Breeder
+Profession,484,Camel Rider
+Profession,485,Cameras assembling worker
+Profession,486,Can Packing Machine operator
+Profession,487,Candy maker
+Profession,488,Capsule filling Machine operator
+Profession,489,Capsule polishing Machine operator
+Profession,490,Car Assistant Electrician
+Profession,491,Car Driving Instructor
+Profession,492,car examination Technician
+Profession,493,Car lubrication Worker
+Profession,494,Car mechanic
+Profession,495,Car Ornamentation
+Profession,496,car radiator Technician
+Profession,497,Car Rental Officer
+Profession,498,Car Traffic Controller
+Profession,499,Cardboard Cutting Press Operation Worker
+Profession,500,Cardboard Lining Machine Worker
+Profession,501,Cardboard Press machine Worker
+Profession,502,Cardiac Catheter Technician
+Profession,503,Cardiac surgeon
+Profession,504,Carding Machine operator
+Profession,505,cardiological Technician
+Profession,506,Cardiologist
+Profession,507,Cardiology Consultant
+Profession,508,Cargo Lifting vehicle operator
+Profession,509,cargo ship Captain
+Profession,510,Caricaturist
+Profession,511,Carpenter of vehicles
+Profession,512,Carpentry machines assembling worker
+Profession,513,Carpentry Supplies seller
+Profession,514,Carpentry technician
+Profession,515,carpet cleaning Worker
+Profession,516,Carpet Loom Operator
+Profession,517,Carpet seller
+Profession,518,Carpets and Rugs installer
+Profession,519,carrier belt Welder
+Profession,520,Cars Electrician
+Profession,521,Cars Painter
+Profession,522,Cars tin man
+Profession,523,Cars Upholsterer
+Profession,524,Cartographer
+Profession,525,Carver and Engraver
+Profession,526,Carving Worker
+Profession,527,Casting Engineer
+Profession,528,Casting press shaping Worker
+Profession,529,Casting printing plates Maker
+Profession,530,Casting Technician
+Profession,531,Casting worker
+Profession,532,Catering services Supervisor
+Profession,533,catering site Manager
+Profession,534,catering supervisor
+Profession,535,Catheter Worker
+Profession,536,Cathode protection Engineer
+Profession,537,cation prevention Technician
+Profession,538,Cattle Breeder
+Profession,539,Cattle Butcher
+Profession,540,Cattle milker
+Profession,541,Cattle Seller
+Profession,542,Cattleman
+Profession,543,cement and gypsum products Worker
+Profession,544,Cement Brick Automatic Press Operator
+Profession,545,Cement Brick Hand Press Operator
+Profession,546,Cement Brick mixture preparation Worker
+Profession,547,Cement industry Furnace operator
+Profession,548,Cement pipes Casting Machine operator
+Profession,549,Cement production Overseer
+Profession,550,Cement smoothing worker
+Profession,551,Cement Tile unit Operator
+Profession,552,Cement tiles Hand Press Operator
+Profession,553,Censorship technician
+Profession,554,CENTER DATA ADMINISTRATOR
+Profession,555,Central AC Mechanic
+Profession,556,Central Air conditioning operator
+Profession,557,Central antenna Installer
+Profession,558,central concrete mixer operator
+Profession,559,central cooling Equipment Mechanic
+Profession,560,Central heating systems operator
+Profession,561,Central Manager
+Profession,562,Ceramic burning Furnace Operator
+Profession,563,Ceramic Carver
+Profession,564,Ceramic Extrusion machine operator
+Profession,565,Ceramic molding Potter
+Profession,566,Ceramic Pipes Casting Machine operator
+Profession,567,Ceramic press operator
+Profession,568,Ceramic product models Maker
+Profession,569,Ceramic raw material grinding worker
+Profession,570,Ceramic tiles mixture Preparation Worker
+Profession,571,Ceramic tiles Press Operator
+Profession,572,Ceramic wheel operator
+Profession,573,Ceramic worker
+Profession,574,ceramics immersing Worker
+Profession,575,Ceramics Painting Spray worker
+Profession,576,Ceramics Painting Worker
+Profession,577,Cereal cultivation Technician
+Profession,578,Cereal Farmer
+Profession,579,Cereal grating machine Operator
+Profession,580,Cereal Grinder
+Profession,581,Cereal mill Operator
+Profession,582,Cereal sifting Operator
+Profession,583,Chairman of Board
+Profession,584,Chairman of service
+Profession,585,channel drilling machine operation worker
+Profession,586,Cheeses Maker
+Profession,587,Chemical Bleaching Operator
+Profession,588,Chemical crushing operation worker
+Profession,589,Chemical Engineering technician
+Profession,590,Chemical medicines Specialist
+Profession,591,Chemical Technician
+Profession,592,Chemical treatment drying Worker
+Profession,593,Chemical treatment worker
+Profession,594,Chemist Technician
+Profession,595,Chemistry Laboratory Technician
+Profession,596,Chemistry Researcher
+Profession,597,Chemistry Specialist
+Profession,598,Chemistry Teacher
+Profession,599,Chewing gum Maker
+Profession,600,Chicken Broiler
+Profession,601,Chief
+Profession,602,Chief cook
+Profession,603,Chief Editor
+Profession,604,Chief Engineer
+Profession,605,Chief Executive of SABIC Project
+Profession,606,Chief Marine Officers
+Profession,607,Chief Nurse
+Profession,608,CHIEF OPERATING OFFICER
+Profession,609,Children Clothes Seller
+Profession,610,Children Games Seller
+Profession,611,Chimneys builder
+Profession,612,Chimneys cleaning Worker
+Profession,613,Chinese acupuncture Technician
+Profession,614,Chinese needles Specialist
+Profession,615,Chocolate Maker
+Profession,616,Cinema operation worker
+Profession,617,Cinematographer
+Profession,618,Circuit breaker assembly worker
+Profession,619,citizen Husband
+Profession,620,Citrus cultivation Technician
+Profession,621,Citrus Farmer
+Profession,622,City Planning Engineer
+Profession,623,Civil Engineering Technician
+Profession,624,Civil status Clerk
+Profession,625,Clay and pottery molding Worker
+Profession,626,Cleaning hotel room Worker
+Profession,627,Cleanliness supervisor
+Profession,628,Cleanliness worker
+Profession,629,Cleansing industry Technician
+Profession,630,Clerical work Supervisor
+Profession,631,Climate conditions Overseer
+Profession,632,Clinic manager
+Profession,633,cloth fabric Worker
+Profession,634,clothes Cutter
+Profession,635,clothes washing Machine Operator
+Profession,636,Clothing and linens Sorter
+Profession,637,clothing Dyeing Worker
+Profession,638,Clothing Models Maker
+Profession,639,Clothing Patching up Worker
+Profession,640,Club manager
+Profession,641,Coach
+Profession,642,Coal and wood seller
+Profession,643,Coal Production furnace operator
+Profession,644,Coat Cutter Tailor
+Profession,645,Coating machine operator
+Profession,646,Coating Worker
+Profession,647,Coding Officer
+Profession,648,Coffee and tea maker
+Profession,649,Coffee Boy
+Profession,650,Coffee Roasting and grinding Worker
+Profession,651,Coin Counter
+Profession,652,cold Rolling metal worker
+Profession,653,Collector
+Profession,654,Colorectal Consultant
+Profession,655,Colorectal surgeon
+Profession,656,Colour printing machine operator
+Profession,657,combing Machine operator
+Profession,658,Combustion engine filing mechanic
+Profession,659,Commerce Teacher
+Profession,660,Commercial advertising artist
+Profession,661,Commercial advertising Cameraman
+Profession,662,Commercial investors
+Profession,663,Commercial Manager
+Profession,664,Commercial pilot
+Profession,665,Commercial Vocational Teacher
+Profession,666,Commodity Service Representative
+Profession,667,Communication devices maintenance electronic Tech
+Profession,668,communication equipment Technician
+Profession,669,Communication service Supervisor
+Profession,670,Communications antenna Installer
+Profession,671,Communications Engineer
+Profession,672,Communications Manager
+Profession,673,Company Chairman
+Profession,674,Compilation binding machine operator
+Profession,675,Complaint Clerk
+Profession,676,Composer
+Profession,677,Compositor
+Profession,678,Compressed Wood Manufacturing Worker
+Profession,679,Computer Instructor
+Profession,680,Computer Maintenance electrician
+Profession,681,Computer network Supervisor
+Profession,682,computer networks Technician
+Profession,683,computer operation technician
+Profession,684,Computer Operator
+Profession,686,Computer Salesman
+Profession,687,Computer supervisor
+Profession,688,Computer Teacher
+Profession,689,Computers assembling worker
+Profession,690,Concrete assistant builder
+Profession,691,Concrete builder
+Profession,692,concrete metal mold installer
+Profession,693,Concrete Mixer Operator
+Profession,694,concrete mixing unit Operator
+Profession,695,Concrete mixture Overseer
+Profession,696,Concrete mold Carpenter
+Profession,697,Concrete mold Supervisor
+Profession,698,Concrete products making Worker
+Profession,699,Concrete pump operator
+Profession,700,Concrete reinforcing worker
+Profession,701,concrete structures installer
+Profession,702,Concrete worker
+Profession,703,conductor
+Profession,704,Confectioner
+Profession,705,Confectionery Master
+Profession,706,Confectionery Packaging Worker
+Profession,707,Confectionery worker
+Profession,708,Construction Blacksmith
+Profession,709,Construction building worker
+Profession,710,Construction Installation Worker
+Profession,711,construction materials Laboratory Technician
+Profession,712,construction materials Seller
+Profession,713,construction Mechanisms Seller
+Profession,714,Construction preparation Worker
+Profession,715,Construction supplies seller
+Profession,716,Consul general
+Profession,717,Consultant Cardiac Surgeon
+Profession,718,Consultant dentist
+Profession,719,Consultant medical imaging
+Profession,720,Consultant Patient nutrition
+Profession,721,Consultant Pharmaceuticals
+Profession,722,Consultant Psychotherapist
+Profession,723,Consultant vascular surgeon
+Profession,724,Continuous distillery Operator
+Profession,725,Contracts Specialist
+Profession,726,Control and Monitoring Engineer
+Profession,727,control device Maintenance Electrician
+Profession,728,control devices Electrician
+Profession,729,Control devices maintenance electronic Technician
+Profession,730,Control panel Overseer
+Profession,731,control switches equipping worker
+Profession,732,control switches maintenance Electrician
+Profession,733,cooking machine Worker
+Profession,734,Cooling and drying Rubber Machine operator
+Profession,735,cooling device operator
+Profession,736,Cooling devices Electrician
+Profession,737,cooling equipment assembling worker
+Profession,738,Copier salesman
+Profession,739,Copiers Operator
+Profession,740,Copper antiques seller
+Profession,741,Copper Welder
+Profession,742,Copper works molding worker
+Profession,743,Coppersmith
+Profession,744,Corpses Embalmer
+Profession,745,Correspondence Writer
+Profession,746,Correspondent
+Profession,747,Cosmetic materials and toothpaste Preparator
+Profession,748,Cosmetic Technician
+Profession,749,Cosmetics Mixtures preparation Worker
+Profession,750,Cosmetics Seller
+Profession,751,Costs Accountant
+Profession,752,Costs Clerk
+Profession,753,Cotton Farmer
+Profession,754,Court clerk
+Profession,755,Crafts Instructor
+Profession,756,crane operator
+Profession,757,Crank Whetter
+Profession,758,Cream maker
+Profession,759,Credit Analyst
+Profession,760,Credit Manager
+Profession,761,crude oil Laboratory Technician
+Profession,762,Crude oil refinement Worker
+Profession,763,Crusher Driver
+Profession,764,Crushing and grinding machine Worker
+Profession,765,Crushing plant Operator
+Profession,766,Crushing Plant worker
+Profession,767,Crustaceans Breeder
+Profession,768,CT-MRI-PET consultant/ CT-MRI-PET CONSULTANT
+Profession,769,Cultural Attach
+Profession,770,Cultural Supervisor
+Profession,771,Culture and Information Affairs Director
+Profession,772,CUPPER
+Profession,773,Curriculum development Specialist
+Profession,774,curtains installer
+Profession,775,curtains Upholsterer
+Profession,776,Customs clearance Broker
+Profession,777,Customs clearance Clerk
+Profession,778,Customs Clerk
+Profession,779,Customs Dogman
+Profession,780,Customs Trainer
+Profession,781,Cutting machine operator
+Profession,782,Cutting Tool Sharpening Worker
+Profession,783,Cutting Tool whetting Worker
+Profession,784,Dairy maker
+Profession,785,Dairy pasteurization Worker
+Profession,786,Dairy Product Manger
+Profession,787,Dairy products Maker
+Profession,788,Dairy products Sterilizer
+Profession,789,Dairy products worker
+Profession,790,Dairy Technician
+Profession,791,Dams Engineer
+Profession,792,DATA CENTER ADMINISTRATOR
+Profession,793,Databank Systems Programmer
+Profession,794,Database supervisor
+Profession,795,Dates Cook
+Profession,796,Dates fumigation Worker
+Profession,797,Dates press Operator
+Profession,798,Dates-stone separation machine operator
+Profession,799,dead Washer
+Profession,800,Deaf and Dumb Teacher
+Profession,801,Death Registration Clerk
+Profession,802,Debt Collector
+Profession,803,Decoration Carpenter
+Profession,804,Decoration Engineer
+Profession,805,Decoration Teacher
+Profession,806,Decoration technician
+Profession,807,Decorative works molding Worker
+Profession,808,Decrepit care Technician
+Profession,809,Decrepit outfit manufacturing Worker
+Profession,810,Dental consultant
+Profession,811,Dental hygienist
+Profession,812,Dental technician
+Profession,813,Dental treatment Technician
+Profession,814,Dentist
+Profession,815,Dentist / public health
+Profession,816,Dentist general
+Profession,817,Dentist specialist
+Profession,818,Denture making Worker
+Profession,819,Deputy Consul General
+Profession,820,Deputy military Attach
+Profession,821,Dermatologist
+Profession,822,Dermatology Consultant
+Profession,823,Dermis Cleaner
+Profession,824,Derrick man
+Profession,825,Desalination plant Control room operator
+Profession,826,Desalination plant Heat operator
+Profession,827,Desalination plant lime Worker
+Profession,828,Desalination plant Pumping station operator
+Profession,829,"Designer, Educational Programmes"
+Profession,830,Desulfurization treatment operator
+Profession,831,Detective
+Profession,832,developing and printing worker
+Profession,833,Developing and Specification Engineer
+Profession,834,Developing Technician
+Profession,835,Diesel Engine Mechanic
+Profession,836,Diesel engines Operator
+Profession,837,Digital Aerial Survey Specialist
+Profession,838,Digital Aerial surveying Supervisor (First)
+Profession,839,Digital Cartography Specialist
+Profession,840,Digital Chart Cartographer
+Profession,841,Digital Charting Specialist
+Profession,842,Director of Accounts and Budget Manager
+Profession,843,Director of Administration
+Profession,844,Director of administrative services development
+Profession,845,Director of advertising and public relations
+Profession,846,Director of advertising Department
+Profession,847,Director of air transport
+Profession,848,Director of Aluminium operation and marketing
+Profession,849,Director of Aluminium Planning and Investment
+Profession,850,Director of Annual plans Administration
+Profession,851,Director of Antiquities
+Profession,852,Director of cash flow Department
+Profession,853,Director of Cash investment Department
+Profession,854,Director of Cash Operations Management
+Profession,855,Director of CHAMBER OF COMMERCE
+Profession,856,Director of Chemicals and Fertilizers Documents
+Profession,857,Director of client services
+Profession,858,Director of Collection and credit Department
+Profession,859,Director of contracts and tenders Department
+Profession,860,Director of Customer Services Department
+Profession,861,Director of customers technical support
+Profession,862,Director of documentary credits
+Profession,863,Director of Economic and Commercial Affairs
+Profession,864,Director of Electricity
+Profession,865,Director of employees compensation Department
+Profession,866,Director of Europe and America Area shipping
+Profession,867,Director of Fertilizer techniques Section
+Profession,868,Director of film production
+Profession,869,Director of Filming
+Profession,870,Director of financial and accounting
+Profession,871,Director of financial and loans planning
+Profession,872,Director of Financial Planning and Coordination
+Profession,873,Director of Financial reports
+Profession,874,Director of Financing
+Profession,875,Director of follow-up
+Profession,876,Director of Gas fields exploration
+Profession,877,Director of Gas operation and investment
+Profession,878,Director of Gas work Development
+Profession,879,Director of General Administration for Auditing
+Profession,880,Director of Hospital
+Profession,881,Director of Housing and materials
+Profession,882,Director of industrial city
+Profession,883,Director of Industrial Security Administration
+Profession,884,Director of industrial training workshops
+Profession,885,Director of Information
+Profession,886,Director of Information and Market Research
+Profession,887,Director of Information Technical Services
+Profession,888,Director of Information Technology Applications
+Profession,889,Director of Internal Audit Department
+Profession,890,Director of internal market development
+Profession,891,Director of international cooperation coordination
+Profession,892,Director of International Trade Department
+Profession,893,Director of Investment
+Profession,894,Director of Job development
+Profession,895,Director of Job Evaluation system Management
+Profession,896,Director of Legal Affairs Department
+Profession,897,Director of License Department
+Profession,898,Director of liquid material handling
+Profession,899,Director of Maintenance
+Profession,900,Director of maintenance and communications Dept
+Profession,901,Director of Management Systems Department
+Profession,902,Director of Manpower Planning Department
+Profession,903,Director of Manufacturing Laboratory Section
+Profession,904,Director of maritime transportation
+Profession,905,Director of Monetary public administration
+Profession,906,DIRECTOR OF NETWORKING MANAGEMENT
+Profession,907,Director of New opportunities Administration
+Profession,908,Director of Office Management of Managing Director
+Profession,909,Director of offices Services Management
+Profession,910,Director of Operation Planning
+Profession,911,Director of operation Planning and technique
+Profession,912,Director of operations planning and technique
+Profession,913,Director of P. V. C. Section
+Profession,914,Director of personnel payments Department
+Profession,915,Director of Personnel Relations
+Profession,916,Director of Physical properties Laboratory Section
+Profession,917,Director of Pilot plants Section
+Profession,918,Director of Planning and operation Analysis
+Profession,919,Director of plans and operation Management
+Profession,920,Director of plastic products Manufacturing
+Profession,921,Director of polyester Section
+Profession,922,Director of polymer Documents Department
+Profession,923,Director of polyolefin catalyst
+Profession,924,Director of polyolefin techniques
+Profession,925,Director of Post Office
+Profession,926,Director of Printing and Publication
+Profession,927,Director of Product Accounting Administration
+Profession,928,Director of Radio
+Profession,929,Director of radio and TV Production
+Profession,930,Director of raw materials and utilities
+Profession,931,Director of Raw Materials Department
+Profession,932,Director of regional offices
+Profession,933,Director of Regulations Administration
+Profession,934,Director of Research and Development
+Profession,935,Director of Research and Studies
+Profession,936,Director of Risk Management
+Profession,937,Director of road transportation
+Profession,938,Director of sales and customer services
+Profession,939,Director of Security and Safety
+Profession,940,Director of Shares
+Profession,941,Director of shipping Dept. of the Middle
+Profession,942,Director of shipping Dept. of the West
+Profession,943,Director of shipping and distribution of gas
+Profession,944,Director of ships Department
+Profession,945,Director of social care Home
+Profession,946,Director of Society
+Profession,947,Director of Solid material handling
+Profession,948,Director of South-East Asia Area shipping
+Profession,949,Director of Strategic Planning
+Profession,950,Director of Strategic Planning and Investment
+Profession,951,Director of Strategic Planning Department
+Profession,952,Director of supplier payments Department
+Profession,953,Director of Support Services
+Profession,954,Director of technical services and coordinator
+Profession,955,Director of telecommunications and wireless
+Profession,956,Director of Television
+Profession,957,Director of the municipality and village
+Profession,958,Director of theatre production
+Profession,959,Director of trade Analysis and research
+Profession,960,Director of trade Information and research
+Profession,961,Director of Trade Policies Department
+Profession,962,Director of Training and Special Programmes
+Profession,963,Director of Training Centre
+Profession,964,Director of Urea Process Planning
+Profession,965,Director of veterinary hospital
+Profession,966,Director of water and Sewerage
+Profession,967,Director of Works and investment
+Profession,968,Director of works and public utilities
+Profession,969,Director of Works and support information
+Profession,970,Director of Youth and Sport Welfare Affairs
+Profession,971,Director of Zakat and taxes Department
+Profession,972,Director Operations Planning
+Profession,973,Disabled care Specialist
+Profession,974,Disabled care Technician
+Profession,975,Disease Botanist
+Profession,976,Disease Zoologist
+Profession,977,Distillery Operator
+Profession,978,Distillery work
+Profession,979,distribution cable Electrician
+Profession,980,distribution Engineer
+Profession,981,distribution network Electrician
+Profession,982,Distribution panels assembling worker
+Profession,983,Dockworker
+Profession,984,Document Endorsement Clerk
+Profession,985,Door and window carpenter
+Profession,986,Doorkeeper
+Profession,987,Dough / clay mixing Worker
+Profession,988,dough crumbling Machine operator
+Profession,989,Dough Cutting Machine Operator
+Profession,990,Dough hand casting Worker
+Profession,991,dough hand press Worker
+Profession,992,dough sifting Worker
+Profession,993,Dough smoothing machine operator
+Profession,994,draftsman
+Profession,995,Drawer
+Profession,996,drawing Technician
+Profession,997,Dressing Nurse
+Profession,998,driller compressor operator
+Profession,999,Drilling Derrick Overseer
+Profession,1000,Drilling equipment filing mechanic
+Profession,1001,Drilling equipment Operation Overseer
+Profession,1002,drilling machine operation worker
+Profession,1003,Drilling operator
+Profession,1004,Drilling platform Preparator
+Profession,1005,Drum printing machine Operator
+Profession,1006,Dry cleaning worker
+Profession,1007,Dry-cleaning Worker
+Profession,1008,Drying Oven wood Operator
+Profession,1009,Dust furnace operator
+Profession,1010,dyes Preparator
+Profession,1011,Dynamo Winding Technician
+Profession,1012,Earthquakes Overseer
+Profession,1013,ECG SPECIALIST
+Profession,1014,Economic analyst
+Profession,1015,Economics Specialist
+Profession,1016,Economist
+Profession,1017,Editor
+Profession,1018,Education Affairs Director
+Profession,1019,Educational Aids Draftsman
+Profession,1020,Educational Aids Technician
+Profession,1021,Educational Attach
+Profession,1022,Educational Conductor
+Profession,1023,Educational Guide
+Profession,1024,Educational Models Draftsman
+Profession,1025,Educational Models Technician
+Profession,1026,Egg Chicken Breeder
+Profession,1027,Eggs Collection and sorting Worker
+Profession,1028,EKG Technician
+Profession,1029,Electric Designs Draftsman
+Profession,1030,Electric furnace operation Supervisor
+Profession,1031,Electric generator operation Technician
+Profession,1032,Electric Machinery Electrician
+Profession,1033,Electric machines Salesman
+Profession,1034,Electric motors assembling worker
+Profession,1035,Electric motors technician
+Profession,1036,Electric power Engineer
+Profession,1037,Electric sewing machine operator
+Profession,1038,Electric turbine operator
+Profession,1039,Electrical and mechanical Specialist
+Profession,1040,Electrical appliance Technician
+Profession,1041,Electrical coating worker
+Profession,1042,electrical connection Supervisor
+Profession,1043,Electrical device preparation worker
+Profession,1044,Electrical Engineering Electrician
+Profession,1045,Electrical Engineering Technician
+Profession,1046,Electrical equipment assembling worker
+Profession,1047,Electrical equipment examination worker
+Profession,1048,Electrical equipment Seller
+Profession,1049,Electrical laying out supplies Seller
+Profession,1050,electrical load distribution Operator
+Profession,1051,electrical metal painting Worker
+Profession,1052,Electrical Musical instruments seller
+Profession,1053,electrical switches assembling worker
+Profession,1054,Electrical transformer assembling worker
+Profession,1055,Electrical Welder
+Profession,1056,Electrical welding machine operator
+Profession,1057,Electrician
+Profession,1058,Electrician Draftsman
+Profession,1059,Electrician Maintenance of accurate
+Profession,1060,electricity industry Production Supervisor
+Profession,1061,electricity meter Electrician
+Profession,1062,Electricity meter Reader
+Profession,1063,electromagnetic Laboratory Technician
+Profession,1064,Electromagnetic Physicist
+Profession,1065,Electronic devices assembling worker
+Profession,1066,Electronic Draftsman
+Profession,1067,Electronic equipment preparation Worker
+Profession,1068,electronic exchanges assembling worker
+Profession,1069,Electronic exchanges Installer
+Profession,1070,Electronic exchanges Operator
+Profession,1071,electronic Production and repair Overseer
+Profession,1072,ELECTRONIC TRANSFORMATION SPECIALIST
+Profession,1073,Electronics engineer
+Profession,1074,Electronics Laboratory
+Profession,1075,Electronics Physical
+Profession,1076,Electronics physicist
+Profession,1077,Electronics Production supervisor
+Profession,1078,Electroplating Worker
+Profession,1079,Elevator
+Profession,1080,Elevator Assistant Electrician
+Profession,1081,Elevator Electrician
+Profession,1082,Elevator Technician
+Profession,1083,Embroiderer
+Profession,1084,Embroidery machine operator
+Profession,1085,Embroidery worker
+Profession,1086,Emergency Physician
+Profession,1087,Emergency Resident Physician
+Profession,1088,Endocrinologist
+Profession,1089,Endocrinology Consultant
+Profession,1090,Endoscopist
+Profession,1091,Endoscopy Consultant
+Profession,1092,engine cylinder Turner
+Profession,1093,Engine Head Whetter
+Profession,1094,Engine Turner
+Profession,1095,Engine worker
+Profession,1096,Engineer cars
+Profession,1097,Engines Mechanic
+Profession,1098,Engines Mechanical Engineer
+Profession,1099,Engraved printing machine operator
+Profession,1100,Engraving Carpenter
+Profession,1101,Engraving Machine Operator
+Profession,1102,ENT Consultant
+Profession,1103,ENTERPRISE ARCHITECT
+Profession,1104,Entomologist
+Profession,1105,Environment ENGINEER
+Profession,1106,Environmental Control Systems Chief technician
+Profession,1107,Equestrian
+Profession,1108,equipment Driver
+Profession,1109,Equipment Installation Assistant Mechanic
+Profession,1110,Equipment installation electrician
+Profession,1111,Equipment Installation Mechanic
+Profession,1112,Equipment Maintenance Mechanic
+Profession,1113,Equipment Mechanic
+Profession,1114,Equipment operation worker
+Profession,1115,Equipment operator
+Profession,1116,Equipment technician
+Profession,1117,Equipment Worker
+Profession,1118,Establishment Cashier
+Profession,1119,Estimator
+Profession,1120,European clothing Cutter
+Profession,1121,Evaporation apparatus Operation
+Profession,1122,Examination technician
+Profession,1123,Examination Worker
+Profession,1124,Excavator Operator
+Profession,1125,Exchange operator
+Profession,1126,Exchanges maintenance electronic Tech-General
+Profession,1127,Exchanges Technician
+Profession,1128,Executive Director
+Profession,1129,Exhaust set Mechanic
+Profession,1130,Exhibition Guide
+Profession,1131,Expediter
+Profession,1132,Experimental Psychiatric Specialist
+Profession,1133,Expert
+Profession,1134,EXPERT LABOR FORCE
+Profession,1135,EXPERT PRODUCTION LINES
+Profession,1136,EXPERT TAILORING
+Profession,1137,Explosion Engineer
+Profession,1138,Explosion Technician
+Profession,1139,Explosion Worker
+Profession,1140,Explosives Technician
+Profession,1141,Extrusion casting machine operator
+Profession,1142,Eye surgeon
+Profession,1143,Fabric worker
+Profession,1144,Fabrics Dyeing Worker
+Profession,1145,fabrics Examiner
+Profession,1146,Fabrics Seller
+Profession,1147,Facilities
+Profession,1148,Factory Insurance broker
+Profession,1149,Factory layout Draftsman
+Profession,1150,Factory Manager
+Profession,1151,Factory Overseer
+Profession,1152,FALAFEL maker
+Profession,1153,Farm manager
+Profession,1154,Farm Supervisor
+Profession,1155,Fashion designer
+Profession,1156,Fast food Manager
+Profession,1157,Father
+Profession,1158,Father Muharem
+Profession,1159,Fats Sorting machine operator
+Profession,1160,Fees Account Clerk
+Profession,1161,Fermentation Worker
+Profession,1162,Ferryboat Master
+Profession,1163,Fertilization Worker
+Profession,1164,Fertilizer Industry Engineer
+Profession,1165,fibre Cleaning machine operator
+Profession,1166,fibre combing worker
+Profession,1167,Fibre production Worker
+Profession,1168,Fibre Pulling Worker
+Profession,1169,fibre sorting and classifying worker
+Profession,1170,fibres Sorter
+Profession,1171,Fibrous Glassmaking Worker
+Profession,1172,Field crop farmer
+Profession,1173,field crops
+Profession,1174,Field crops specialist
+Profession,1175,Files Writer
+Profession,1176,Filing Supervisor
+Profession,1177,Filing worker
+Profession,1178,Film Developer
+Profession,1179,Film producer
+Profession,1180,Film Production Specialist
+Profession,1181,filtration Drum operation Worker
+Profession,1182,filtration press operation Worker
+Profession,1183,Financial Clerk
+Profession,1184,Financial securities Teller
+Profession,1185,Fire Alarm Device Technician
+Profession,1186,Fire prevention Specialist
+Profession,1187,Fire-Fighter
+Profession,1188,Fire-Fighting Man
+Profession,1189,Fire-Fighting Technician
+Profession,1190,First Aid Nurse - Emergency
+Profession,1191,First Secretary / A
+Profession,1192,First Secretary / B
+Profession,1193,First-Aid Man
+Profession,1194,Fish breeder
+Profession,1195,Fish Broiler/Fryer
+Profession,1196,Fish canning and conservation Worker
+Profession,1197,Fish canning Worker
+Profession,1198,Fish Conservation and freezing worker
+Profession,1199,Fish Cook
+Profession,1200,Fish cutting and cleaning Worker
+Profession,1201,Fish Fodder
+Profession,1202,Fish Remnants Manufacturing worker
+Profession,1203,Fish Seller
+Profession,1204,Fish Specialist
+Profession,1205,Fisheries specialist
+Profession,1206,Fisherman
+Profession,1207,fishing net hand weaving worker
+Profession,1208,fishing net machine weaving worker
+Profession,1209,Fitness coach
+Profession,1210,Flat Printing machine operator
+Profession,1211,Foal (beans) Medames maker
+Profession,1212,Fodder seller
+Profession,1213,Fodder Worker
+Profession,1214,Folding machine operator
+Profession,1215,Folding Worker
+Profession,1216,Food Animal Research Technician
+Profession,1217,Food Chemist
+Profession,1218,food industries Technician
+Profession,1219,Food Industry Engineer
+Profession,1220,Food Laboratory Technician
+Profession,1221,Food Main Server
+Profession,1222,Food Supervisor
+Profession,1223,Foodstuffs drying Worker
+Profession,1224,Foodstuffs freezing Worker
+Profession,1225,Foodstuffs Sterilizer
+Profession,1226,Football Coach
+Profession,1227,Foreign currencies Transactor
+Profession,1228,Foreign food Cook
+Profession,1229,Foreign language Teacher
+Profession,1230,Foreman Building
+Profession,1231,Forensic Medicine Consultant
+Profession,1232,Forest Farmer
+Profession,1233,Forest Fire-Fighting man
+Profession,1234,Forest Overseer
+Profession,1235,forests and pastureland Specialist
+Profession,1236,Forests and rangelands Technician
+Profession,1237,Forklift driver
+Profession,1238,Foundations driller
+Profession,1239,Foundations pile driver
+Profession,1240,Fruit juice maker
+Profession,1241,Fuel Seller
+Profession,1242,Fuel tender Driver
+Profession,1243,Fumigation Worker
+Profession,1244,Fur Animal Breeding Worker
+Profession,1245,Furnace operation Overseer
+Profession,1246,furniture Carpenter
+Profession,1247,Furniture carpenter Assistant
+Profession,1248,furniture Painter
+Profession,1249,furniture tailor
+Profession,1250,furniture Upholsterer
+Profession,1251,Garden or Nursery Worker
+Profession,1252,Gardener
+Profession,1253,Gardens Specialist
+Profession,1254,Gardens Technician
+Profession,1255,gas compressor operator
+Profession,1256,Gas furnaces maintenance mechanic
+Profession,1257,Gas meter Reader
+Profession,1258,Gas network laying out Mechanic
+Profession,1259,Gas pipes installation Worker
+Profession,1260,Gas seller
+Profession,1261,Gas station worker
+Profession,1262,gas turbine Assistant Mechanic
+Profession,1263,Gas turbine mechanic
+Profession,1264,gas turbine operator
+Profession,1265,gas turbines Technician
+Profession,1266,Gasoline engine Mechanic
+Profession,1267,Gastroenterologist
+Profession,1268,Gastronomist
+Profession,1269,Gathering fibre
+Profession,1270,Gemstone installation Worker
+Profession,1271,General Account Technician
+Profession,1272,General Accountant
+Profession,1273,General Administrative clerk
+Profession,1274,General Aircraft Electrician
+Profession,1275,General Astronomer
+Profession,1276,General Baker
+Profession,1277,General Bookbinder
+Profession,1278,General builder
+Profession,1279,General Building carpenter
+Profession,1280,General Butcher
+Profession,1281,General Candy Maker
+Profession,1282,General Car Electrician
+Profession,1283,General carpenter
+Profession,1284,General Central heating assistant mechanic
+Profession,1285,General Central heating Mechanic
+Profession,1286,General Chemist
+Profession,1287,General Cleaner
+Profession,1288,General Construction Installation Worker
+Profession,1289,General Controller
+Profession,1290,General Cook
+Profession,1291,General cooling mechanic
+Profession,1292,General Decoration Carpenter
+Profession,1293,General depiction Engraver
+Profession,1294,General Draftsman
+Profession,1295,General Driver
+Profession,1296,General Electric Welder
+Profession,1297,General electronic exchanges Installer
+Profession,1298,General electronic exchanges Operator
+Profession,1299,General equipment Installation Mechanic
+Profession,1300,General Fashion Cutter
+Profession,1301,General filing Worker
+Profession,1302,General fruits and vegetables Cook
+Profession,1303,General furnaces Maintenance mechanic
+Profession,1304,General Geologist
+Profession,1305,General Household appliances Electrician
+Profession,1306,General industrial electronic Technician
+Profession,1307,General Information Clerk
+Profession,1308,General Ironer
+Profession,1309,General manager
+Profession,1310,General Mechanical Engineer
+Profession,1311,General Medicine Consultant
+Profession,1312,General Medicine Instructor
+Profession,1313,General Medicine specialist
+Profession,1314,General metal furniture Blacksmith
+Profession,1315,General metal plates Blacksmith
+Profession,1316,General Mining Worker
+Profession,1317,General Nutrition Specialist
+Profession,1318,General Petroleum products Seller
+Profession,1319,General Pharmaceuticals Specialist
+Profession,1320,General Photographic Engraver
+Profession,1321,General Physicist
+Profession,1322,General pipeline filing worker
+Profession,1323,General pipes installation Worker
+Profession,1324,General pipes Welder
+Profession,1325,General Plumber
+Profession,1326,General Potter
+Profession,1327,General Poultry breeder
+Profession,1328,General Practitioner
+Profession,1329,General printing Worker
+Profession,1330,General Railway Installer
+Profession,1331,General Residence Supervisor
+Profession,1332,General Ship Electrician
+Profession,1333,General Shoe Maker
+Profession,1334,General Shoe maker and Tailor
+Profession,1335,General Social Researcher
+Profession,1336,General Statistician
+Profession,1337,General Surgeon
+Profession,1338,General surgery Consultant
+Profession,1339,general Surveyor
+Profession,1341,General Surveyor Engineer
+Profession,1342,General Systems Analyst
+Profession,1343,General Tailor
+Profession,1344,General Telephone network Installer
+Profession,1345,General textiles Treatment Worker
+Profession,1346,General Train Electrician
+Profession,1347,General Turner
+Profession,1348,General Typist
+Profession,1349,General Upholsterer
+Profession,1350,General Veterinarian
+Profession,1351,General Welder
+Profession,1352,General whetting Worker
+Profession,1353,General yeast Maker
+Profession,1354,General zoology Specialist
+Profession,1355,Generator and Motor Electrician
+Profession,1356,Generator Operator
+Profession,1357,Generators assembling worker
+Profession,1358,Geodetic Expert
+Profession,1359,Geographer
+Profession,1360,Geographic Information systems Expert
+Profession,1361,Geological engineer
+Profession,1362,Geological Surveyor
+Profession,1363,Geologist Laboratory Technician
+Profession,1364,Geologist physicist
+Profession,1365,Geologist Technician
+Profession,1366,Geology Teacher
+Profession,1367,Germs Laboratory Technician
+Profession,1368,Gifts and antiques Seller
+Profession,1369,Ginning machine operator
+Profession,1370,Glass and ceramic technician
+Profession,1371,Glass and Ceramics Technician
+Profession,1372,Glass Blower
+Profession,1373,Glass blowing machine Worker
+Profession,1374,Glass carver
+Profession,1375,Glass Casting Worker
+Profession,1376,Glass coating Material making Worker
+Profession,1377,glass composition furnace operator
+Profession,1378,Glass Cutting machine operator
+Profession,1379,Glass cutting worker
+Profession,1380,Glass engraving Worker
+Profession,1381,glass equipment blowing Worker
+Profession,1382,Glass Fixing Operation worker
+Profession,1383,Glass Hardening worker
+Profession,1384,Glass installer
+Profession,1385,Glass melting furnace operator
+Profession,1386,Glass Mixtures Preparation Worker
+Profession,1387,Glass Painter
+Profession,1388,Glass painting worker
+Profession,1389,Glass plasticizing Furnace operator
+Profession,1390,Glass plate molding unit operator
+Profession,1391,Glass Polisher
+Profession,1392,Glass Press Operator
+Profession,1393,Glass Pulling Machine operator
+Profession,1394,Glass sand-blasting carving worker
+Profession,1395,Glass technician
+Profession,1396,glass tube tucking Worker
+Profession,1397,Glass tubes molding Worker
+Profession,1398,Glass whetting machine operator
+Profession,1399,Glass wool Manufacture Worker
+Profession,1400,Glass worker
+Profession,1401,Glass-blowing machine operator
+Profession,1402,Glasses seller
+Profession,1403,Glasses Technician
+Profession,1404,Global Attach_x001A_
+Profession,1405,Gluing Mixer operator
+Profession,1406,Gold an silver Goldsmith
+Profession,1407,Gold jewellery Goldsmith
+Profession,1408,Gold jewellery seller
+Profession,1409,Goldsmith
+Profession,1410,Goods Receipt Clerk
+Profession,1411,Governing System Technician
+Profession,1412,Grader Driver
+Profession,1413,Grain Mill Worker
+Profession,1414,Grandfather Muharem
+Profession,1415,Grandson
+Profession,1416,Grandson Muharem
+Profession,1417,Grape Farmer
+Profession,1418,Gravedigger
+Profession,1419,Greenhouse Farmer
+Profession,1420,Greenhouse Specialist
+Profession,1421,Grinder worker
+Profession,1422,Grocer
+Profession,1423,ground cable Electrician
+Profession,1424,Ground cables Electrician
+Profession,1425,Ground Freight Broker
+Profession,1426,GROUND HANDLING MANAGER
+Profession,1427,Ground Host
+Profession,1428,Ground Radio station operator
+Profession,1429,Grounds Care Worker
+Profession,1430,Guard
+Profession,1431,Gypsum molding worker
+Profession,1432,Gypsum painter
+Profession,1433,Gypsum worker
+Profession,1434,Haematologist
+Profession,1435,Haematology Consultant
+Profession,1436,Hairdresser
+Profession,1437,Hammer operator
+Profession,1438,Hand Bag Maker
+Profession,1439,Hand Bookbinder
+Profession,1440,Hand Books Decorator
+Profession,1441,Hand carpet weaving Worker
+Profession,1442,Hand Ironer
+Profession,1443,Hand knitter
+Profession,1444,Hand Metal printing Plate Engraver
+Profession,1445,Hand metal shaping Worker
+Profession,1446,Hand Packing Worker
+Profession,1447,Hand Riveter
+Profession,1448,Hand Tricot worker
+Profession,1449,Hand umbrella Worker
+Profession,1450,Handball Coach
+Profession,1451,Hand-brush Worker
+Profession,1452,hand-embroidered Textile Preparation Worker
+Profession,1453,Hand-embroidery Worker
+Profession,1454,Hand-sewing leather Worker
+Profession,1455,Hanger Technician
+Profession,1456,Hank Rolling Machine operator wrapped
+Profession,1457,Harvester Mechanic
+Profession,1458,Head of Municipality or village Community
+Profession,1459,Headcord (Eqal)Cutter
+Profession,1460,Health Affairs Director
+Profession,1461,Health Assistant
+Profession,1462,Health Attach
+Profession,1463,Health care Technician
+Profession,1464,HEALTH EPIDEMIC SERVICE SUPERVISOR
+Profession,1465,Health Guide
+Profession,1466,Heat Laboratory Technician
+Profession,1467,Heaters assembling worker
+Profession,1468,Heating Mechanic
+Profession,1469,Heating supplies Seller
+Profession,1470,Heavy machinery assistant Mechanic
+Profession,1471,Heavy machinery Mechanical - general
+Profession,1472,Heavy wheel machinery Mechanic
+Profession,1473,Helicopter Azimuth Aviator
+Profession,1474,helicopter Maintenance Technician
+Profession,1475,HELP DESK OFFICER
+Profession,1476,HELP DESK OPERATOR
+Profession,1477,Heritage Products Seller
+Profession,1478,High furnace operator
+Profession,1479,high voltage electricity lines Electrician
+Profession,1480,High Voltage Technician
+Profession,1481,Histopathology Lab Consultant
+Profession,1482,Histopathology lab Specialist
+Profession,1483,Historian
+Profession,1484,Hollowing machine Worker
+Profession,1485,Home cooling devices Mechanic
+Profession,1486,Horse Breeder
+Profession,1487,Horse Breeding Technician
+Profession,1488,Horse Shoer
+Profession,1489,Horse Stableman
+Profession,1490,Horticulture farmer
+Profession,1491,Horticulture Specialist
+Profession,1492,Horticulture Technician
+Profession,1493,Horticulture worker
+Profession,1494,Hospital Cleaner
+Profession,1495,HOSPITALITY WORKER
+Profession,1496,Host
+Profession,1497,Hosting House Manager
+Profession,1498,Hot dipping painting Worker
+Profession,1499,Hot Rolling Worker
+Profession,1500,Hotel manager
+Profession,1501,Hotel owner
+Profession,1502,Hotel reception Clerk
+Profession,1503,Hotel Service Supervisor
+Profession,1504,Hotel Vocational Teacher
+Profession,1505,House Coffee-Boy
+Profession,1506,House Cook
+Profession,1507,House economics Teacher
+Profession,1508,House Farmer
+Profession,1509,House Guard
+Profession,1510,House laying out Electrician
+Profession,1511,House Nurse
+Profession,1512,House stove repair Mechanic
+Profession,1513,House Tailor
+Profession,1514,House Usher
+Profession,1515,House waiter
+Profession,1516,House worker
+Profession,1517,Household appliances Electrician
+Profession,1518,household appliances manufacturing Overseer
+Profession,1519,Household appliances Seller
+Profession,1520,Household Stuff Seller
+Profession,1521,Housekeeper
+Profession,1522,Hunting Dogs Instructor
+Profession,1523,Hunting Hawks Instructor
+Profession,1524,Hunting rifle Repair worker
+Profession,1525,Husband Muharem
+Profession,1526,Hybridization Researcher
+Profession,1527,Hybridization Specialist
+Profession,1528,Hydraulic Assistant Mechanic
+Profession,1529,Hydraulic engineer
+Profession,1530,hydraulic fluids Technician
+Profession,1531,Hydraulic Mechanic
+Profession,1532,I machine operator
+Profession,1533,Ice Maker
+Profession,1534,Ice-cream machine maker
+Profession,1535,Iced beverages Maker
+Profession,1536,Incoming and outgoing Clerk
+Profession,1537,Incubation Workshop worker
+Profession,1538,Industrial Affairs Director
+Profession,1539,Industrial chemistry
+Profession,1540,Industrial engineer
+Profession,1541,Industrial Equipment Installation engineer
+Profession,1542,Industrial Equipment Installation Technician
+Profession,1543,Industrial equipment Salesman
+Profession,1544,Industrial Establishment Mechanic
+Profession,1545,Industrial Instructor
+Profession,1546,industrial laying out Electrician
+Profession,1547,Industrial Machinery and machines Engineer
+Profession,1548,Industrial machines Salesman
+Profession,1549,Industrial Psychiatry Specialist
+Profession,1550,industrial relations Manager
+Profession,1551,Industrial sewing machine operator
+Profession,1552,Industrial tools Seller
+Profession,1553,Industrial Vocational Teacher
+Profession,1554,Infection Control Specialist
+Profession,1555,Information Programme Organizer
+Profession,1556,INFORMATION SECURITY SPECIALIST
+Profession,1557,injection production unit Operator
+Profession,1558,Inland waters Fisherman
+Profession,1559,Insecticides Specialist
+Profession,1560,Insects Laboratory Technician
+Profession,1561,Inspector road transport services
+Profession,1562,Installation filing Mechanic
+Profession,1563,Installation Worker
+Profession,1564,Instrument rhythming adjustment worker
+Profession,1565,Insulation Installation technician
+Profession,1566,Insurance Broker
+Profession,1567,Insurance Clerk
+Profession,1568,Insurance expert
+Profession,1569,Insurance Officer
+Profession,1570,Insurance Specialist
+Profession,1571,Insurance Works manager
+Profession,1572,Interaction device operator
+Profession,1573,Internal Audit programme Head
+Profession,1574,Internal Audit Supervisor
+Profession,1575,Internal design engineer
+Profession,1576,internal medicine Consultant
+Profession,1577,INTERNET ADMINISTRATOR
+Profession,1578,Internist
+Profession,1579,Interpreter
+Profession,1580,Intrusion molding machine Worker
+Profession,1581,Inverted Wood Manufacturing worker
+Profession,1582,Iron extraction Overseer
+Profession,1583,Iron Metal Conversion Furnace Worker
+Profession,1584,Iron worker
+Profession,1585,irrigation and sprinkling Assistant Mechanic
+Profession,1586,irrigation and sprinkling equipment Mechanic
+Profession,1587,Irrigation Engineer
+Profession,1588,Irrigation supplies Seller
+Profession,1589,Item handling equipment Mechanic
+Profession,1590,Jacquard cards preparation Worker
+Profession,1591,Jacquard Drawings Transcriber
+Profession,1592,Jacquard Loom operator
+Profession,1593,Jacquard loom preparation Mechanic
+Profession,1594,Jacquard Loom Weaving Worker
+Profession,1595,Jacquard paper punching Worker
+Profession,1596,Jam maker
+Profession,1597,Jet Maintenance Technician
+Profession,1598,Jeweller
+Profession,1599,Jewellery seller
+Profession,1600,Jewels fixing Worker
+Profession,1601,Journal Administration Manager
+Profession,1602,Journalism Director
+Profession,1603,journalist
+Profession,1604,Judgement Notifier
+Profession,1605,Judicial Affairs Director
+Profession,1606,juice drinks preparator
+Profession,1607,juice Manufacturing worker
+Profession,1608,Juice Master
+Profession,1609,juice Worker
+Profession,1610,Junior Assistant Worker
+Profession,1611,JUNIOR BUSINESS ANALYST
+Profession,1612,JUNIOR CONTRACT MANAGER
+Profession,1613,JUNIOR DATABASE ADMINISTRATOR
+Profession,1614,JUNIOR INFORMATION MANAGER
+Profession,1615,JUNIOR INFRASTRUCTURE ADMINISTRATOR
+Profession,1616,JUNIOR NETWORK ADMINISTRATOR
+Profession,1617,JUNIOR REPORT ADMINISTRATOR
+Profession,1618,JUNIOR SECURITY ADMINISTRATOR
+Profession,1619,JUNIOR SOFTWARE DEVELOPER
+Profession,1620,JUNIOR SYSTEM MANAGER
+Profession,1621,JUNIOR TECHNICAL SUPPORT
+Profession,1622,jute yarn smoothing Machine operator
+Profession,1623,Juvenile Care Specialist
+Profession,1624,Juvenile care Technician
+Profession,1625,Keys Specialist
+Profession,1626,Kid clothes children
+Profession,1627,Kiln Baker
+Profession,1628,Kindergarten Teacher
+Profession,1629,Kitchen worker
+Profession,1630,Kneader
+Profession,1631,Lab Technician
+Profession,1632,LAB TECHNICIAN TRAINER
+Profession,1633,labeling Worker
+Profession,1634,Laboratory Director
+Profession,1635,Laboratory equipment Salesman
+Profession,1636,Laboratory Equipment Technician
+Profession,1637,Laboratory Science Instructor
+Profession,1638,laboratory Specialist
+Profession,1639,Laboratory Technician
+Profession,1640,Laboratory Technician Instructor
+Profession,1641,Labour Affairs Director
+Profession,1642,labour Forman
+Profession,1643,Land and Real Estate Registration clerk
+Profession,1644,Land broker
+Profession,1645,Land Hunter
+Profession,1646,Land surveyor
+Profession,1647,Land Telephone network Installer
+Profession,1648,Language Specialist
+Profession,1649,Language Teacher
+Profession,1650,Languages Teacher
+Profession,1651,Laser Systems Technician
+Profession,1652,lathe engines Technician
+Profession,1653,Lathe worker
+Profession,1654,Lathe works Production Supervisor
+Profession,1655,Lather
+Profession,1656,launder
+Profession,1657,Laundry Director
+Profession,1658,Laundryman
+Profession,1659,laying out assistance Electrician
+Profession,1660,laying out Electrician
+Profession,1661,laying out Electrician - general
+Profession,1662,Laying out Engineer
+Profession,1663,Laying out Technician
+Profession,1664,learning Difficulties Specialist
+Profession,1665,leather Acidifying Worker
+Profession,1666,Leather Cleaner and Dryer
+Profession,1667,Leather Clothing Cutting worker
+Profession,1668,Leather clothing seller
+Profession,1669,leather Drying oven Operator
+Profession,1670,leather dyeing Worker
+Profession,1671,Leather glove Cutting Worker
+Profession,1672,Leather Hand Barber
+Profession,1673,leather machine Barber
+Profession,1674,Leather Meat remover
+Profession,1675,leather Preparation Worker
+Profession,1676,Leather product Cutter
+Profession,1677,Leather products maker
+Profession,1678,leather pulling and ironing machine operator
+Profession,1679,Leather pulling Worker
+Profession,1680,Leather Ripping Machine operator
+Profession,1681,leather shoe Repairer
+Profession,1682,leather Tailing Worker
+Profession,1683,Leather Tanner
+Profession,1684,Leather welding machine operator
+Profession,1685,Legal Adviser of General Systems
+Profession,1686,Legal adviser of Special Systems
+Profession,1687,Legal Advisor
+Profession,1688,Legal Affairs Legal
+Profession,1689,Legal Clerk
+Profession,1690,Legitimate Judge
+Profession,1691,lenses molding Worker
+Profession,1692,lenses Polisher
+Profession,1693,lenses whetting Worker
+Profession,1694,Letter Casting Machine Operator
+Profession,1695,Librarian
+Profession,1696,Libraries Research
+Profession,1697,Library clerk
+Profession,1698,Library director
+Profession,1699,light and optics Laboratory Technician
+Profession,1700,Light Engraving photographer
+Profession,1701,light Physicist
+Profession,1702,Light Vehicle Mechanic
+Profession,1703,light vehicles Maintenance Technician
+Profession,1704,Lighthouse worker
+Profession,1705,Lighting technician
+Profession,1706,lime Machine remover
+Profession,1707,Lines Casting Machine operator
+Profession,1708,lines Overseer
+Profession,1709,Liquid dough making Worker
+Profession,1710,Literary critic
+Profession,1711,Literary Writer
+Profession,1712,lithograph Copying Worker
+Profession,1713,lithography machine Worker
+Profession,1714,lithography stone engraving Worker
+Profession,1715,Live cells Specialist
+Profession,1716,Livestock Breeder
+Profession,1717,livestock breeding Technician
+Profession,1718,livestock Specialist
+Profession,1719,Livestock veterinarian
+Profession,1720,Loader Driver
+Profession,1721,loading machinery Operator
+Profession,1722,Lock Blacksmith
+Profession,1723,locomotives Maintenance Technician
+Profession,1724,Loom preparation Worker
+Profession,1725,loudspeaker operation worker
+Profession,1726,lubrication ship Worker
+Profession,1727,Macaroni Cutting Machine Operator
+Profession,1728,Macaroni drying oven Operator
+Profession,1729,Macaroni Kneader
+Profession,1730,Macaroni maker
+Profession,1731,Macaroni molding machine operator
+Profession,1732,Macaroni Packaging Worker
+Profession,1733,Machine installation Mechanic
+Profession,1734,Machine leather Burnishing operator
+Profession,1735,Machine operator fixed
+Profession,1736,Machine operator forming sugar
+Profession,1737,Machine or hand Sewing Worker
+Profession,1738,Machine painting Worker
+Profession,1739,Machine preparation Worker
+Profession,1740,Machine Technician
+Profession,1741,Machine working
+Profession,1742,Machinery Electrician
+Profession,1743,Machinery Engineer
+Profession,1744,Machinery Maintenance Electrician
+Profession,1745,Machinery manufacturing Supervisor
+Profession,1746,Machinery operator
+Profession,1747,Machines Mechanic
+Profession,1748,Machines technician
+Profession,1749,Madina Visitor Guide
+Profession,1750,Mail Courier
+Profession,1751,Maintenance Electrician
+Profession,1752,Maintenance Engineer
+Profession,1753,Maintenance of electronic exchanges
+Profession,1754,Maintenance Supervisor
+Profession,1755,Maintenance Technician
+Profession,1756,MAKEUP and HAIR ARTIST
+Profession,1757,Makeup Specialist
+Profession,1758,Male Nanny
+Profession,1759,MANAGE CREWING
+Profession,1760,Management Adviser
+Profession,1761,MANAGER AIRLINES NETWORKING
+Profession,1762,MANAGER CARGO
+Profession,1763,MANAGER FLIGHT DISPATCH
+Profession,1764,MANAGER FLIGHT SAFETY DOCUMENTATION
+Profession,1765,Manager of Business Services
+Profession,1766,Manager of Operation reports
+Profession,1767,Managing Director
+Profession,1768,Managing Editor
+Profession,1769,Manual cutting Worker
+Profession,1770,manual inundation Painter
+Profession,1771,Manual Loom operator
+Profession,1772,manual wire pulling Worker
+Profession,1773,Manufacturing Engineer
+Profession,1774,Manufacturing fibre Machine operator
+Profession,1775,Marble floorer
+Profession,1776,Marine disciplines Instructor
+Profession,1777,Marine engine filing mechanic
+Profession,1778,Marine Engines technician
+Profession,1779,Marine Environment Specialist
+Profession,1780,Marine Equipment Specialist
+Profession,1781,Marine Overseer
+Profession,1782,Marine physics Specialist
+Profession,1783,Marine Pilot
+Profession,1784,Marine pollution Specialist
+Profession,1785,Marine Services Supervisor
+Profession,1786,Marine supervisor
+Profession,1787,Marine Supply System Instructor
+Profession,1788,Marine Technician Supervisor
+Profession,1789,Marine Tourist Guide
+Profession,1790,Marketing Manager
+Profession,1791,Marquette stone carving worker
+Profession,1792,Marriage Official
+Profession,1793,Massage Technician
+Profession,1794,Masseur
+Profession,1795,Master
+Profession,1796,matches Manufacturing worker
+Profession,1797,Material Engineer
+Profession,1798,Material planning Clerk
+Profession,1799,Materials Follow-up Supervisor
+Profession,1800,Materials handling Engineer
+Profession,1801,Maternal and Childhood Nursing Consultant
+Profession,1802,Maternal and childhood nursing Specialist
+Profession,1803,Math Teacher
+Profession,1804,Mathematician
+Profession,1805,mattress manufacturing worker
+Profession,1806,Meals patient distribution Worker
+Profession,1807,Measurement and evaluation Specialist
+Profession,1808,measuring device Electrician
+Profession,1809,Measuring device Mechanic
+Profession,1810,Measuring devices assembling worker
+Profession,1811,Meat Broiler/Fryer
+Profession,1812,Meat Chicken Breeder
+Profession,1813,Meat Cutter
+Profession,1814,Meat products maker
+Profession,1815,Mechanic Draftsman
+Profession,1816,Mechanical and engines engineering technician
+Profession,1817,Mechanical Engineering Technician
+Profession,1818,Mechanical product examination Worker
+Profession,1819,Mechanical Production Engineer
+Profession,1820,mechanical wire pulling Worker
+Profession,1821,Mechanics Laboratory Technician
+Profession,1822,Mechanics Physicist
+Profession,1823,Medical administrative coordinator
+Profession,1824,Medical Coding Technician
+Profession,1825,Medical cotton Maker
+Profession,1826,Medical devices Salesman
+Profession,1827,Medical equipment assembling worker
+Profession,1828,Medical equipment Engineer
+Profession,1829,Medical equipment maintenance electronic Tech
+Profession,1830,Medical equipment Salesman
+Profession,1831,Medical glass Technician
+Profession,1832,Medical glasses Consultant
+Profession,1833,Medical imaging Specialist
+Profession,1834,Medical lab consultant
+Profession,1835,Medical Lab Specialist
+Profession,1836,Medical laboratory technician
+Profession,1837,Medical Overseer
+Profession,1838,Medical Photography specialist
+Profession,1839,MEDICAL PHYSICIST
+Profession,1840,Medical Records lecturer
+Profession,1841,Medical records Technician
+Profession,1842,Medical research Scientist
+Profession,1843,Medical research Technician
+Profession,1844,MEDICAL SCIENCE SPECIALIST
+Profession,1845,Medical science Teachers
+Profession,1846,Medical sciences Technician
+Profession,1847,Medical Secretary
+Profession,1848,Medical Shoe Maker
+Profession,1849,Medical technician
+Profession,1850,Medical Typist
+Profession,1851,Medicine marketing Technician
+Profession,1852,Medicines Composer
+Profession,1853,medicines production unit Operator
+Profession,1854,Medico-legal physician
+Profession,1855,Meeting Reporter
+Profession,1856,melting furnace Assistant Operator
+Profession,1857,Melting Furnace Preparator
+Profession,1858,MEMBER OF THE BOARD OF DIRECTORS
+Profession,1859,Men clothing Cutter
+Profession,1860,Men s clothes tailor
+Profession,1861,Men s cloths seller
+Profession,1862,Mental Obstruction Specialist
+Profession,1863,Mental retarded Student Teacher
+Profession,1864,Merchant
+Profession,1865,Metal Acidifying Engraver
+Profession,1866,Metal artefacts Mechanic
+Profession,1867,Metal casting worker
+Profession,1868,Metal Cleaning worker
+Profession,1869,Metal cleanness worker
+Profession,1870,metal cleansing worker
+Profession,1871,Metal Construction Blacksmith
+Profession,1872,Metal construction engineer
+Profession,1873,Metal cutting machine Worker
+Profession,1874,Metal Cutting Tool Sharpening Worker
+Profession,1875,Metal deposition equipment Overseer
+Profession,1876,Metal doors Blacksmith
+Profession,1877,Metal Engraving worker
+Profession,1878,Metal furnace Technician
+Profession,1879,Metal furniture Blacksmith
+Profession,1880,Metal furniture seller
+Profession,1881,Metal Galvanization worker
+Profession,1882,Metal inundating coating worker
+Profession,1883,Metal lamination worker
+Profession,1884,Metal melting furnace operation Supervisor
+Profession,1885,Metal melting furnace Operator
+Profession,1886,Metal models manufacturing worker
+Profession,1887,Metal molding press Operator
+Profession,1888,Metal Painter
+Profession,1889,Metal partition rolling Operator
+Profession,1890,Metal pipe rolling Operator
+Profession,1891,Metal plate rolling Operator
+Profession,1892,Metal plate Touch up Worker
+Profession,1893,Metal plates Blacksmith
+Profession,1894,Metal polish machine Worker
+Profession,1895,Metal Press shaping Worker
+Profession,1896,Metal processing Worker
+Profession,1897,Metal shaping worker
+Profession,1898,Metal spray painting device Worker
+Profession,1899,Metal spraying coating worker
+Profession,1900,Metal structure assembly Worker
+Profession,1901,Metal tool filing mechanic
+Profession,1902,Metal Welder
+Profession,1903,Metal wire Pulling Machine operator
+Profession,1904,Metal withdrawing workers
+Profession,1905,Metal worker cleaning spray
+Profession,1906,Metal works molding worker
+Profession,1907,Metal wrapping Technician
+Profession,1908,Metals Engineer
+Profession,1909,Metals foundry Overseer
+Profession,1910,Metals Heating furnace operator
+Profession,1911,Metals Rolling Overseer
+Profession,1912,Metals Seller
+Profession,1913,metals Technician
+Profession,1914,Meteorologist
+Profession,1915,Micro Devices Electrician
+Profession,1916,Micro Devices Engineer
+Profession,1917,Micro Devices Salesman
+Profession,1918,Micro devices technician
+Profession,1919,micro machines assembling worker
+Profession,1920,Micro Photography Technician
+Profession,1921,Micro-device Mechanic
+Profession,1922,Microscopes assembling worker
+Profession,1923,Microwave Engineer
+Profession,1924,Midwife
+Profession,1925,Military Aircraft Calibration Engineer
+Profession,1926,Military Attach
+Profession,1927,Military Clothing tailor
+Profession,1928,military equipment Instructor
+Profession,1929,Military hardware Technician
+Profession,1930,Military Headwear maker
+Profession,1931,military Instructor
+Profession,1932,Military suits tailor
+Profession,1933,Milk Maker
+Profession,1934,Milk seller
+Profession,1935,Milling machine Worker
+Profession,1936,Milling Worker
+Profession,1937,Mine cart operator
+Profession,1938,Mine locomotive driver
+Profession,1939,Mine Signal Worker
+Profession,1940,Mine Surveyor
+Profession,1941,Mine worker
+Profession,1942,Mineral Extraction Engineer
+Profession,1943,mines Technician
+Profession,1944,Mining engineer
+Profession,1945,Mining Geologist
+Profession,1946,Mining machine Mechanic
+Profession,1947,Mining machine operator
+Profession,1948,Mining machinery filing mechanic
+Profession,1949,Mining Technician
+Profession,1950,Minister Plenipotentiary (A)
+Profession,1951,Minister Plenipotentiary (B)
+Profession,1952,Mirrors polishing and painting Worker
+Profession,1953,Missile Technician
+Profession,1954,Mixer operator
+Profession,1955,mixing and blending machine worker
+Profession,1956,Mobile technician
+Profession,1957,Model Maker
+Profession,1958,moisturizing Machine Operator
+Profession,1959,Molasses maker
+Profession,1960,Mold Casting machine operator
+Profession,1961,Mold Technician
+Profession,1962,Money Collector
+Profession,1963,monitoring and control panel Electrician
+Profession,1964,Mono type printing machine mono type
+Profession,1965,Mosaic shaping Worker
+Profession,1966,mosaics installer
+Profession,1967,Mosque Imam
+Profession,1968,Mosque imam and Preacher
+Profession,1969,Mosque worker
+Profession,1970,Mother
+Profession,1971,Motor winding Electrician
+Profession,1972,Motorcycle driver
+Profession,1973,Motorcycle mechanic
+Profession,1974,Motorcycle Repairer
+Profession,1975,Motorcycles assembling worker
+Profession,1976,Motorcycles seller
+Profession,1977,mould press operator
+Profession,1978,Muezzin
+Profession,1979,Mufti
+Profession,1980,Multi Band Saw operator
+Profession,1981,Museum custodian
+Profession,1982,Museum Director
+Profession,1983,Museum Guide
+Profession,1984,Music Composer
+Profession,1985,Music critic
+Profession,1986,Music Maestro
+Profession,1987,Music Setter
+Profession,1988,Musical Instrument mechanic
+Profession,1989,Musical instruments Seller
+Profession,1990,Musician
+Profession,1991,Muttawif
+Profession,1992,Nails making Machine operator
+Profession,1993,Nationality Clerk
+Profession,1994,Natural Flower seller
+Profession,1995,Natural Medicine Specialist
+Profession,1996,Natural minerals Technician
+Profession,1997,Natural silk weighting Worker
+Profession,1998,Navigation engineer
+Profession,1999,Navigation systems technician
+Profession,2000,Navigator
+Profession,2001,neon Technician
+Profession,2002,Nephritic Wash Technician
+Profession,2003,NET Consultant
+Profession,2004,NET surgeon
+Profession,2005,NETWORK ENGINEER
+Profession,2006,Network Planning Engineer
+Profession,2007,Networks technician
+Profession,2008,Neurologist
+Profession,2009,Neurology Consultant
+Profession,2010,Neurology physicist Technician
+Profession,2011,Neurology System Technician
+Profession,2012,Neuro-surgeon
+Profession,2013,Neuro-surgery Consultant
+Profession,2014,New spare parts Seller
+Profession,2015,New vehicles Salesman
+Profession,2016,New-born Registration Clerk
+Profession,2017,News Censor
+Profession,2018,Newspapers and periodicals Seller
+Profession,2019,Newspapers and publications Seller
+Profession,2020,Newspapers Seller
+Profession,2021,Non Leather glove Cutting Worker
+Profession,2022,Non organic Chemist
+Profession,2023,Non-commissioned officer
+Profession,2024,Non-destructive testing Chief inspector
+Profession,2025,non-ferrous metals Rolling worker
+Profession,2026,non-transportation general Aviator
+Profession,2027,Notary
+Profession,2028,Nuclear medicine consultant
+Profession,2029,Nuclear medicine physician
+Profession,2030,Nuclear Medicine Specialist
+Profession,2031,Nuclear physicist
+Profession,2032,Nuclear Power Engineer
+Profession,2033,Nursemaid
+Profession,2034,Nurseries Farmer
+Profession,2035,Nursing consultant
+Profession,2036,Nursing Instructor
+Profession,2037,Nursing specialist
+Profession,2038,Nursing Vocational Teacher
+Profession,2039,Nutrition Consultant
+Profession,2040,Nutrition Specialist
+Profession,2041,Nutrition Technician
+Profession,2042,Obe-gynecology Consultant
+Profession,2043,Observation Astronomer
+Profession,2044,Obstetric Gynaecologist
+Profession,2045,Obstetric/gynaecological Nurse
+Profession,2046,Obstetrician-Gynaecologist
+Profession,2047,Occupational Diseases Consultant
+Profession,2048,Occupational Health Technician
+Profession,2049,Occupational Physician
+Profession,2050,Occupational security and safety Technician
+Profession,2051,Offers planner
+Profession,2052,Office equipment Seller
+Profession,2053,office machines maintenance Mechanic
+Profession,2054,Office outfit Mechanic
+Profession,2055,OFFICER PHYSICIAN
+Profession,2056,Offset Movie preparation Worker
+Profession,2057,Offset printing machine operator
+Profession,2058,oil and gas wells lining Worker
+Profession,2059,Oil and gas wells treatment Supervisor
+Profession,2060,Oil Changing worker
+Profession,2061,Oil distillation equipment Operator
+Profession,2062,Oil distillation equipment Supervisor
+Profession,2063,Oil furnace Maintenance mechanic
+Profession,2064,oil industry Engineer
+Profession,2065,Oil initial substance preparation Worker
+Profession,2066,Oil interaction equipment Operator
+Profession,2067,oil Mixing worker
+Profession,2068,Oil network laying out Mechanic
+Profession,2069,Oil Painting Painter
+Profession,2070,Oil Perfume Manufacturing worker
+Profession,2071,Oil Presses Technician
+Profession,2072,Oil refinery Overseer
+Profession,2073,Oil refinery workers
+Profession,2074,Oil Refining chemist Technician
+Profession,2075,Oil tanker captain
+Profession,2076,oil Technician
+Profession,2077,Oil treatment equipment Operator
+Profession,2078,Oil treatment Overseer
+Profession,2079,Oilfields Overseer
+Profession,2080,ointments production unit Operator
+Profession,2081,operation Machines assembling worker
+Profession,2082,Operation Manager
+Profession,2083,operations Analyst
+Profession,2084,Operations Technician
+Profession,2085,Operator of a central cooling devices
+Profession,2086,Ophthalmologist
+Profession,2087,Ophthalmology Consultant
+Profession,2088,Optical glass Cutting Worker
+Profession,2089,Optician
+Profession,2090,Optician Specialist
+Profession,2091,Optics Maintenance Mechanic
+Profession,2092,Optics Technician
+Profession,2093,Orchestra Maestro
+Profession,2094,Ore Cleaning and separation machine Operator
+Profession,2095,Organic Chemistry chemist
+Profession,2096,Organization Expert
+Profession,2097,Organization Researcher
+Profession,2098,Oriental confectionery maker
+Profession,2099,Ornament birds Breeder
+Profession,2100,Ornament fish breeding Technician
+Profession,2101,ornament Plant Technician
+Profession,2102,ornamental bird breeding Technician
+Profession,2103,ornamental painter
+Profession,2104,orthodontic technician
+Profession,2105,Orthodontist
+Profession,2106,Orthopaedic equipment technician
+Profession,2107,Orthopaedic Physical Therapy Technician
+Profession,2108,Orthopaedics Consultant
+Profession,2109,Orthopaedist
+Profession,2110,Orthopedician
+Profession,2111,Other chemical treatment Workers
+Profession,2112,Other Engineering Technician
+Profession,2113,Other Physician
+Profession,2114,Other Physicists
+Profession,2115,Otolaryngologist
+Profession,2116,Oven and gas heater assembling worker
+Profession,2117,Oven Baker
+Profession,2118,Overhead movie projector operator
+Profession,2119,Overseer
+Profession,2120,Oxygen Welder
+Profession,2121,Oyster and crustaceans Breeder
+Profession,2122,Oysters aquaculture Technical
+Profession,2123,Oysters Breeder
+Profession,2124,Oysters breeding Specialist
+Profession,2125,Oysters Diver
+Profession,2126,Packaging Worker
+Profession,2127,Paediatrician
+Profession,2128,Paediatrician Consultant
+Profession,2129,Page Arranger
+Profession,2130,Page Preparator
+Profession,2131,Paint Chemist
+Profession,2132,Paint Industries Technician
+Profession,2133,Painter
+Profession,2134,painting frames installer
+Profession,2135,painting leather unit Operator
+Profession,2136,Painting Repairer
+Profession,2137,paintings Seller
+Profession,2138,Paints seller
+Profession,2139,Palm cultivation Technician
+Profession,2140,Palm Farmer
+Profession,2141,Palm frond furniture making Worker
+Profession,2142,panel installation and maintenance Electrician
+Profession,2143,paper box making Machine operator
+Profession,2144,Paper Burnishing Machine Operator
+Profession,2145,paper Cutting caldron operator
+Profession,2146,Paper Dough Kneading machine Worker
+Profession,2147,Paper envelop maker
+Profession,2148,Paper Folding machine operator
+Profession,2149,paper Folding worker
+Profession,2150,paper industry worker
+Profession,2151,Paper kneader operator
+Profession,2152,Paper Money Counter
+Profession,2153,paper Painting machine operator
+Profession,2154,paper production industry Supervisor
+Profession,2155,Paper pulp Cleaning machine operator
+Profession,2156,Paper sanding manufacturing Worker
+Profession,2157,Paper Scissor Worker
+Profession,2158,paper worker
+Profession,2159,Paper-drying machine operator
+Profession,2160,Paper-making machine operator
+Profession,2161,paper-making machine worker
+Profession,2162,Parachute Technician
+Profession,2163,Paraffin oil separation Tower operator
+Profession,2164,Passenger service Officer
+Profession,2165,Pasta and cookie maker
+Profession,2166,Pasta maker
+Profession,2167,Paste and Cosmetic materials Manufacturing worker
+Profession,2168,Pasty Master
+Profession,2169,Patent Specialist
+Profession,2170,Pathologist
+Profession,2171,Patient nutrition Specialist
+Profession,2172,Patients receiving clerk
+Profession,2173,Pavement machinery Driver
+Profession,2174,paving roads Machine operator
+Profession,2175,Pencil Maker
+Profession,2176,Permanent delegate
+Profession,2177,Personal Affairs Specialist
+Profession,2178,Personal care worker
+Profession,2179,Personal Evidence Clerk
+Profession,2180,Personal visit
+Profession,2181,Personnel Affairs Clerk
+Profession,2182,Personnel Affairs Manager
+Profession,2183,Pest Control Technician
+Profession,2184,Pesticides seller
+Profession,2185,Pesticides Technician
+Profession,2186,Pesticides Worker
+Profession,2187,Pet Fish breeder
+Profession,2188,Petroleum Engineer
+Profession,2189,Petroleum Geologist
+Profession,2190,Petroleum refinery worker
+Profession,2191,Petroleum well performance record Technician
+Profession,2192,Pharmaceutical Industry Technician
+Profession,2193,Pharmacy Instructor
+Profession,2194,Pharmacy technician Instructor
+Profession,2195,photocopiers maintenance mechanic
+Profession,2196,Photograph casting Preparation Worker
+Profession,2197,Photograph Copiest
+Profession,2198,Photograph Enlarging Operator
+Profession,2199,Photograph Printer
+Profession,2200,Photograph Printing Developer
+Profession,2201,Photograph Surveyor
+Profession,2202,photographer
+Profession,2203,Photographic Developing Worker
+Profession,2204,Photographic Engraver
+Profession,2205,Photography specialist
+Profession,2206,Physical Education Teacher
+Profession,2207,Physical Medicine Consultant
+Profession,2208,Physical Medicine Physician
+Profession,2209,Physical treatment Technician
+Profession,2210,Physician
+Profession,2211,Physician Consultant
+Profession,2212,Physicist
+Profession,2213,Physicist Chemist
+Profession,2214,Physics Laboratory Technician
+Profession,2215,Physics Teacher
+Profession,2216,Physics technician
+Profession,2217,Physiologist
+Profession,2218,physiotherapist
+Profession,2219,Physio-Therapist
+Profession,2220,Pickles maker
+Profession,2221,Pickles Master
+Profession,2222,pile burning Worker
+Profession,2223,Pillar Machine Operator
+Profession,2224,pillars Installer
+Profession,2225,Pipe Extrusion machine operator
+Profession,2226,Pipe Installation Worker
+Profession,2227,Pipe pulling machine Worker
+Profession,2228,Pipeline filing worker
+Profession,2229,Pipeline Pumps operator
+Profession,2230,Pipelining laying out worker
+Profession,2231,Pipes Overseer
+Profession,2232,Pipes Welder
+Profession,2233,pisciculture man
+Profession,2234,Pisciculture Technician
+Profession,2235,Planning Affairs Director
+Profession,2236,Plant Assistant Electrician
+Profession,2237,Plant Electrician
+Profession,2238,Plant hybridization Specialist
+Profession,2239,Plant Installation Electrician
+Profession,2240,plant maintenance Electrician
+Profession,2241,plant maintenance Electrician - general
+Profession,2242,plant operation Electrician
+Profession,2243,plant operation Electrician - general
+Profession,2244,Plant operator
+Profession,2245,Plant Planning Engineer
+Profession,2246,Plant samples Technician
+Profession,2247,Plant Technician
+Profession,2248,plastic arts critic
+Profession,2249,plastic arts Painter
+Profession,2250,Plastic bags production line worker
+Profession,2251,Plastic flooring installer
+Profession,2252,plastic injection machine worker
+Profession,2253,plastic molding machine worker
+Profession,2254,Plastic production Industry Overseer
+Profession,2255,plastic products Assembling Worker
+Profession,2256,plastic products Installation Worker
+Profession,2257,plastic products Technician
+Profession,2258,plastic shoes Maker
+Profession,2259,Plastic surgeon
+Profession,2260,Plastic Surgery Consultant
+Profession,2261,Plastic Thinng worker
+Profession,2262,plastics Extrusion machine operator
+Profession,2263,Plastics injection machine operator
+Profession,2264,Plastics Mixture preparator
+Profession,2265,Plastics Products Polishing Machine operator
+Profession,2266,Plastics Technician
+Profession,2267,Plate Maker
+Profession,2268,plates Blacksmith
+Profession,2269,plates shaping Lathe operator
+Profession,2270,Player
+Profession,2271,Plumber
+Profession,2272,Plywood machine manufacturing Worker
+Profession,2273,Plywood Press Worker
+Profession,2274,Poet
+Profession,2275,Polish Worker
+Profession,2276,Polishing machine operation Worker
+Profession,2277,polishing machine preparation Worker
+Profession,2278,Political analyst
+Profession,2279,Politics Specialist
+Profession,2280,popular clothes tailor
+Profession,2281,Porter
+Profession,2282,Ports Operation Expert
+Profession,2283,Post Clerk
+Profession,2284,Post Sorter
+Profession,2285,Post Vocational Teacher
+Profession,2286,Postal service Supervisor
+Profession,2287,postal services supervisor
+Profession,2288,POST-DOCTORAL FELLOWS
+Profession,2289,Postman
+Profession,2290,Pot Coppersmith
+Profession,2291,pottery decoration Worker
+Profession,2292,Poultry breeding Technician
+Profession,2293,Poultry Butcher
+Profession,2294,Poultry Fodder Worker
+Profession,2295,Poultry incubation workers
+Profession,2296,Poultry man
+Profession,2297,poultry Ranch Manage
+Profession,2298,Poultry seller
+Profession,2299,poultry Slaughtering worker
+Profession,2300,poultry Specialist
+Profession,2301,Poultry veterinarian
+Profession,2302,powder Preparation Unit operator
+Profession,2303,Power charger operator
+Profession,2304,power plants and installation Technician
+Profession,2305,power plants Technician
+Profession,2306,Power station operator
+Profession,2307,precious metal ornamentation Goldsmith
+Profession,2308,preparation and installation Worker
+Profession,2309,preparation Worker
+Profession,2310,President of University
+Profession,2311,Press correspondent
+Profession,2312,Press Editor
+Profession,2313,press machines assembling worker
+Profession,2314,Press operation Worker
+Profession,2315,Press photographer
+Profession,2316,Press shaping works
+Profession,2317,Press worker
+Profession,2318,Press Writer
+Profession,2319,Pressed Wood Manufacturing worker
+Profession,2320,Prevention Engineer
+Profession,2321,Prince of Province
+Profession,2322,Principal of School
+Profession,2323,Printer technician
+Profession,2324,Printers Salesman
+Profession,2325,Printing and photography Operator
+Profession,2326,Printing Designer
+Profession,2327,Printing machine assembly mechanic
+Profession,2328,Printing machine Worker
+Profession,2329,Printing montage Worker
+Profession,2330,Printing press Maintenance mechanic
+Profession,2331,Printing Technician
+Profession,2332,Printing toner Technician
+Profession,2333,printing worker
+Profession,2334,Private Escort
+Profession,2335,Private Physiotherapist
+Profession,2336,Private residence Supervisor
+Profession,2337,Private sector Relations Manager
+Profession,2338,Private Speech and Hearing Specialist
+Profession,2339,Procurement Manager
+Profession,2340,Product Selling Agent
+Profession,2341,Production Clerk
+Profession,2342,Production Engineer
+Profession,2343,Production Engineering Technician
+Profession,2344,Production Manager
+Profession,2345,production mechanic Technician
+Profession,2346,Production technician
+Profession,2347,products and oils Packing Worker
+Profession,2348,products Designer
+Profession,2349,professional athlete
+Profession,2350,Professional management contracts
+Profession,2351,professional soccer player
+Profession,2352,"Professor, Agronomy"
+Profession,2353,"Professor, Air Navigation"
+Profession,2354,"Professor, Animal"
+Profession,2355,"Professor, Anthropology"
+Profession,2356,"Professor, Archaeology"
+Profession,2357,"Professor, Architecture"
+Profession,2358,"Professor, Art composition"
+Profession,2359,"Professor, Art representative"
+Profession,2360,"Professor, Astronomy"
+Profession,2361,"Professor, Botany"
+Profession,2362,"Professor, Chemical engineering"
+Profession,2363,"Professor, Chemistry"
+Profession,2364,"Professor, Civil Engineering"
+Profession,2365,"Professor, Computer Engineering"
+Profession,2366,"Professor, Dentistry"
+Profession,2367,"Professor, Earth layers"
+Profession,2368,"Professor, Economics"
+Profession,2369,"Professor, Education"
+Profession,2370,"Professor, Electrical Engineering"
+Profession,2371,"Professor, Electronic Engineering"
+Profession,2372,"Professor, Ethics"
+Profession,2373,"Professor, finance"
+Profession,2374,"Professor, Geography"
+Profession,2375,"Professor, History"
+Profession,2376,"Professor, Horticulture and Forests"
+Profession,2377,"Professor, Industrial Engineering"
+Profession,2378,"Professor, Information Systems"
+Profession,2379,"Professor, languages"
+Profession,2380,"Professor, Law"
+Profession,2381,"Professor, libraries"
+Profession,2382,"Professor, Mathematics"
+Profession,2383,"Professor, Mechanical Engineering"
+Profession,2384,"Professor, Medical Assistance Sciences"
+Profession,2385,"Professor, Medicine"
+Profession,2386,"Professor, Meteorology"
+Profession,2387,"Professor, Music"
+Profession,2388,"Professor, Pathology"
+Profession,2389,"Professor, Pharmacology"
+Profession,2390,"Professor, Pharmacy"
+Profession,2391,"Professor, Physical Education"
+Profession,2392,"Professor, Physics"
+Profession,2393,"Professor, Politics"
+Profession,2394,"Professor, Psychology"
+Profession,2395,"Professor, Religious Science"
+Profession,2396,"Professor, Sanitary Engineering and Environment"
+Profession,2397,"Professor, Sociology"
+Profession,2398,"Professor, Statistics"
+Profession,2399,"Professor, Surgery"
+Profession,2400,"Professor, Veterinary Medicine"
+Profession,2401,programmed machines maintenance electronic Tech
+Profession,2402,Programmed operation machine Operator
+Profession,2403,Programmes Coordinator
+Profession,2404,Programs and systems Documentation specialist
+Profession,2405,Project Director
+Profession,2406,Project engineer
+Profession,2407,PROJECT MANAGEMENT OFFICE SPECIALIST
+Profession,2408,Project Manager
+Profession,2409,projects Analyst
+Profession,2410,Propaganda Editor
+Profession,2411,protected cultivation Technician
+Profession,2412,Protection devices maintenance electronic Tech
+Profession,2413,PRUNING AND MANICURE NAIL
+Profession,2414,Psychiatric Consultant
+Profession,2415,Psychiatrist
+Profession,2416,Psychiatry Specialist
+Profession,2417,Psychological Researcher
+Profession,2418,Psychological tests Specialist
+Profession,2419,psychotherapist
+Profession,2420,Public Health consultant
+Profession,2421,Public health Dental Consultant
+Profession,2422,Public health nursing Consultant
+Profession,2423,Public health Nursing specialist
+Profession,2424,Public health Physician
+Profession,2425,Public relations Clerk
+Profession,2426,Public Relations Manager
+Profession,2427,Public relations officer
+Profession,2428,Public services supervisor
+Profession,2429,Public Vehicle Driver
+Profession,2430,Pulling and flattened Worker
+Profession,2431,Pulling Equipment operation Worker
+Profession,2432,Pulling Machine operator
+Profession,2433,Pulmonologist
+Profession,2434,Pulmonology Consultant
+Profession,2435,pulp bleaching Machine operator
+Profession,2436,pump and diesel injection Mechanic
+Profession,2437,Pumping machine operator
+Profession,2438,pumps and compressors Maintenance mechanic
+Profession,2439,Pumps Mechanic
+Profession,2440,Pumps Operator
+Profession,2441,Punching machine operator
+Profession,2442,Punching Worker
+Profession,2443,Purchases man
+Profession,2444,Qualitative Coordinator
+Profession,2445,Qualitative Technician
+Profession,2446,Quality / Cartography test Specialist (First)
+Profession,2447,Quality control engineer
+Profession,2448,Quality Examiner
+Profession,2449,Quality system Chief Auditor
+Profession,2450,Quality system internal Auditor
+Profession,2451,Quality Systems Coordinator
+Profession,2452,Quantity surveyor
+Profession,2453,Quarrier
+Profession,2454,Quarry Engineer
+Profession,2455,Quarry Supervisor
+Profession,2456,Quarry Worker
+Profession,2457,Quick service Mechanic
+Profession,2458,quilt and mattress Upholsterer
+Profession,2459,Rabbit Breeder
+Profession,2460,Races and breeds Specialist
+Profession,2461,Radio and television broadcaster
+Profession,2462,Radio and television correspondent
+Profession,2463,Radio and television engineer
+Profession,2464,Radio and Television technician
+Profession,2465,Radio assembling worker
+Profession,2466,Radio Broadcast Technician
+Profession,2467,Radio maintenance electronic Technician
+Profession,2468,Radio Technician
+Profession,2469,Radiological Photography Technician
+Profession,2470,Radiologist
+Profession,2471,Radiology Consultant
+Profession,2472,Radiology Instructor
+Profession,2473,Radiology specialist Instructor
+Profession,2474,Radiology technician
+Profession,2475,Radionuclide Production consultant
+Profession,2476,Radiotherapist
+Profession,2477,Radiotherapy Consultant
+Profession,2478,Radiotherapy Technician
+Profession,2479,rail cargo Agent
+Profession,2480,Railway Assistant Installer
+Profession,2481,Railway beams Installer
+Profession,2482,Railway Engineer
+Profession,2483,Railway Installer
+Profession,2484,Railway station Director
+Profession,2485,railway switching Mechanic
+Profession,2486,Raw Leather Matcher
+Profession,2487,Raw materials Grinder
+Profession,2488,Raw materials Packaging Worker
+Profession,2489,Raw Materials purification Machine operator
+Profession,2490,Raw Materials Roasting Furnace operator
+Profession,2491,Reader
+Profession,2492,Ready made Clothing Cutting worker
+Profession,2493,Ready Made Concrete manufacturing worker
+Profession,2494,Ready made Suit tailor
+Profession,2495,Ready-made Clothes seller
+Profession,2496,Real estate Insurance Broker
+Profession,2497,Receivers maintenance Worker
+Profession,2498,Reception Clerk
+Profession,2499,Receptionist
+Profession,2500,Reciter
+Profession,2501,Recruitment Clerk
+Profession,2502,Refinery control panel Overseer
+Profession,2503,Refinery Operator
+Profession,2504,Refinery pump Operator
+Profession,2505,Refrigeration and A/C Technician
+Profession,2506,Refrigeration Engineer
+Profession,2507,Refrigeration Technician
+Profession,2508,Regional plastic sales manager
+Profession,2509,Reinforcement Blacksmith
+Profession,2510,reinforcing building iron blacksmith
+Profession,2511,reinforcing iron assistant blacksmith
+Profession,2512,Reinforcing Steel pulling machine Operator
+Profession,2513,reinsurance Specialist
+Profession,2514,Religious Affairs Director
+Profession,2515,Religious Education Teacher
+Profession,2516,Religious Instructor
+Profession,2517,Religious Leader
+Profession,2518,Repair Electrician
+Profession,2519,Representative
+Profession,2520,Rescuer
+Profession,2521,Research and Development Engineer
+Profession,2522,Researcher physicist
+Profession,2523,Reservation Officer
+Profession,2524,resistance welding machine operator
+Profession,2525,respiratory therapy Technician
+Profession,2526,Rest House Guard
+Profession,2527,Restaurant and Cafe Manager
+Profession,2528,Restaurant worker
+Profession,2529,Retail trade Manager
+Profession,2530,Retail trade Supervisor
+Profession,2531,Ribbon Loom Operator
+Profession,2532,Rice Husking worker
+Profession,2533,Rice milling Worker
+Profession,2534,Rifles Repairer
+Profession,2535,risk insurance Specialist
+Profession,2536,Road Construction Draftsman
+Profession,2537,Road Engineer
+Profession,2538,Road machinery Driver
+Profession,2539,Road Machinery Engineer
+Profession,2540,Road machinery maintenance Technician
+Profession,2541,Road paving Worker
+Profession,2542,Road roller Driver
+Profession,2543,Road Surveyor
+Profession,2544,Road Technician
+Profession,2545,Road transportation service Supervisor
+Profession,2546,roads machinery assembly worker
+Profession,2547,Roads Mechanisms Seller
+Profession,2548,Roasting Worker
+Profession,2549,Rolling out machine operator
+Profession,2550,Rolling Worker
+Profession,2551,Roof asphalting worker
+Profession,2552,Roof covering worker
+Profession,2553,roof panelling worker
+Profession,2554,Room service Supervisor
+Profession,2555,Room Worker
+Profession,2556,Rooms supervisor
+Profession,2557,Rope excavator operation Forman
+Profession,2558,Rope-making machine operator
+Profession,2559,Rotary printing machine operator
+Profession,2560,Rotating brominated threads worker
+Profession,2561,Route Maintenance worker
+Profession,2562,Routes Paver
+Profession,2563,Rubber fabric clothing Machine operator
+Profession,2564,Rubber Lamination Machine operator
+Profession,2565,Rubber production Overseer
+Profession,2566,Rubber Products Collection Worker
+Profession,2567,Rug Loom Operator
+Profession,2568,Saddler
+Profession,2569,Safety and Occupational Health Engineer
+Profession,2570,safety equipment Technician
+Profession,2571,Sailor
+Profession,2572,Salad Maker
+Profession,2573,Salary Clerk
+Profession,2574,Sales Manager
+Profession,2575,SALES MARKETING EXPERT
+Profession,2576,Sales supervisor
+Profession,2577,Salt Manufacturing Workers
+Profession,2578,Samples Catcher
+Profession,2579,samples Technician
+Profession,2580,Sand Brick Automatic Press Operator
+Profession,2581,Sand Brick drying Furnace Operator
+Profession,2582,Sand mold Maker
+Profession,2583,Sand mold shaping Worker
+Profession,2584,Sandal Maker
+Profession,2585,Sanding components mixing Worker
+Profession,2586,Sanding machine operator
+Profession,2587,Sandwich maker
+Profession,2588,Sandy molding maker
+Profession,2589,Sanitary Engineer
+Profession,2590,Sanitary laying out Assistant Mechanic
+Profession,2591,Sanitary laying out Draftsman
+Profession,2592,Sanitary Laying out Installation Technician
+Profession,2593,Sanitary laying out Installer
+Profession,2594,Sanitary Laying out Maintenance Technician
+Profession,2595,Sanitary laying out Mechanic
+Profession,2596,Sanitary Laying out Supplies Seller
+Profession,2597,Sanitary Supervisor
+Profession,2598,satellite Network Engineer
+Profession,2599,Saw repair and sharpening Worker
+Profession,2600,Sawing Machine operator
+Profession,2601,Scaffold Installation Worker
+Profession,2602,Scenarist
+Profession,2603,Science Laboratory Technician
+Profession,2604,Science Teacher
+Profession,2605,Scientific instruments Salesman
+Profession,2606,Scraping machine operation worker
+Profession,2607,Screening and classifying stones worker
+Profession,2608,Sculptor
+Profession,2609,Sculpture Specialist
+Profession,2610,Sea Fisherman
+Profession,2611,Sea Freight Broker
+Profession,2612,Seal Making Worker
+Profession,2613,Seals Engraver
+Profession,2614,Seaport director
+Profession,2615,Seaports Engineer
+Profession,2616,Seaports Worker
+Profession,2617,Second secretary / A
+Profession,2618,Second secretary / B
+Profession,2619,Secretary and Shorthand
+Profession,2620,Sector Head
+Profession,2621,Securities Broker
+Profession,2622,Securities Technician
+Profession,2623,SECURITY SPECIALIST
+Profession,2624,Seedlings Seller
+Profession,2625,Seeds and fertilizer Seller
+Profession,2626,Seller
+Profession,2627,Selling and renting Broker
+Profession,2628,Separation machine Worker
+Profession,2629,Sewage cleaning Worker
+Profession,2630,Sewage network technician
+Profession,2631,Sewage Treatment station Technician
+Profession,2632,Sewing machine Operator
+Profession,2633,Sewing machines assembling worker
+Profession,2634,sewing machines Maintenance mechanic
+Profession,2635,sewing supplies Seller
+Profession,2636,Shaker Operator
+Profession,2637,Shaping Worker
+Profession,2638,Shares and securities Clerk
+Profession,2639,Shawarmah Broiler
+Profession,2640,Shawerma Master
+Profession,2641,Sheep Breeder
+Profession,2642,Shift Supervisor
+Profession,2643,Ship Assistant Electrician
+Profession,2644,Ship Carpenter
+Profession,2645,ship Commander
+Profession,2646,ship Construction Engineer
+Profession,2647,Ship Electrician
+Profession,2648,Ship engine Mechanic
+Profession,2649,Ship Engine operator
+Profession,2650,Ship Engineer
+Profession,2651,Ship Host
+Profession,2652,Ship Mechanic-general
+Profession,2653,Ship Mooring Man
+Profession,2654,Ship operation Worker
+Profession,2655,Ship painter
+Profession,2656,Ship passenger Captain
+Profession,2657,Ship Pilot
+Profession,2658,Ship pipes installation Worker
+Profession,2659,Ship propulsion Mechanic
+Profession,2660,Ship Radio Operator
+Profession,2661,ship repair Supervisor
+Profession,2662,ship Service Supervisor
+Profession,2663,ship Stoker
+Profession,2664,Ship traffic Overseer
+Profession,2665,Shipping Risk Insurance Broker
+Profession,2666,Ships engines Maintenance Technician
+Profession,2667,Ships Maintenance Engineer
+Profession,2668,shirts and Pajamas tailor
+Profession,2669,Shoe Burnisher
+Profession,2670,Shoe clicker Machine Operator
+Profession,2671,Shoe Face Finishing Worker
+Profession,2672,Shoe fixer
+Profession,2673,Shoe Hand Tailor
+Profession,2674,Shoe Manual Cutter
+Profession,2675,Shoe models maker
+Profession,2676,Shoe seller
+Profession,2677,shoe soles Carpenter
+Profession,2678,Shoe Tree Maker
+Profession,2679,Shoeblack
+Profession,2680,Shoes Tailor
+Profession,2681,shooting technician
+Profession,2682,Shorthand
+Profession,2683,Shorthand and Typist
+Profession,2684,Show Designer
+Profession,2685,Show equipment assembling worker
+Profession,2686,Sigh checking Specialist
+Profession,2687,Sign Painter
+Profession,2688,Signal worker
+Profession,2689,signature Check Clerk
+Profession,2690,Signed art digital aerial survey
+Profession,2691,Silk gum Remover
+Profession,2692,silk network printing Worker
+Profession,2693,Silkworm breeder
+Profession,2694,Silver jewellery seller
+Profession,2695,Silver jewellery Silversmith
+Profession,2696,Singer
+Profession,2697,Sister
+Profession,2698,Site Engineer
+Profession,2699,Skilled sailor
+Profession,2700,Slaughtered cattle Bowels Cleaning Worker
+Profession,2701,Slaughtered Poultry Bowels Cleaning Worker
+Profession,2702,Small plant Electro-Mechanic
+Profession,2703,Small Truck driver
+Profession,2704,Smelter Worker
+Profession,2705,Smithery Press Operator
+Profession,2706,soap materials cooking Machine operator
+Profession,2707,Soap Packing Machine operator
+Profession,2708,social Affairs Director
+Profession,2709,Social and demographic Instructor
+Profession,2710,Social Care Specialist
+Profession,2711,Social Insurance Fees
+Profession,2712,Social officer
+Profession,2713,Social Psychiatry Specialist
+Profession,2714,Social Researcher
+Profession,2715,Social search Technician
+Profession,2716,Social service Specialist
+Profession,2717,Social service Technician
+Profession,2718,Social Supervisor
+Profession,2719,Social Teacher
+Profession,2720,sociologist
+Profession,2721,sociology Teacher
+Profession,2722,socks Sewing machine operator
+Profession,2723,Soft drinks seller
+Profession,2724,SOFTWARE ENGINEERING SPECIALIST
+Profession,2725,Soil Engineer
+Profession,2726,Soil Mechanics Laboratory Technician
+Profession,2727,Soil science specialist
+Profession,2728,Soldering Welder
+Profession,2729,Sole Cutter
+Profession,2730,Sole Installer
+Profession,2731,Sole preparation worker
+Profession,2732,Son Muharem
+Profession,2733,Sound Physicist
+Profession,2734,special Driver
+Profession,2735,Special Education Teacher
+Profession,2736,Special Educational Specialist
+Profession,2737,Special Teacher
+Profession,2738,Specialist first
+Profession,2739,Specialist First Physician
+Profession,2740,Specialist Mathematics
+Profession,2741,Specialist Reader (Reciter)
+Profession,2742,Specialist second
+Profession,2743,Specialist Second Physician
+Profession,2744,Specialist Statistics
+Profession,2745,Specialized Nurse
+Profession,2746,Spices Grinder
+Profession,2747,Spin yarn treatment Worker
+Profession,2748,Spinal series Orthopaedic Technician
+Profession,2749,Spinner
+Profession,2750,Spinning machines assembling worker
+Profession,2751,Spinning machines Maintenance mechanic
+Profession,2752,Spinning worker
+Profession,2753,Sports clothing seller
+Profession,2754,Sports commentator
+Profession,2755,Sports equipment Seller
+Profession,2756,Sports medicine consultant
+Profession,2757,Sports medicine Physician
+Profession,2758,Spray painter (except construction)
+Profession,2759,Spraying machine preparation Worker
+Profession,2760,Spring Blacksmith
+Profession,2761,Staff Member
+Profession,2762,Stainless Steel Rolling worker
+Profession,2763,stamping Worker
+Profession,2764,Stationary machines operator
+Profession,2765,Stationery seller
+Profession,2766,Statistical Clerk
+Profession,2767,Statistical surveyor
+Profession,2768,Statistician
+Profession,2769,Statistics Affairs Director
+Profession,2770,Steam boiler Stoker
+Profession,2771,steam clothes Ironer
+Profession,2772,Steam generator operator
+Profession,2773,steam pipe Plumber
+Profession,2774,Steam turbine assistant Mechanic
+Profession,2775,Steam turbine Mechanic
+Profession,2776,Steam turbine Mechanic -general
+Profession,2777,Steam turbine Operation Supervisor
+Profession,2778,Steam Turbine operator
+Profession,2779,steam turbines maintenance Technician
+Profession,2780,steam turbines operating Technician
+Profession,2781,Steel doors Blacksmith
+Profession,2782,Steel Furnace operator
+Profession,2783,Steel plate molding Worker
+Profession,2784,Steering gear Mechanic
+Profession,2785,Stem Peeling machine Operator
+Profession,2786,stencils Cutting Worker
+Profession,2787,StepDaughter
+Profession,2788,stepson Muharem
+Profession,2789,Stereotype model Worker
+Profession,2790,Sterilization Technician
+Profession,2791,Stevedoring Clerk
+Profession,2792,Stevedoring Worker
+Profession,2793,Stock controller
+Profession,2794,Stone and marble Polishing Machine operator
+Profession,2795,stone assistant builder
+Profession,2796,Stone Boring Worker
+Profession,2797,stone builder
+Profession,2798,Stone carver
+Profession,2799,Stone Characters Engraver
+Profession,2800,stone characters engraving worker
+Profession,2801,Stone Classifying Worker
+Profession,2802,stone coarsen worker
+Profession,2803,Stone Cutting and Polishing Worker
+Profession,2804,Stone Cutting and Sawing Worker
+Profession,2805,Stone designs Engraver
+Profession,2806,stone Disc Saw operator
+Profession,2807,Stone Furnace operator
+Profession,2808,Stone Hand Polishing Worker
+Profession,2809,Stone Lathe operator
+Profession,2810,stone Painter
+Profession,2811,stones carver
+Profession,2812,Stones carving worker
+Profession,2813,Stones cutting Machine operator
+Profession,2814,Stones design Transfer Worker
+Profession,2815,stones Lathe operation Worker
+Profession,2816,stones Sculptor
+Profession,2817,Stones worker
+Profession,2818,Store Manager
+Profession,2819,Storeman
+Profession,2820,Story Narrator
+Profession,2821,STRATEGY AND PLANNING SPECIALIST
+Profession,2822,straw and frond Weaver
+Profession,2823,Stringed instrument making Worker
+Profession,2824,Strong electrical technician
+Profession,2825,Structures worker
+Profession,2826,student Affairs Registration clerk
+Profession,2827,Student Leader
+Profession,2828,Studio Cameraman
+Profession,2829,Studio operation worker
+Profession,2830,Subscriber lines Installer
+Profession,2831,subscriber service Electrician
+Profession,2832,Subscribers services Electrician
+Profession,2833,Sugar carbonization Machine Operator
+Profession,2834,Sugar crystallization Machine Operator
+Profession,2835,Sugar drying Operator
+Profession,2836,Sugar manufacturing Worker
+Profession,2837,Sugar Packaging Worker
+Profession,2838,Sugar separation Machine Operator
+Profession,2839,Sugarcane press worker
+Profession,2840,Supplies Material Seller
+Profession,2841,support Specialist
+Profession,2842,SUPPORT TECHNICIAN
+Profession,2843,Surface Cleaning worker
+Profession,2844,Surgeon Specialist
+Profession,2845,surgery Consultant
+Profession,2846,Surgery Nursing Consultant
+Profession,2847,surgery Nursing specialist
+Profession,2848,Surgery Tools Salesman
+Profession,2849,Surveillance devices assembling worker
+Profession,2850,surveillance Equipment maintenance electronic Tech
+Profession,2851,survey equipment assembling worker
+Profession,2852,Survey Equipment Salesman
+Profession,2853,Surveying Adjustment Networks Engineer
+Profession,2854,Surveying Machine operator
+Profession,2855,Surveyor and Field Verifier
+Profession,2856,Surveyor Engineer (First)
+Profession,2857,Sweets seller
+Profession,2858,Swimming Coach
+Profession,2859,Swimming Pool Maintenance Technician
+Profession,2860,Swimming Rescure
+Profession,2861,Switchman
+Profession,2862,Synthetic fibre manufacturing Overseer
+Profession,2863,Synthetic stone Manufacture Worker
+Profession,2864,Synthetic stones manufacturing worker
+Profession,2865,System technician
+Profession,2866,Systems Analyst
+Profession,2867,T V Maintenance Technician
+Profession,2868,table Carpenter
+Profession,2869,Tablecloths and blankets Seller
+Profession,2870,Tablet Coating Unit Operator
+Profession,2871,Tablet packaging machine operator
+Profession,2872,Tablet player control device
+Profession,2873,Tablet press Operator
+Profession,2874,Tabriz Worker
+Profession,2875,Tahina Maker
+Profession,2876,tankers filling equipment Operator
+Profession,2877,tanner
+Profession,2878,tanning Solution Preparer
+Profession,2879,Tapes Seller
+Profession,2880,Taxi driver
+Profession,2881,Tea Blender
+Profession,2882,Tea Boy
+Profession,2883,Teacher
+Profession,2884,Teaching aids Specialist
+Profession,2885,Technical Building
+Profession,2886,Technical Catalogue Manual Writer
+Profession,2887,Technical Operation Manager
+Profession,2888,Technical Service Advisor
+Profession,2889,Technical Worker
+Profession,2890,Technician engines
+Profession,2891,Telecom Engineering Technician
+Profession,2892,telecommunication Engineer
+Profession,2893,telecommunications Technician
+Profession,2894,Telephone and telegraph maintenance Worker
+Profession,2895,Telephone and teletype production Overseer
+Profession,2896,Telephone assembling worker
+Profession,2897,Telephone calls Clerk
+Profession,2898,Telephone Director
+Profession,2899,Telephone maintenance electronic Technician
+Profession,2900,Telephone network Assistant Installer
+Profession,2901,Telephone Technician
+Profession,2902,teletype assembling worker
+Profession,2903,Teletype maintenance electronic Technician
+Profession,2904,Teletypist
+Profession,2905,Television and Radio Director
+Profession,2906,Television and radio maintenance electronic Tech
+Profession,2907,television assembling worker
+Profession,2908,Telex Clerk
+Profession,2909,Teller
+Profession,2910,Tennis coach
+Profession,2911,Tents tailor
+Profession,2912,Testaceous works Carpenter
+Profession,2913,Tester Quality
+Profession,2914,Textile combing machine sharpening Worker
+Profession,2915,Textile defect repair Worker
+Profession,2916,textile Dyeing machine operator
+Profession,2917,Textile filing mechanic
+Profession,2918,textile finishing Worker
+Profession,2919,Textile machines assembling worker
+Profession,2920,textile oven drying Operator
+Profession,2921,Textile Printing Worker
+Profession,2922,Textile Shoe maker
+Profession,2923,textile Starch worker
+Profession,2924,textile terminating Machine operator
+Profession,2925,Textile Tricot Worker
+Profession,2926,Textiles and leather Seller
+Profession,2927,textiles bleacher
+Profession,2928,textiles Examiner
+Profession,2929,textiles Hand-washer
+Profession,2930,textiles Treatment Worker
+Profession,2931,Theatre and Studio Electrician
+Profession,2932,Theatre Costume supervisor
+Profession,2933,Theatre Director
+Profession,2934,Theatre producer
+Profession,2935,therapeutic Psychiatric specialist
+Profession,2936,Therma Physicist
+Profession,2937,thermal brick builder
+Profession,2938,Thermal insulation Worker
+Profession,2939,Thermal Parameter Technician
+Profession,2940,Thermal Physicist
+Profession,2941,Thermal treatment laboratory Assistant Technical
+Profession,2942,Thin Metal plate molding Worker
+Profession,2943,Third secretary
+Profession,2944,Threads Dye Worker
+Profession,2945,threads Dyeing machine operator
+Profession,2946,threads Examiner
+Profession,2947,threads wrapping Worker
+Profession,2948,Ticket Inspector
+Profession,2949,Ticket Officer
+Profession,2950,Tickets Collector
+Profession,2951,Tile assistant builder
+Profession,2952,Tile builder
+Profession,2953,Tile Cutter Operator
+Profession,2954,Tile Furnace Operator
+Profession,2955,Tile Press Operator
+Profession,2956,Tile worker
+Profession,2957,Tiler
+Profession,2958,tiles polisher
+Profession,2959,Tiles Polisher Operator
+Profession,2960,tiles worker
+Profession,2961,Timber seller
+Profession,2962,Timber Sorter
+Profession,2963,Time and movement study Engineer
+Profession,2964,time and movement study Technician
+Profession,2965,Tin reel Operator
+Profession,2966,Tin shaping Lathe operator
+Profession,2967,Tin Welder
+Profession,2968,Tin works molding worker
+Profession,2969,Tinsmith
+Profession,2970,tire worker
+Profession,2971,tires Seller
+Profession,2972,Tool and mold Maker
+Profession,2973,Tool Supervisor
+Profession,2974,Tools maker
+Profession,2975,Tour Agency Manager
+Profession,2976,Tourist Agent
+Profession,2977,Tourist booking Officer
+Profession,2978,Tourist Guide
+Profession,2979,Tourist Service Clerk
+Profession,2980,Tower Crane Operator
+Profession,2981,Toxicologist
+Profession,2982,tracked machinery Mechanic
+Profession,2983,Tracking Writer
+Profession,2984,Tractor Mechanic
+Profession,2985,Trading Agent
+Profession,2986,Traffic Engineer
+Profession,2987,traffic pillars Overseer
+Profession,2988,Trail Aviator
+Profession,2989,Train Assistant driver
+Profession,2990,Train Assistant Electrician
+Profession,2991,train brake Mechanic
+Profession,2992,Train Brakeman
+Profession,2993,Train driver
+Profession,2994,Train Electrician
+Profession,2995,Train engine Mechanic
+Profession,2996,Train traffic warden
+Profession,2997,train valves Mechanic
+Profession,2998,train wheel repair Mechanic
+Profession,2999,train/bus Host
+Profession,3000,Trainee
+Profession,3001,trainer of sales of gold and jewelry
+Profession,3002,Training Adviser
+Profession,3003,training Aviator
+Profession,3004,Training Manager
+Profession,3005,Training specialist
+Profession,3006,Trains Maintenance Engineer
+Profession,3007,trains Mechanic
+Profession,3008,transfer station assistant Electrician
+Profession,3009,transfer station installation Electrician
+Profession,3010,transfer station maintenance Electrician
+Profession,3011,transfer station operation Electrician
+Profession,3012,transfer station operation Electrician-general
+Profession,3013,transfer stations and installation Technician
+Profession,3014,transfer stations installation Electrician-general
+Profession,3015,transfer stations Technician
+Profession,3016,Transformer equipping and installation worker
+Profession,3017,Transit service Officer
+Profession,3018,Transmission and distribution Engineer
+Profession,3019,Transmission Engineer
+Profession,3020,transmission Mechanic
+Profession,3021,Transmitter operation Worker
+Profession,3022,Transport service Inspector
+Profession,3023,Transportation Manager
+Profession,3024,travel Agent
+Profession,3025,Travel luggage Maker
+Profession,3026,Travelling seller
+Profession,3027,Tray saw operator
+Profession,3028,Treasurer
+Profession,3029,tree Clipper
+Profession,3030,Trial Writer / Verifier
+Profession,3031,Tribe s Sheikh
+Profession,3032,Tribes Members
+Profession,3033,Tricot machine operator
+Profession,3034,Tricot machine preparation Worker
+Profession,3035,Tricot worker
+Profession,3036,Trinketry and jewellery Goldsmith
+Profession,3037,Trip supplies Seller
+Profession,3038,Tropical Medicine Consultant
+Profession,3039,Tropical Physician
+Profession,3040,trousers tailor
+Profession,3041,Truck Driver
+Profession,3042,Tunnel Pillars Installer
+Profession,3043,turbine Assistant mechanic
+Profession,3044,Turbine engines assembling worker
+Profession,3045,Turbine filing mechanic
+Profession,3046,turbines Technician
+Profession,3047,turbo engine Mechanic
+Profession,3048,TV antenna Installer
+Profession,3049,TV Broadcast Technician
+Profession,3050,TV cameraman
+Profession,3051,TV maintenance electronic Technician
+Profession,3052,Twisting Machine operator
+Profession,3053,Typesetting worker
+Profession,3054,typewriters maintenance mechanic
+Profession,3055,Typist
+Profession,3056,Tyres clothing Operator
+Profession,3057,Tyres Coarsening Machine operator
+Profession,3058,Tyres Examiner
+Profession,3059,tyres making Worker
+Profession,3060,Tyres molding Worker
+Profession,3061,tyres Press Operator
+Profession,3062,Uncle Muharem
+Profession,3063,Undertaker
+Profession,3064,University Professor
+Profession,3065,Urologist
+Profession,3066,Urology Consultant
+Profession,3067,Urology surgeon
+Profession,3068,Used spare parts Seller
+Profession,3069,Used tires packaging Worker
+Profession,3070,used vehicles Salesman
+Profession,3071,Usher
+Profession,3072,utensils Cleaner
+Profession,3073,Utensils Polisher
+Profession,3074,Utilities Department Manager
+Profession,3075,Utility services supervisor
+Profession,3076,vaccines Specialist
+Profession,3077,Vascular surgeon
+Profession,3078,Vascular surgery Consultant
+Profession,3079,Vegetable and fruit seller
+Profession,3080,Vegetable cultivation Technician
+Profession,3081,Vegetable Farmer
+Profession,3082,Vegetable oil filtration Operator
+Profession,3083,Vegetable oil hydrogenation Operator
+Profession,3084,Vegetable oil Manufacturing worker
+Profession,3085,Vegetable oil press Operator
+Profession,3086,Vegetable oil remnants press Worker
+Profession,3087,Vegetables and Fruits preparation Worker
+Profession,3088,Vegetables Packaging Worker
+Profession,3089,Vehicle Assistant Tinner
+Profession,3090,Vehicle chassis Blacksmith
+Profession,3091,Vehicle insurance broker
+Profession,3092,vehicle lubrication Worker
+Profession,3093,Vehicle Painter
+Profession,3094,Vehicle spare parts Storeman
+Profession,3095,Vehicle Tinner
+Profession,3096,Vehicle Welder
+Profession,3097,Vehicles assembling worker
+Profession,3098,vehicles Covers tailor
+Profession,3099,Vehicles Engineer
+Profession,3100,vehicles Glass Installer
+Profession,3101,Vehicles Technician
+Profession,3102,vehicles tires Repairer
+Profession,3103,vehicles Upholsterer
+Profession,3104,Velvet Loom Operator
+Profession,3105,veneer Carpenter
+Profession,3106,Veneer Processing Machine Operator
+Profession,3107,Veneer Wood Manufacturing worker
+Profession,3108,Venereologist
+Profession,3109,Venereology Consultant
+Profession,3110,ventilation and heating devices Operator
+Profession,3111,ventilation equipment assembling worker
+Profession,3112,Vessel wooden fittings carpenter
+Profession,3113,vessel wooden foundation carpenter
+Profession,3114,Vet
+Profession,3115,Veterinary medicine Equipment Salesman
+Profession,3116,Veterinary medicine technician
+Profession,3117,Veterinary nurse
+Profession,3118,Vibrating Excavator operator
+Profession,3119,Vice-Consul
+Profession,3120,Video Seller
+Profession,3121,Vinegar maker
+Profession,3122,Vision checking Consultant
+Profession,3123,Visitors Guide
+Profession,3124,Vocational / Agricultural Instructor
+Profession,3125,Vocational / Commerce Instructor
+Profession,3126,Vocational / hotel Instructor
+Profession,3127,Vocational / industrial Instructor
+Profession,3128,Vocational / Nursing Instructor
+Profession,3129,Vocational / Post Instructor
+Profession,3130,Vocational Analyst
+Profession,3131,vocational leader
+Profession,3132,Vocational rehabilitation Technician
+Profession,3133,Vocational Teacher
+Profession,3134,Voice Laboratory Technician
+Profession,3135,Volleyball Trainer
+Profession,3136,Waiter
+Profession,3137,Wallpaper installer
+Profession,3138,Walls and Floors Carpenter
+Profession,3139,Warehouseman
+Profession,3140,Washing and ironing machines Mechanic
+Profession,3141,Washing and ironing Worker
+Profession,3142,Washing machines assembling worker
+Profession,3143,Waste burning Worker
+Profession,3144,Waste treatment Operator
+Profession,3145,Watch fixer
+Profession,3146,Watch seller
+Profession,3147,watchmaker
+Profession,3148,water and sewerage Technician
+Profession,3149,water desalination Engineer
+Profession,3150,Water desalination machine operator
+Profession,3151,Water desalination plant operator
+Profession,3152,water desalination sample Catcher
+Profession,3153,Water expert
+Profession,3154,Water Geologist
+Profession,3155,water Laboratory Technician
+Profession,3156,Water meter Reader
+Profession,3157,water network Technician
+Profession,3158,water purification Chemist
+Profession,3159,Water purification Control panel Overseer
+Profession,3160,Water tender Driver
+Profession,3161,water treatment Machine operator
+Profession,3162,water treatment plant Operator
+Profession,3163,water turbine Assistant Mechanic
+Profession,3164,water turbine Mechanic
+Profession,3165,water turbine mechanic - general
+Profession,3166,water turbine Operation Supervisor
+Profession,3167,water turbine Operator
+Profession,3168,Water wells Drilling Overseer
+Profession,3169,Watering Technician
+Profession,3170,watering worker
+Profession,3171,Wave photography Technician
+Profession,3172,Wax maker
+Profession,3173,Weapons Blacksmith
+Profession,3174,Weapons Specialist
+Profession,3175,Weapons Technician
+Profession,3176,weaving machines Maintenance mechanic
+Profession,3177,WEDDING PLATFORM DESIGNER
+Profession,3178,Weight worker
+Profession,3179,Welding and tin Draftsman
+Profession,3180,Welding engineer
+Profession,3181,Welding Examiner
+Profession,3182,Welding technician
+Profession,3183,Well Digging Engineer
+Profession,3184,Well drilling supervisor
+Profession,3185,well drilling Technician
+Profession,3186,wells test Overseer
+Profession,3187,Western confectionery maker
+Profession,3188,wheel Mechanic
+Profession,3189,Wheels Inflating Worker
+Profession,3190,Whetting wheel molding Worker
+Profession,3191,whetting Worker
+Profession,3192,Widow of a working locomotive Goods
+Profession,3193,Wife
+Profession,3194,Wife Mother
+Profession,3195,Winch operator
+Profession,3196,windows cleaner
+Profession,3197,Wire hand-winding worker
+Profession,3198,Wire machine-winding worker
+Profession,3199,Wireless mast Worker
+Profession,3200,Wireless operation Technician
+Profession,3201,withdrawing Pipes Machine operator
+Profession,3202,Women clothing Cutter
+Profession,3203,Women s clothing tailor
+Profession,3204,Women s cloths seller
+Profession,3205,wood artefacts machine Mechanic
+Profession,3206,Wood assistant painter
+Profession,3207,Wood Carrier Driver
+Profession,3208,wood carver
+Profession,3209,wood coverage worker
+Profession,3210,Wood Cutting machine Worker
+Profession,3211,wood emery and painting
+Profession,3212,Wood Engraver
+Profession,3213,Wood filing mechanic
+Profession,3214,Wood Grinding machine operator
+Profession,3215,wood or rubber Worker
+Profession,3216,Wood pulp mill operator
+Profession,3217,Wood Sawing Worker
+Profession,3218,Wood treatment Worker
+Profession,3219,Wood Turner
+Profession,3220,Wood worker
+Profession,3221,Woodcutter
+Profession,3222,Wooden doors painter
+Profession,3223,Wooden furniture painter
+Profession,3224,wooden furniture Seller
+Profession,3225,Wooden platform installation worker
+Profession,3226,wool compacting Worker
+Profession,3227,Wool Cutter
+Profession,3228,wool fibre preparation worker
+Profession,3229,wool removing Worker
+Profession,3230,wool synthesis mixing Worker
+Profession,3231,Wool textiles Treatment Worker
+Profession,3232,wool Wash operator
+Profession,3233,worker
+Profession,3234,Working Hours Clerk
+Profession,3235,workshop production Developing Engineer
+Profession,3236,Workshop worker
+Profession,3237,wrapping Machine Worker
+Profession,3238,Yacht Captain
+Profession,3239,Yeast fermentation Field Operator
+Profession,3240,Yeast Packaging Worker etc.
+Profession,3241,Yogurt maker
+Profession,3242,Youth care Technician
+Profession,3243,Zmzmi (Zamzam Water Dispenser)
+Profession,3244,Advertisement Designer
+Profession,3245,Air Host
+Profession,3246,Ambassador
+Profession,3247,Architect
+Profession,3249,Air traffic control
+Profession,3250,ART DECOR
+Profession,3251,Barber
+Profession,3252,CAMERAMAN
+Profession,3253,CHIEF ASSISTANT
+Profession,3254,Consultant Physician
+Profession,3255,Civil engineering Draftsman
+Profession,3256,Chef
+Profession,3258,Cook
+Profession,3259,Computer Programmer
+Profession,3260,Computer Technician
+Profession,3261,Communications Technician
+Profession,3262,CONSULTANT
+Profession,3263,Cost accounts Technician
+Profession,3264,Consul
+Profession,3265,CARPENTER BUILDING
+Profession,3266,CASHIER
+Profession,3268,CUSTOMS TRUSTEE
+Profession,3269,Data entry Operator
+Profession,3270,DELEGATE PURCHASE
+Profession,3271,Director of the Institute
+Profession,3272,Director of Information Technology Support
+Profession,3273,Diver
+Profession,3274,DIRECTOR OF LAUNDRY
+Profession,3275,Electronic engineering technician
+Profession,3276,Electronic engineer
+Profession,3277,Electrical engineer
+Profession,3278,Electronic maintenance engineer
+Profession,3279,Electronics Technician
+Profession,3281,Executive secretary
+Profession,3282,Financial observer
+Profession,3283,Financial Analyst
+Profession,3284,Flight operations officer
+Profession,3285,Food Server
+Profession,3286,General Nurse
+Profession,3287,General maintenance Mechanic
+Profession,3288,General Electrician
+Profession,3289,General Painter
+Profession,3290,INVENTORY MOVEMENT MONITOR
+Profession,3291,Investor
+Profession,3292,Internal Auditor
+Profession,3293,LIEUTENANT
+Profession,3294,CITIZEN MOTHER
+Profession,3295,Medical equipment Technician
+Profession,3296,Marketing Specialist
+Profession,3297,Machine operation Worker
+Profession,3298,MEDIA PROGRAMING COORDINATOR
+Profession,3299,Normal worker
+Profession,3300,Officer
+Profession,3302,PAINTER ELECTRIC
+Profession,3303,Programmer
+Profession,3304,Production Supervisor
+Profession,3305,Perfume seller
+Profession,3306,Researcher
+Profession,3307,SPORTS COACH
+Profession,3308,Scientist or expert
+Profession,3309,Secretary
+Profession,3312,Store Keeper
+Profession,3313,surveyor
+Profession,3314,tailor
+Profession,3315,TELEPHONE OPERATOR
+Profession,3316,Translator
+Profession,3317,Undersecretary
+Profession,3318,water Boiler Operator
+Profession,3319,citizen Wife
+Profession,3320,Welder
+Profession,3321,wholesale trade Supervisor
+d_Qualification,3,Professional - DOCTORATE DEGREE HOLDER
+d_Qualification,5,Illiterate - ILLITERATE
+d_Qualification,2,PostGraduate - GRADUATE SCHOOL/MASTERS DEGREE HOLDER
+d_Qualification,6,PRIMARY SCHOOL GRADUATE - PRIMARY SCHOOL GRADUATE
+d_Qualification,7,SECONDARY SCHOOL GRADUATE - SECONDARY SCHOOL GRADUATE
+d_Qualification,1,Graduate - UNIVERSITY/COLLEGE GRADUATE
+d_Qualification,4,Others - OTHERS/UNCLASSIFIED
+d_PrmrySecCode,1,GOVERNMENT
+d_PrmrySecCode,2,GOVERNMENT AGENCIES
+d_PrmrySecCode,3,QUASI GOVERNMENT
+d_PrmrySecCode,4,OTHER PUBLIC INSTITUTION
+d_PrmrySecCode,9,"LIVE ANIMALS, CATTLE BREEDERS"
+d_PrmrySecCode,10,OTHER PRODUCTS OF ANIMAL ORIGIN
+d_PrmrySecCode,11,Manufacturing of Food items
+d_PrmrySecCode,12,DAIRY PRODUCTS
+d_PrmrySecCode,13,"POULTRY FARMS (CHICKEN, EGGS)"
+d_PrmrySecCode,14,CEREALS
+d_PrmrySecCode,15,FRUITS
+d_PrmrySecCode,16,VEGETABLES
+d_PrmrySecCode,17,OIL SEEDS & OLEAGINOUS FRUITS
+d_PrmrySecCode,18,FODDER
+d_PrmrySecCode,19,"REFINERIES (BLENDING PLANTS, ...)"
+d_PrmrySecCode,20,"PETROCHEMICAL INDUSTRY, BASIC CHEMICAL"
+d_PrmrySecCode,101,"Manufacturing of Steel, Cast Iron"
+d_PrmrySecCode,21,MANUFACTG OF HEAVY & SOPHISTICATED EQUIP
+d_PrmrySecCode,22,CAR/TRUCK ASSEMBLY INDUSTRY
+d_PrmrySecCode,23,OTHER ASSEMBLY INDUSTRY
+d_PrmrySecCode,102,Manufacturing of Paper And Cardboard Products
+d_PrmrySecCode,103,Manufacturing of Metal Products
+d_PrmrySecCode,104,Manufacturing of Aluminium Products
+d_PrmrySecCode,105,Manufacturing of Wood/Furniture Products
+d_PrmrySecCode,106,Trading in Textile And Leather Products
+d_PrmrySecCode,24,RUBBER AND ASBESTOS PRODUCTS
+d_PrmrySecCode,25,PVC PRODUCTS
+d_PrmrySecCode,26,CEMENT FACTORIES
+d_PrmrySecCode,27,GLASS FACTORIES
+d_PrmrySecCode,28,LIGHT EQUIPMENT INDUSTRY
+d_PrmrySecCode,107,Manufacturing of Electric Cables & Wires
+d_PrmrySecCode,108,Manufacturing of Ceramics
+d_PrmrySecCode,109,"GLUES, PAINTS, VARNISH"
+d_PrmrySecCode,110,Manufacturing of Pharmaceuticals & Cosmetics
+d_PrmrySecCode,111,"Trading in Perfumery, Cosmetics And Toilet"
+d_PrmrySecCode,29,BAKERIES (INDUSTRIAL)
+d_PrmrySecCode,30,"BISCUITS, CONFECTIONERY"
+d_PrmrySecCode,31,CANNING AND BOTTLING PLANTS
+d_PrmrySecCode,112,Manufacturing of Gold & Jewellery Products
+d_PrmrySecCode,32,"MINERAL OIL, FUEL, GAS"
+d_PrmrySecCode,113,Manufacturing of Perfumes & Toileteries
+d_PrmrySecCode,33,"METALICAL ORES, GOLD, COPPER"
+d_PrmrySecCode,114,Trading in Raw Materials For Construction
+d_PrmrySecCode,34,ELECTRICITY
+d_PrmrySecCode,35,WATER
+d_PrmrySecCode,36,GAS
+d_PrmrySecCode,37,SEWAGE
+d_PrmrySecCode,115,"Manufacturing of Bricks , Tile Factory"
+d_PrmrySecCode,116,Manufacturing of Precast Elements
+d_PrmrySecCode,38,ALUMINIUM FRAMES
+d_PrmrySecCode,39,WOODEN FRAMES
+d_PrmrySecCode,40,"AGGREGATES, CONCRETE MIX"
+d_PrmrySecCode,41,ROADS
+d_PrmrySecCode,42,CIVIL WORKS
+d_PrmrySecCode,43,BUILDING
+d_PrmrySecCode,44,ELECTRO MECHANICAL WORKS
+d_PrmrySecCode,45,AIR CONDITIONING
+d_PrmrySecCode,46,LIFT INSTALLATION/MAINTENANCE
+d_PrmrySecCode,47,LANDSCAPING
+d_PrmrySecCode,48,"FINISHING, DECORATION, BUILDING"
+d_PrmrySecCode,49,"ENGINERING, DESIGNING, CONSULTANCY"
+d_PrmrySecCode,117,Trading in Building Materials
+d_PrmrySecCode,118,Trading in Heavy Equipment And Spare Parts
+d_PrmrySecCode,119,Trading in Commodities/ Fuel
+d_PrmrySecCode,120,"Trading in Livestock, Fodder & Animal Med."
+d_PrmrySecCode,121,Trading in Foodstuffs
+d_PrmrySecCode,122,"Trd. in Pharmaceuticals, Cosmetics & Med. Eq"
+d_PrmrySecCode,123,Trading in Cigarettes/Cigars & Tobacco
+d_PrmrySecCode,124,"Trading in Textiles, Fashions, Leatherwares"
+d_PrmrySecCode,125,Trading in Electric & Electronic Equipment
+d_PrmrySecCode,126,Trading in Industrial Equipment & Machinery
+d_PrmrySecCode,127,Trading in Home Appliances And Hifi Equipment
+d_PrmrySecCode,128,Trading in Furniture & Office Equipment
+d_PrmrySecCode,129,Trading in Paper Products
+d_PrmrySecCode,130,"Trading in Jewellery & Gold Products, Watches"
+d_PrmrySecCode,131,Trading in Stationery & Related Products
+d_PrmrySecCode,132,Trading in Soaps And Detergents
+d_PrmrySecCode,133,Trading in Sanitaryware And Kitchen Equipment
+d_PrmrySecCode,50,TRUCKS/BUSES AND SPARE PARTS
+d_PrmrySecCode,134,"Trading in Toys, Leisure And Sport Equipment"
+d_PrmrySecCode,51,SUPERMARKET AND SHOPPING CENTERS
+d_PrmrySecCode,52,TOOLS AND UTENSILS
+d_PrmrySecCode,53,REAL ESTATE AGENTS
+d_PrmrySecCode,54,REAL ESTATE DEVELOPERS / HOUSING
+d_PrmrySecCode,55,INSTALMENT PURCHASE
+d_PrmrySecCode,56,SHIPPING COMPANIES
+d_PrmrySecCode,57,TRUCKING COMPANIES
+d_PrmrySecCode,58,AIRLINES
+d_PrmrySecCode,59,"TAXI, BUS COMPANIES"
+d_PrmrySecCode,60,RAILWAYS
+d_PrmrySecCode,61,OPERATION OF PORTS & AIRPORTS
+d_PrmrySecCode,62,STORAGE
+d_PrmrySecCode,63,TELECOMMUNICATION COMPANIES
+d_PrmrySecCode,64,LEASING COMPANIES
+d_PrmrySecCode,65,MONEY CHANGERS
+d_PrmrySecCode,66,HOLDING OTHER FINANCIAL INSTITUTION
+d_PrmrySecCode,67,BROKERAGE
+d_PrmrySecCode,68,INSURANCE
+d_PrmrySecCode,69,BANKS
+d_PrmrySecCode,70,HIRE-PURCHASE COMPANIES
+d_PrmrySecCode,135,Trading in Military Supplies
+d_PrmrySecCode,71,MORTGAGE COMPANIES/INSTITUTIONS
+d_PrmrySecCode,72,ORGANIZED EXCHANGE
+d_PrmrySecCode,73,BUNKERING (SERVICE STATION INC)
+d_PrmrySecCode,74,"HOTEL, RESTAURANT & CATERING"
+d_PrmrySecCode,75,CLEARING & FREIGHT FORWARDERS
+d_PrmrySecCode,76,CLEANING OPERATIONS & MAINTENANCE
+d_PrmrySecCode,77,ASSISTANCE
+d_PrmrySecCode,78,BUILDING/STORES HIRING
+d_PrmrySecCode,79,PRINTING PRESS & PUBLICATIONS
+d_PrmrySecCode,80,TRAVEL AGENTS
+d_PrmrySecCode,81,"CAR & EQUIPMENT HIRING, REPAIRS"
+d_PrmrySecCode,82,SUNDRY SERVICES
+d_PrmrySecCode,83,HEALTH AND WELFARE SERVICES
+d_PrmrySecCode,84,"EDUCATIONAL, LEISURE, CULTURAL"
+d_PrmrySecCode,85,ALL SERVICES PERF. ON A NON-PROFIT BASIS
+d_PrmrySecCode,86,BSF STAFF
+d_PrmrySecCode,87,MMC - STAFF
+d_PrmrySecCode,136,Manufacturing of Home Appliances
+d_PrmrySecCode,88,PRIVATE INDIVIDUALS
+d_PrmrySecCode,89,Created for Migration
+d_PrmrySecCode,92,MUTUAL FUNDS
+d_PrmrySecCode,93,CHEMICALS DIVERSIFIED
+d_PrmrySecCode,94,HOLDING COMPANIES
+d_PrmrySecCode,95,MEDIA
+d_PrmrySecCode,96,TRADING IN COMPUTER & ELECTRONIC PRODUCT
+d_PrmrySecCode,97,WHOLESALE TRADE - OTHERS
+d_PrmrySecCode,98,INVESTMENT COMPANIES
+d_PrmrySecCode,99,OTHER MANUFACTURING INDUSTRIES
+d_SecondSecCode,1,POULTRY_FARM
+d_SecondSecCode,2,CEREALS
+d_SubSubIndustry,323015,Sports_equipment
+d_SubSubIndustry,360001,Water_collection
+d_SubSubIndustry,869005,Ambulance_Centers
+d_SubSubIndustry,851021,Primary_education_for_students
+d_SubSubIndustry,781003,Online_recruitment
+d_SubSubIndustry,23002,Collect_mushrooms_and_truffles
+d_YesNoFlg,1,Yes - Create Customer Role
+d_YesNoFlg,2,No - Not create Customer Role
+c_cntrlngShrHldrDeclaration,1,Controlling Shareholder Available
+c_cntrlngShrHldrDeclaration,2,Controlling Shareholder Not Available
+c_cntrlngShrHldrDeclaration,3,Exemption Company Traded
+c_cntrlngShrHldrDeclaration,5,Exemption for a portfolio managed by an insurer provident fund or a banking corporation
+c_cntrlngShrHldrDeclaration,4,Other Exemption
+d_MISIndClsfctnCode,100,"Office, accounting and computing machinery (Engineering- Electronics)"
+d_MISIndClsfctnCode,10,Arms/Antique/Art Dealer
+d_MISIndClsfctnCode,101,"Oth Serv actvty- Craftsm, Maint and repar of vehcle,Comp Hardwre Perip Equp, persnl"
+d_MISIndClsfctnCode,102,Other Business activities
+d_MISIndClsfctnCode,103,Other Direct Finance to Agriculture
+d_MISIndClsfctnCode,104,Other Mining and Quarrying
+d_MISIndClsfctnCode,105,"Other Service activity-laundry,saloon, beaty parlor,potrait,studio,oth self-emp persn"
+d_MISIndClsfctnCode,106,Other financial intermediation (Shroffs and other indigenous bankers)
+d_MISIndClsfctnCode,107,Other non metalic mineral product
+d_MISIndClsfctnCode,108,Other pvt financial corp
+d_MISIndClsfctnCode,109,"Other than Infra lending (General Non residential/residential construction, hotels"
+d_MISIndClsfctnCode,1,Activities auxiliary to Financial Intermediation
+d_MISIndClsfctnCode,110,Other transport equipment
+d_MISIndClsfctnCode,11,Auto Finance Co
+d_MISIndClsfctnCode,111,PF
+d_MISIndClsfctnCode,112,PensionFundTrust
+d_MISIndClsfctnCode,113,PensionFunding
+d_MISIndClsfctnCode,114,Personal loans and Consumer loans
+d_MISIndClsfctnCode,115,PetrolPump
+d_MISIndClsfctnCode,116,Petroleum Oil & GAS
+d_MISIndClsfctnCode,117,"Pharma and drugs,soaps"
+d_MISIndClsfctnCode,118,Pharmaceuticals / Chemists
+d_MISIndClsfctnCode,119,Plantation Crops
+d_MISIndClsfctnCode,120,Plastic/Paper & ALLIED products
+d_MISIndClsfctnCode,12,Automobile
+d_MISIndClsfctnCode,121,Postal and cable services
+d_MISIndClsfctnCode,122,Power
+d_MISIndClsfctnCode,123,Printing/Publishing
+d_MISIndClsfctnCode,124,Private Club
+d_MISIndClsfctnCode,125,Public Administration and Defence Compulsory Social Security
+d_MISIndClsfctnCode,126,"Radio, Television and Communication equipment (Engineering- Electronics)"
+d_MISIndClsfctnCode,127,Real Estate Activities
+d_MISIndClsfctnCode,128,Realty & INFRASTRUCTURE
+d_MISIndClsfctnCode,129,"Recreational, Cultural and Sporting activities"
+d_MISIndClsfctnCode,130,Recycling
+d_MISIndClsfctnCode,13,Bar/Casino/Night club
+d_MISIndClsfctnCode,131,Renting of Machinery and Equipments
+d_MISIndClsfctnCode,132,Reproduction of recorded media
+d_MISIndClsfctnCode,133,Research Centre
+d_MISIndClsfctnCode,134,Research and Development
+d_MISIndClsfctnCode,135,"Restaurants,canteens"
+d_MISIndClsfctnCode,136,Retail
+d_MISIndClsfctnCode,137,"Retail Trade (Sale of Diamonds,gems and jewellery,Teleshoping, Internet/Door to door sale)"
+d_MISIndClsfctnCode,138,"Retail Trade (excpt Vehicle, Diamond,gem n jewelley,Teleshop, Internt/Door 2 door sale)"
+d_MISIndClsfctnCode,139,Rubber and plastic products
+d_MISIndClsfctnCode,140,"SEP (Doc, CA, Architect/Lawyer/Consultant)"
+d_MISIndClsfctnCode,14,Basic metals
+d_MISIndClsfctnCode,141,SEP (Entertainment/Alternate Medicine Practitioner/Beautician)
+d_MISIndClsfctnCode,142,SGPC
+d_MISIndClsfctnCode,143,School
+d_MISIndClsfctnCode,144,ScrapMetal
+d_MISIndClsfctnCode,145,Shipping
+d_MISIndClsfctnCode,146,SportsClub
+d_MISIndClsfctnCode,147,Store - Retail outlet (Bakery/Books/stationery/Garments)/Departmental/Grocery
+d_MISIndClsfctnCode,148,Supporting and auxiliary transport activities
+d_MISIndClsfctnCode,149,Telecom
+d_MISIndClsfctnCode,150,Temple
+d_MISIndClsfctnCode,15,"Beverages-Liquor,wine,fanny and other alcoholic drink"
+d_MISIndClsfctnCode,151,Term Lending Co
+d_MISIndClsfctnCode,152,Textiles/Garments/ Handloom
+d_MISIndClsfctnCode,153,Tobacco
+d_MISIndClsfctnCode,154,Tour Travel & TOURISM
+d_MISIndClsfctnCode,155,Transportation /Logistics
+d_MISIndClsfctnCode,156,University
+d_MISIndClsfctnCode,157,Uranium and Thorium
+d_MISIndClsfctnCode,158,WakfBoard
+d_MISIndClsfctnCode,159,WaterTransport
+d_MISIndClsfctnCode,160,"Wholesale Trade and Commission trade (Diamonds, Gems and Jewellery)"
+d_MISIndClsfctnCode,16,Beverages-Soft drinks
+d_MISIndClsfctnCode,161,"Wholesale Trade and Commission trade (except Vehicles, Diamonds, Gems and Jewellery)"
+d_MISIndClsfctnCode,162,"Wholesale and retail trade -Vehicles,its Parts and accessories (Sale/Maintenance/Repair)"
+d_MISIndClsfctnCode,163,Wood and wood products (except furniture)
+d_MISIndClsfctnCode,164,nuclear fuels - Nuclear fuels
+d_MISIndClsfctnCode,165,Others
+d_MISIndClsfctnCode,17,Bullion/Forex  Dealer
+d_MISIndClsfctnCode,18,Business correspondent
+d_MISIndClsfctnCode,19,CSR Foundations
+d_MISIndClsfctnCode,20,Cables
+d_MISIndClsfctnCode,2,Activities of Membership organisation
+d_MISIndClsfctnCode,21,Cement
+d_MISIndClsfctnCode,22,Charitable/Social/Welfare
+d_MISIndClsfctnCode,23,"Chemical and chemical products- Manufacture of Matchs and firework, explosives"
+d_MISIndClsfctnCode,24,Chemicals/Dyes/Paints
+d_MISIndClsfctnCode,25,Church
+d_MISIndClsfctnCode,26,Coal and Lignite
+d_MISIndClsfctnCode,27,"Coal products, refined petroleum products,"
+d_MISIndClsfctnCode,28,College
+d_MISIndClsfctnCode,29,Construction/Real estate/ Builder
+d_MISIndClsfctnCode,30,Consultancy
+d_MISIndClsfctnCode,3,Advertising/Media / Entertainment
+d_MISIndClsfctnCode,31,Consultant
+d_MISIndClsfctnCode,32,ConsumerDurables
+d_MISIndClsfctnCode,33,Contractor
+d_MISIndClsfctnCode,34,Courier/ Freight Forwarders
+d_MISIndClsfctnCode,35,Dairy/Food Processing
+d_MISIndClsfctnCode,36,Diocese
+d_MISIndClsfctnCode,37,ESOPTrust
+d_MISIndClsfctnCode,38,Education
+d_MISIndClsfctnCode,39,Education Institutes/school/coaching centres
+d_MISIndClsfctnCode,40,Electrical machinery and apparatus (Engineering- Electricals)
+d_MISIndClsfctnCode,4,Agricultural Commodities
+d_MISIndClsfctnCode,41,Electronics/Computer Hardware
+d_MISIndClsfctnCode,42,Endowment Board
+d_MISIndClsfctnCode,43,Engineering
+d_MISIndClsfctnCode,44,EngineeringGoods
+d_MISIndClsfctnCode,45,ExchangeHouse
+d_MISIndClsfctnCode,46,FMCG
+d_MISIndClsfctnCode,47,Fabricated metal products (except machinery and equipment)
+d_MISIndClsfctnCode,48,FamilyTrust
+d_MISIndClsfctnCode,49,"Farming of Animals, silkworm"
+d_MISIndClsfctnCode,50,Fertilizers/Seeds/Pesticides
+d_MISIndClsfctnCode,5,"Agricultural Finance, Indirect finance(housing/SME), MF(UTI) ,Other financial intermediation"
+d_MISIndClsfctnCode,51,"Finacial Intermediation- Co-operative Institutions -	( FSS and LAMPS, PACS)"
+d_MISIndClsfctnCode,52,Finacial Intermediation- Other Co-op Institutions
+d_MISIndClsfctnCode,53,Financial Intermediation- Banks
+d_MISIndClsfctnCode,54,Financial Intermediation- NBFC
+d_MISIndClsfctnCode,55,Fishery/Poultry
+d_MISIndClsfctnCode,56,Food and Cash Crops (excluding Plantation Crops)
+d_MISIndClsfctnCode,57,"Forestry, Logging and Related Service"
+d_MISIndClsfctnCode,58,Furniture/Timber
+d_MISIndClsfctnCode,59,Gems & JEWELLERY
+d_MISIndClsfctnCode,60,Government Contractors/Contractor
+d_MISIndClsfctnCode,6,Agriculture
+d_MISIndClsfctnCode,61,Gram Panchayat
+d_MISIndClsfctnCode,62,Gratuity / Superannuation
+d_MISIndClsfctnCode,63,Gurudwara
+d_MISIndClsfctnCode,64,Gymkhana
+d_MISIndClsfctnCode,65,Handicraft
+d_MISIndClsfctnCode,66,Health Club/Spa
+d_MISIndClsfctnCode,67,Health and Social work
+d_MISIndClsfctnCode,68,Healthcare
+d_MISIndClsfctnCode,69,Healthcare
+d_MISIndClsfctnCode,70,Hotel/Resort
+d_MISIndClsfctnCode,7,Airlines
+d_MISIndClsfctnCode,71,Housing Finance Co
+d_MISIndClsfctnCode,72,IT/Software/BPO/ITES
+d_MISIndClsfctnCode,73,Indirect Finance to Agriculture
+d_MISIndClsfctnCode,74,Infrastructure- Communication
+d_MISIndClsfctnCode,75,Infrastructure- Social and commecial
+d_MISIndClsfctnCode,76,Infrastructure- energy
+d_MISIndClsfctnCode,77,Infrastructure- transport
+d_MISIndClsfctnCode,78,Infrastructure- water sanitation
+d_MISIndClsfctnCode,79,Insurance Co
+d_MISIndClsfctnCode,80,Iron & STEEL
+d_MISIndClsfctnCode,8,Animal Husbandry Services
+d_MISIndClsfctnCode,81,Land Transport Transport via pipelines
+d_MISIndClsfctnCode,82,Leather
+d_MISIndClsfctnCode,83,Leather and Leather products
+d_MISIndClsfctnCode,84,"Lending to Construt contractors, setting of indust estate, construct-Stadium,Plants"
+d_MISIndClsfctnCode,85,LiquorDistributor
+d_MISIndClsfctnCode,86,Machinery and equipments
+d_MISIndClsfctnCode,87,Marble/Granite
+d_MISIndClsfctnCode,88,"Medical instruments, watches and clocks"
+d_MISIndClsfctnCode,89,Metal Ores
+d_MISIndClsfctnCode,90,Metals
+d_MISIndClsfctnCode,9,Aquaculture
+d_MISIndClsfctnCode,91,Mining
+d_MISIndClsfctnCode,92,Miscallenous
+d_MISIndClsfctnCode,93,Mosque / Dargah
+d_MISIndClsfctnCode,94,"Motor Vehicles, Trailers and Semi-Trailers"
+d_MISIndClsfctnCode,95,Municipal Corporation / Municipality / Municipal Council / Committee / Improvement Trust
+d_MISIndClsfctnCode,96,Municipality / Municipal Council
+d_MISIndClsfctnCode,97,National Institutes
+d_MISIndClsfctnCode,98,Nursing home/clinic /Life science/Diagnostic Centre /Hospital
+d_MISIndClsfctnCode,99,Office of BDO / DDO
+d_MISBSRCode,10,Bank- Reserve bank of india
+d_MISBSRCode,1,Association
+d_MISBSRCode,11,Bank- other
+d_MISBSRCode,12,Central Government department
+d_MISBSRCode,13,Central counterparty- BSE
+d_MISBSRCode,14,Central counterparty- CCIL
+d_MISBSRCode,15,Central counterparty- MCX
+d_MISBSRCode,16,Central counterparty- NSE
+d_MISBSRCode,17,Club
+d_MISBSRCode,18,Embassy / Consulate / High Commission offices in India
+d_MISBSRCode,19,Farmers community
+d_MISBSRCode,20,Hindu Undivided Family (HUF)
+d_MISBSRCode,2,Bank- Co-operative
+d_MISBSRCode,21,Individual_Farmer
+d_MISBSRCode,22,Individual- Home Maker
+d_MISBSRCode,23,Individual- Non Resident
+d_MISBSRCode,24,Individual- Other
+d_MISBSRCode,25,Individual- Politician
+d_MISBSRCode,26,Individual- Retired
+d_MISBSRCode,27,Individual- Salaried
+d_MISBSRCode,28,Individual- Self Employed Business
+d_MISBSRCode,29,Individual- Self Employed Professional
+d_MISBSRCode,30,"Individual- Shroff,Money Lender,Stock Broker,Dealer"
+d_MISBSRCode,3,Bank- Foreign Bank outside india
+d_MISBSRCode,31,Individual- Student
+d_MISBSRCode,32,Joint Liability Group (JLG)
+d_MISBSRCode,33,Local and Quasi Government
+d_MISBSRCode,34,Mutual Fund- Private
+d_MISBSRCode,35,Mutual Fund- Public
+d_MISBSRCode,36,Not Applicable
+d_MISBSRCode,37,Other Micro Finance Institution
+d_MISBSRCode,38,Partnership
+d_MISBSRCode,39,Private Corporate- Finacial- Auto Finance
+d_MISBSRCode,40,Private Corporate- Finacial- Exchange house
+d_MISBSRCode,4,Bank- Foreign bank in india
+d_MISBSRCode,41,Private Corporate- Finacial- Housing Finance
+d_MISBSRCode,42,Private Corporate- Finacial- Insurance
+d_MISBSRCode,43,Private Corporate- Finacial- Term Lending
+d_MISBSRCode,44,Private Corporate- Financial Others
+d_MISBSRCode,45,Private Corporate- Non-Financial
+d_MISBSRCode,46,Private Corporate- Non-resident entity
+d_MISBSRCode,47,Proprietary concern
+d_MISBSRCode,48,"Public Sector- Financial (NABARD, NHB, EXIM, SIDBI)"
+d_MISBSRCode,49,Public Sector- Non-Financial
+d_MISBSRCode,50,Self Help Group (SHG)
+d_MISBSRCode,5,Bank- International organisation
+d_MISBSRCode,51,Societies- Financial - FSS
+d_MISBSRCode,52,Societies- Financial - LAMPS
+d_MISBSRCode,53,Societies- Financial - PACS
+d_MISBSRCode,54,Societies- Non-Financial
+d_MISBSRCode,55,State Governement
+d_MISBSRCode,56,State Government Undertaking
+d_MISBSRCode,57,Trust- Education
+d_MISBSRCode,58,Trust- Other
+d_MISBSRCode,59,Trust- Religious
+d_MISBSRCode,6,Bank- Multilateral Bank
+d_MISBSRCode,7,Bank- Payment Bank
+d_MISBSRCode,8,Bank- Private Sector
+d_MISBSRCode,9,Bank- Public Sector
+d_SizeOfFirm,01,Micro Industries
+d_SizeOfFirm,02,Small Scale
+d_SizeOfFirm,03,Medium Scale
+d_SizeOfFirm,04,Large Scale
+d_LoanToSme,01,Small
+d_LoanToSme,02,Medium
+d_LoanToSme,03,Large
+c_custClassification,6,CRE
+c_custClassification,7,TJSB DIRECTOR
+c_custClassification,56,MSME
+c_custClassification,57,Agriculture
+c_custClassification,100,Regular
+c_custClassification,103,Purdanashin
+c_custClassification,105,Natural
+c_custClassification,106,Legal
+c_custClassification,107,Non Scheduled co operative
+c_custClassification,108,Multistate CO OPERATIVE
+c_custClassification,109,Scheduled CO OPERATIVE
+c_custClassification,110,PRIVATE BANK
+c_custClassification,111,Private School / College
+c_custClassification,112,Aided School / College
+c_custClassification,113,Semi Aided School / College
+c_custClassification,114,Profit Making
+c_custClassification,116,NBFC
+c_custClassification,117,Housing Finance
+c_custClassification,122,CLUB
+c_custClassification,123,ASSOCIATIONS
+c_custClassification,142,CRE-RH
+c_custClassification,143,Non Profit Organisation

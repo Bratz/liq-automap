@@ -15,6 +15,7 @@ both were run through bench.py: see ML_NOTES.md for the figures.
                                                     (TARGET_DIR: one CSV per table, plus datatypes.csv)
   python article_model.py TARGET_DIR SRC.csv TABLE  suggestions for a real source file against one table
 """
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -95,13 +96,15 @@ def score(votes, name, labels, field=None, table=None, meaning=None):
 
 
 class ArticleMapper:
-    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None, spec=None):
+    def fit(self, tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None, spec=None,
+            documents=None):
         """tables: {table_name: DataFrame of target data}.
         datatypes: {"table.column": declared datatype}, for the generated SQL's casts.
         approved: (source_header, target, values) from reviewer-approved mappings, added to the learning.
         code_links: {"table.column": code_name} for coded columns; codes: {code_name: {value: description}}.
         logical: {"table.column": logical name} from the data dictionary, where it gives one.
-        table_names: {table: logical name}. Both are kept as they are at training: a change needs retraining."""
+        table_names: {table: logical name}. Both are kept as they are at training: a change needs retraining.
+        documents: {"table.column": {"long", "comments"}}, what the target dictionary says beyond the name (see document)."""
         cols = [(f"{t}.{c}", df[c]) for t, df in tables.items() for c in df.columns]
         self.targets = [k for k, _ in cols]
         self.profiles = {k: planner.profile(s) for k, s in cols}  # how each target writes its values: for reformat rules
@@ -129,6 +132,8 @@ class ArticleMapper:
         self.codes = {n: dict((codes or {})[n]) for n in set(self.code_of.values())}
         self.logical = {k: n for k, n in (logical or {}).items() if k in self.datatypes and n}
         self.table_name = (table_names or {}).get(next(iter(tables)), "") if len(tables) == 1 else ""
+        self.documents = {k: d for k in self.targets if (d := document(self.logical.get(k, ""), (documents or {}).get(k, {}),
+                                                                        self.codes.get(self.code_of.get(k), {}), self.datatypes[k], self.profiles[k]))}
         values, labels = [], []
         for key, s in cols:
             v = _clean(s)
@@ -177,7 +182,12 @@ class ArticleMapper:
         known, field, table = names.CONTEXT.get(), None, None
         if known:
             mine = getattr(self, "logical", {})
-            field = names.alike([known["columns"].get(c, "") for c in src.columns], [mine.get(t, "") for t in classes])
+            said = [known["columns"].get(c, "") for c in src.columns]
+            field = names.alike(said, [mine.get(t, "") for t in classes])
+            docs = getattr(self, "documents", {})
+            if field is not None and docs:  # the better of the two names alike and the source's name against the target's document
+                read = names.alike(said, [docs.get(t, "") for t in classes])
+                field = field if read is None else np.fmax(field, read)
             table = known["tables"].get(classes[0].split(".", 1)[0])
         mine = getattr(self, "meanings", {}) if names.MEANING else {}
         said = [names.meaning(_clean(src[c])) for c in src.columns] if mine else []
@@ -219,9 +229,34 @@ class ArticleMapper:
         return self
 
 
-def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None, spec=None):
+def document(name, said, codes, datatype, profile):
+    """A target column in words, for comparing by meaning with a source column's name: its logical name, what the
+    dictionary says of it (long description, comments), the labels of its code list, and its type ("PLC: Place. Name
+    of the town or city. Text of up to 35 characters."). "" when the dictionary gives nothing beyond the type."""
+    parts = [name, said.get("long", ""), said.get("comments", "")]
+    if codes:
+        parts.append("Values: " + ", ".join(list(dict.fromkeys(v for v in codes.values() if v))[:DOCUMENT_LABELS]))
+    if not any(parts):
+        return ""
+    kind = re.match(r"\s*([A-Za-z_]*)", datatype or "").group(1)
+    size = (re.search(r"\(\s*(\d+)", datatype or "") or [None, ""])[1]
+    if profile.get("date", 0) >= 0.9 or kind.upper() in ("DATE", "TIMESTAMP"):
+        parts.append("A date.")
+    elif kind.upper() in ("NUMBER", "NUMERIC", "DECIMAL", "INTEGER", "INT", "BIGINT", "SMALLINT"):
+        parts.append("A number.")
+    elif kind:
+        parts.append(f"Text of up to {size} characters." if size else "Text.")
+    return " ".join(" ".join(p.split()).rstrip(".") + "." for p in parts if p and p.strip())
+
+
+DOCUMENT_LABELS = 12  # labels of a code list given in a column's document
+
+
+def fit_tables(tables, datatypes, approved=(), code_links=None, codes=None, mandatory=(), keys=(), logical=None, table_names=None, families=None, spec=None,
+               documents=None):
     """{table: ArticleMapper trained on that table alone}."""
-    out = {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical, table_names, families, spec) for t, df in tables.items()}
+    out = {t: ArticleMapper().fit({t: df}, datatypes, approved, code_links, codes, mandatory, keys, logical, table_names, families, spec, documents)
+           for t, df in tables.items()}
     for t, several in repeats(tables).items():
         out[t].repeats = several
     return out

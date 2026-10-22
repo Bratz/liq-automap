@@ -263,7 +263,7 @@ def dictionary_rows(d, roles):
     out = pd.DataFrame({"column": get("column"), "name": get("name"), "key": yes(get("key")), "mandatory": yes(get("mandatory")),
                         "datatype": inline[0].fillna(datatype).str.strip(), "length": length, "refers": get("refers")})
     if "code" in roles:  # a target's dictionary: the code list a column takes its values from, and no links
-        out = out.drop(columns="refers").assign(code=get("code"), long=get("long"), allowed=get("allowed"),
+        out = out.drop(columns="refers").assign(code=get("code"), long=get("long"), comments=get("comments"), allowed=get("allowed"),
                                                 status=[mapping_status(v) for v in last(get("status"))], default=[default_of(v) for v in get("comments")],
                                                 hint=[hint_of(c, s) for c, s in zip(get("comments"), last(get("status")))])
     return out[out["column"] != ""].to_dict("records")
@@ -437,6 +437,18 @@ def _flagged(target_dir, flag):
 def load_mandatory(target_dir):
     """The target columns that must be filled: the optional `mandatory` column of datatypes.csv."""
     return _flagged(target_dir, "mandatory")
+
+
+def load_documents(target_dir):
+    """{"table.column": {"long": the long description, "comments": the specification's comments}} from the optional
+    `long` and `comments` columns of datatypes.csv: what a target dictionary says of a column beyond its name."""
+    d = pd.read_csv(Path(target_dir) / DATATYPES_FILE, dtype=str, keep_default_na=False)
+    out = {}
+    for _, r in d.iterrows():
+        said = {k: " ".join(str(r.get(k, "")).split()) for k in ("long", "comments")}
+        if any(said.values()):
+            out[f"{r['table'].strip()}.{r['column'].strip()}"] = said
+    return out
 
 
 def load_names(target_dir):

@@ -21,7 +21,10 @@ import re
 import urllib.request
 from pathlib import Path
 
+import numpy as np
+
 import automap
+import names
 import planner
 import rules
 import structure
@@ -75,9 +78,33 @@ def _values(rows, column):
     return [v for v in rows[column].dropna().astype(str) if v.strip()]
 
 
-def _ask(targets, columns, line):
+def _ask(targets, columns, line, found=""):
     return ("Target table columns:\n" + targets + "\nSource columns and sample values:\n"
-            + "\n".join(f"- {c}: {json.dumps(v)}" for c, v in columns.items()) + f"\nInstruction: {line}")
+            + "\n".join(f"- {c}: {json.dumps(v)}" for c, v in columns.items())
+            + (f"\nWhat the specification says of the target columns this may be about:\n{found}" if found else "") + f"\nInstruction: {line}")
+
+
+WARM = "(none yet)"  # the line sent when a table is opened, so the model server reads the fixed part before anyone types
+RETRIEVED = 8        # target columns whose documents go with an instruction
+
+
+def relevant(mapper, line, k=RETRIEVED):
+    """The documents (article_model.document) of the k target columns an instruction is most likely about, one line
+    each: those it names first (OLD_BP_NUM, or "old bp reference"), then the most alike by meaning (the embedding
+    server), else by words. They go at the end of the prompt, after what stays the same for every instruction of a
+    table, so the model server still reads that part once."""
+    docs = getattr(mapper, "documents", {})
+    if not docs or not line.strip() or line == WARM:
+        return ""
+    keys = list(docs)
+    said = f" {automap._name(line)} "
+    named = [t for t in keys if f" {automap._name(t.split('.', 1)[1])} " in said
+             or (getattr(mapper, "logical", {}).get(t) and f" {automap._name(mapper.logical[t])} " in said)]
+    alike = names.alike([line], [docs[t] for t in keys])
+    order = (np.argsort(-alike[0]) if alike is not None
+             else np.argsort([-automap.word_similarity(automap._name(line), automap._name(docs[t])) for t in keys], kind="stable"))
+    chosen = list(dict.fromkeys([*named, *(keys[i] for i in order)]))[:k]
+    return "\n".join(f"- {t.split('.', 1)[1]}: {docs[t]}" for t in chosen)
 
 
 def check_example(mapper, instruction, answer):
@@ -108,7 +135,7 @@ def messages(mapper, table, rows, spec, line, examples=()):
     columns = {c: _values(rows, c)[:SAMPLES] for c in rows.columns}
     shown = "".join(f"\nInstruction: {i}\nAnswer: {json.dumps(a)}" for i, a in list(examples)[:MAX_EXAMPLES])
     system = f"{DOMAIN}\n{SYSTEM}".strip() + ("\nExamples for this table:" + shown if shown else "")
-    return [{"role": "system", "content": system}, {"role": "user", "content": _ask(targets, columns, line)}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": _ask(targets, columns, line, relevant(mapper, line))}]
 
 
 def schema(targets, columns):

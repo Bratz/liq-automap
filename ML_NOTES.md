@@ -1750,3 +1750,56 @@ names, and showed three faults of the structure step and one of the dates:
   that tie (CIF-NO, LAND-NO, ID1-NO are all digit strings), and short legacy names give header-only
   pairs that are wrong (TTL to VALID_TILL). The bench does not go through the structure step: no figures
   move.
+
+## 16. Plan: what the system knows, and finding it again (2026-10-22)
+
+The review of the same day: no retrieval anywhere. Embeddings compare two short texts (a source's and a
+target's logical name, what values say); the rule builder is handed a whole specification cut at 12,000
+characters, and nothing at all for the tables uploaded from the IDS workbooks; a target's long
+description is read and used nowhere; an approved mapping is found again only under the same header.
+Four phases, in this order, each one measured and left out on a mixed result (the user's rule).
+
+| Phase | What | Measured by | Done when |
+|---|---|---|---|
+| 0 | Source column names (commit `a135a03`): names from a dictionary or the reviewer compared like a header; names proposed by the glossary, then the model | `bench.py --names` on the VM; CUSTMAST against the BP tables | the model's names measured; kept or left out |
+| A | **Target column documents**: one text per target column (logical name, long description, comments, valid values), embedded at training; a source column's name compared with it | the bench on the VM (the embedding server is there only); CUSTMAST against BP_ADDRESS, which has no data | bench not worse; BP_ADDRESS better |
+| B | **Rule-builder retrieval**: an uploaded table gets its specification from its workbook; for an instruction, the columns it is about are retrieved from the documents of A and given in place of the whole text | `bench.py --instructions` (58) on the VM, before and after; new instructions on the BP tables | not worse on the 58; the BP tables get a specification |
+| C | **Source memory**: every approved source column kept with its name, a summary of its values and its target, and found again by likeness for a new file's column: a signal, and examples for the name proposer | a bench set: approvals from one disguise, a new file in another | better on the new file, no worse without memory |
+| D | **Copybook reader**: a COBOL copybook (levels, PIC, OCCURS, REDEFINES, FILLER, 88-level values, comments) read as a source dictionary | a copybook for CUSTMAST: names, types, repeating sets and code values against the file | CUSTMAST maps at least as well as with proposed names |
+
+Each phase starts with the user's answers to its design questions (asked before building), ends with
+tests, the bench, an entry here and a question before it is pushed.
+
+### Phase A: target column documents (built; neutral on CUSTMAST)
+- A target column's document: its logical name, long description, comments, up to 12 labels of its code
+  list, and its type in words (`article_model.document`). Comments are now kept with an uploaded table's
+  dictionary; `automap.load_documents` reads `long` and `comments` from datatypes.csv. The field term is the
+  better of name against name and name against document (the user's choice: best of both), weight 0.2.
+- New bench set, `python bench.py --bancs`: CUSTMAST.csv against the four BaNCS tables of `bench/bancs`
+  (made from the IDS workbooks and CSVs in `bench/bancs/raw` by `bench/bancs/make.py`, the way the site
+  reads an upload; BP_ADDRESS names only), planned as the site plans it (columns offered per table, the
+  repeating groups), against `bench/custmast.json` (a draft truth the user is to check; 36 columns with a
+  target). Embedding server local (bge-small Q8_0, llama.cpp b11819):
+
+| | right | placed |
+|---|---|---|
+| no names, no documents | 17 | 30 |
+| no names, documents | 17 | 30 |
+| names a reviewer would accept, no documents | 18 | 31 |
+| names, documents | 18 | 31 |
+
+- Field weight tried at 0.35 and 0.5: names 20 right (from 18), documents still nothing. The documents rank
+  the right target first where names do not for BR-CD (MU_ID, "base branch code"), BIRTH-INC-DT
+  (DT_OF_ORGN, "date of birth or incorporation"), PREF-LANG and LST-MNT-DT, but at these weights never move a
+  placement. CIF-NO ("Customer Number") is like nothing in "Old BP Reference" to bge-small.
+- The other bench sets have no documents (the demo tables and the repository's BP_DOCUMNT have no long
+  descriptions): unchanged by construction.
+
+### Phase B: rule-builder retrieval (built; to be measured on the VM)
+- For each instruction, the documents of the 8 target columns it is most likely about (those it names first,
+  then by embedding, else by words; `describe.relevant`) go at the end of the prompt. Everything before them
+  is the same for every instruction of a table, so the model server still reads that part once. An uploaded
+  table, which had no specification text at all, now has its columns' documents.
+- Checked by hand on BP_ADDRESS: "Old BP reference is the CIF number" -> OLD_BP_NUM first; "Place is the city
+  of the address" -> PLC, CITY; "Area code comes from the PIN" -> AREA_CODE. Not measured: the 7B model runs on
+  the VM only; `bench.py --instructions` is to run there after the push, before and after.

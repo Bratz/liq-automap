@@ -467,3 +467,34 @@ def test_which_tables_hold_several_rows_per_parent_is_learned_from_the_target_da
     mappers = article_model.fit_tables(tables, {f"{t}.{c}": "VARCHAR(20)" for t, df in tables.items() for c in df.columns})
     groups = {e["table"]: e["group"] for e in structure.suggest(mappers, src)}
     assert groups["basic"] is None and groups["address"] == {"members": [["ADR1_CITY", "ADR1_LINE"], ["ADR2_CITY", "ADR2_LINE"]]}
+
+
+def test_a_target_columns_document_says_what_its_dictionary_says():
+    import article_model, automap, tempfile, pathlib
+    doc = article_model.document
+    assert doc("Place", {"long": "Name of the town or city\nDistrict"}, {}, "VARCHAR2(35)", {}) == "Place. Name of the town or city District. Text of up to 35 characters."
+    assert doc("Address Purpose", {"comments": "Mandatory."}, {"1": "Official", "2": "Permanent"}, "NUMBER(5)", {}) == \
+        "Address Purpose. Mandatory. Values: Official, Permanent. A number."
+    assert doc("Valid From", {}, {}, "TIMESTAMP(6)", {}) == "Valid From. A date." and doc("", {}, {}, "DATE", {"date": 1.0}) == ""   # nothing but a type: no document
+    d = pathlib.Path(tempfile.mkdtemp())
+    (d / automap.DATATYPES_FILE).write_text("table,column,datatype,name,long,comments\nT,PLC,VARCHAR2(35),Place,Name of the town,\nT,X,DATE,,,\n", encoding="utf-8")
+    assert automap.load_documents(d) == {"T.PLC": {"long": "Name of the town", "comments": ""}}
+    m = article_model.fit_tables({"T": pd.DataFrame({"PLC": ["Pune", "Satara"], "X": ["2024-01-01", "2024-02-01"]})},
+                                 {"T.PLC": "VARCHAR2(35)", "T.X": "DATE"}, logical={"T.PLC": "Place"}, documents=automap.load_documents(d))["T"]
+    assert m.documents == {"T.PLC": "Place. Name of the town. Text of up to 35 characters."}
+
+
+def test_the_rule_builder_is_given_the_documents_an_instruction_is_about_after_what_stays_the_same():
+    import article_model, describe
+    m = article_model.fit_tables({"T": pd.DataFrame({"PLC": ["Pune", "Satara"], "AREA_CODE": ["411001", "415001"], "OLD_BP_NUM": ["1", "2"]})},
+                                 {"T.PLC": "VARCHAR2(35)", "T.AREA_CODE": "VARCHAR2(35)", "T.OLD_BP_NUM": "VARCHAR2(60)"},
+                                 logical={"T.PLC": "Place", "T.AREA_CODE": "Area/Zip Code", "T.OLD_BP_NUM": "Old BP Reference"},
+                                 documents={"T.PLC": {"long": "Name of the town or city"}, "T.AREA_CODE": {"long": "Postal District or Zone Number"}})["T"]
+    rows = pd.DataFrame({"CITY": ["PUNE"], "PIN": ["411001"]})
+    ask = lambda line: describe.messages(m, "T", rows, "", line)[1]["content"]
+    one, two = ask("Old BP reference is the customer number"), ask("Area zip code is the postal code")
+    fixed = one.split("\nWhat the specification says")[0]
+    assert two.startswith(fixed) and fixed == ask(describe.WARM).split("\nInstruction:")[0]          # the same prefix for every line
+    assert describe.relevant(m, "Old BP reference is the customer number", 1) == "- OLD_BP_NUM: Old BP Reference. Text of up to 60 characters."  # named first
+    assert describe.relevant(m, "zip code", 1).startswith("- AREA_CODE:")                                                                # by words, no embedding server here
+    assert describe.relevant(m, describe.WARM) == "" and "What the specification says" not in ask(describe.WARM)

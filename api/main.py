@@ -89,22 +89,22 @@ def _train():
     def folder(d):
         tables = automap.load_tables(d)
         return [tables, automap.load_datatypes(d, tables), *automap.load_codes(d), automap.load_mandatory(d), automap.load_keys(d),
-                automap.load_names(d), automap.load_spec(d)] if tables else None
+                automap.load_names(d), automap.load_spec(d), automap.load_documents(d)] if tables else None
     demo = [automap.synthetic(), automap.SYNTHETIC_DATATYPES, automap.SYNTHETIC_CODE_LINKS, automap.SYNTHETIC_CODES,
-            automap.SYNTHETIC_MANDATORY, automap.SYNTHETIC_KEYS, {}, {}]
+            automap.SYNTHETIC_MANDATORY, automap.SYNTHETIC_KEYS, {}, {}, {}]
     if db.setting("demo_schema", "on") != "on":
-        demo = [{}, {}, {}, {}, [], [], {}, {}]
-    tables, datatypes, code_links, codes, mandatory, keys, names, spec = [type(part)(part) for part in folder(TARGET_DIR) or demo]  # copies: merged into below
+        demo = [{}, {}, {}, {}, [], [], {}, {}, {}]
+    tables, datatypes, code_links, codes, mandatory, keys, names, spec, documents = [type(part)(part) for part in folder(TARGET_DIR) or demo]  # copies: merged into below
     for extra in _extra_dirs():
         part = folder(extra)
         if not part:
             continue
         mine = lambda k: str(k).split(".", 1)[0] in part[0]  # a table defined again replaces it whole: nothing of the earlier one stays
-        for into in (datatypes, code_links, names, spec):
+        for into in (datatypes, code_links, names, spec, documents):
             for k in [k for k in into if mine(k)]:
                 del into[k]
         mandatory[:], keys[:] = [k for k in mandatory if not mine(k)], [k for k in keys if not mine(k)]
-        for into, add in zip((tables, datatypes, code_links, codes, mandatory, keys, names, spec), part):
+        for into, add in zip((tables, datatypes, code_links, codes, mandatory, keys, names, spec, documents), part):
             if into is codes:  # a code list kept by several tables (d_AddrTyp in ADDRESS and CONTACT): its values together
                 for name, values in add.items():
                     into[name] = {**into.get(name, {}), **values}
@@ -112,7 +112,7 @@ def _train():
                 into.update(add) if isinstance(into, dict) else into.extend(add)
     field_names, table_names = _target_names()
     article_model.VALUE_MODEL = db.setting("value_model", "linear")  # the admin's choice; without PyTorch the linear model is trained all the same
-    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, field_names, table_names, db.families(), spec)
+    mappers = article_model.fit_tables(tables, datatypes, db.approved_samples(), code_links, codes, mandatory, keys, field_names, table_names, db.families(), spec, documents)
     # which training this is: when, and a mark of the glossary and the names it was trained with
     told = json.dumps([sorted(automap._glossary.items()), sorted(field_names.items()), sorted(table_names.items())])
     run = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{hashlib.sha256(told.encode()).hexdigest()[:8]}"
@@ -655,7 +655,7 @@ def _describe(state, mapper, table, rows, spec, lines):
         try:
             examples = [(e["instruction"], e["answer"]) for e in db.examples(table)]
             if not lines:  # opened a table: have the model read the prompt now, before anyone types
-                describe.chat(describe.messages(mapper, table, rows, spec, "(none yet)", examples), max_tokens=1)
+                describe.chat(describe.messages(mapper, table, rows, spec, describe.WARM, examples), max_tokens=1)
             for line in lines:
                 state["lines"].append(describe.rule_for(mapper, table, rows, spec, line, examples))
         except Exception as e:  # never leave the page waiting on a job that died
@@ -1583,7 +1583,7 @@ def _target(table, name, said, frame, codes, spec=""):
     get = lambda c: said[c].str.strip() if c in said else pd.Series("", index=said.index)
     typed = [f"{t}({n})" if t and n else t or "VARCHAR(4000)" for t, n in zip(get("datatype").str.replace(UNDECIDED, "", regex=True), get("length"))]  # no declared type: text
     dictionary = pd.DataFrame({"table": table, "column": said["column"], "datatype": typed, "code_name": get("code"), "mandatory": get("mandatory"),
-                               "key": get("key"), "name": get("name"), "long": get("long"),  # long: kept, not used in any score yet
+                               "key": get("key"), "name": get("name"), "long": get("long"), "comments": get("comments"),  # both in the column's document
                                "status": get("status"), "default": get("default"), "hint": get("hint")})
     if not dictionary["key"].eq("Y").any() and "ROW_ID" in set(dictionary["column"]):  # no key marked: ROW_ID identifies a row, as in BaNCS
         dictionary.loc[dictionary["column"] == "ROW_ID", "key"] = "Y"

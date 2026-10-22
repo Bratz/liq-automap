@@ -1,0 +1,5 @@
+code_name,code_value,description
+d_AddrTyp,31,LocalMobile
+d_AddrTyp,32,LocalLandline
+d_AddrTyp,33,WorkLandline
+d_AddrTyp,34,HomeCountryMobile

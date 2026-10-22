@@ -1,0 +1,42 @@
+code_name,code_value,description
+d_AddrTyp,1,Official
+d_AddrTyp,2,Permanent
+d_AddrTyp,3,Internal
+d_AddrTyp,4,Temporary
+d_AddrTyp,5,Holdmail
+d_AddrTyp,6,Delivery
+d_AddrTyp,7,OtherPostal
+d_AddrTyp,8,SWIFT
+d_AddrTyp,9,Electronic
+d_AddrTyp,10,Misc
+d_AddrTyp,11,Private Id
+d_AddrTyp,12,Other Id
+d_AddrTyp,13,Organization Id
+d_AddrTyp,14,SEPA
+d_AddrTyp,15,Non SEPA
+d_AddrTyp,16,Legal
+d_AddrTyp,17,Others
+d_AddrTyp,18,Billing Address Type
+d_AddrTyp,19,Billing Alternate Address Type
+d_AddrTyp,20,Billing Email Address Type
+d_AddrTyp,21,Trade Finance Address Type
+d_AddrTyp,22,Field50
+d_AddrTyp,23,Duplicate Address Type
+d_AddrTyp,61,Telephone
+d_AddrTyp,62,Email
+d_AddrTyp,63,URL
+d_AddrTyp,64,Address E-Mail
+d_AddrTyp,65,Correspondence
+d_AddrTyp,66,Advisory service address - major customers
+d_AddrTyp,67,Marketing - major customers
+d_AddrTyp,68,Contact
+d_AddrTyp,69,BC market development address
+d_AddrTyp,70,Marketing address electronic
+d_AddrTyp,71,Sender? address German
+d_AddrTyp,72,Sender? address French
+d_AddrTyp,73,Sender? address Italian
+d_AddrTyp,74,Sender? address English
+d_AddrTyp,75,Adress Technical E User
+d_AddrTyp,10007,Others
+d_AddIndicator,1,National Address
+d_AddIndicator,2,PO BOX
