@@ -14,7 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     LIQ_MODEL_DIR=/app/model
 WORKDIR /app
 COPY --from=deps /install /usr/local
-COPY automap.py article_model.py charcnn.py codemap.py demo_schema.py db.py describe.py joins.py names.py planner.py rules.py sqlgen.py structure.py glossary.csv ./
+COPY automap.py article_model.py charcnn.py codemap.py copybook.py demo_schema.py db.py describe.py joins.py memory.py names.py planner.py rules.py sqlgen.py structure.py glossary.csv ./
 COPY targets ./targets
 COPY dictionaries ./dictionaries
 COPY api/main.py api/main.py
