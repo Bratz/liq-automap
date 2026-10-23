@@ -1996,3 +1996,17 @@ tests, the bench, an entry here and a question before it is pushed.
   (Identification Type / Number / Issue Date / Valid Till) rather than rule links out by code lists: 20 of 20.
 - `samples/vsam/CUSTMAST_metadata.xlsx`: CUSTMAST.csv's own dictionary, as an RDBMS would give it (the user's
   choice: field names as the CSV's headers, not the copybook's; CIF-NO the key; NOT NULL where every row is filled).
+
+### Why ID1-NO misses IDENTIFIER_VALUE (2026-10-23), left as it is
+- With the CSV dictionary, BP_IDENTFN took the ID set on the live site and placed ID1-TYP, ID1-ISS-DT, ID1-EXP-DT
+  right; ID1-NO scored 0.291 (boosted) for IDENTIFIER_VALUE, under the 0.3 a column is placed from.
+- The terms (live weights): value vote 0.05, header 0.50, field 0.57 (name and document: "passport number, PAN
+  number etc."), meaning 0.0 at weight 0.5. The meaning is 0 because PAN-style values (ABCPP1234K) pass as words
+  (three letters in a row) while IDENTIFIER_VALUE's sample is all digits (1110000001000004) and has no meaning, and
+  a target with no meaning scores 0 against a source with one. Without that 0: 0.334, 0.40 boosted.
+- Tried: a value with a digit and no space is no word (an identifier). CUSTMAST with the CSV dictionary 4 -> 5 right
+  in BP_IDENTFN (ID1-NO -> IDENTIFIER_VALUE); with a reviewer's names unchanged; without names 17 -> 16: ID1-NO then
+  took OLD_BP_NUM from CIF-NO at 0.63, its value vote leaning there (both targets' samples are digit strings).
+  Simulated sources and the real files: the same right and placed. Mixed, so left out (the user's rule).
+- The cause underneath: BP_IDENTFN's sample IDENTIFIER_VALUE is made-up digits, not passport or PAN numbers, so the
+  values cannot tell an identity number from a customer number. Realistic sample values would let them.
