@@ -32,6 +32,7 @@ import codemap
 import db
 import describe
 import copybook
+import documents
 import joins
 import memory
 import weights
@@ -1634,6 +1635,98 @@ def read_dictionary(file: UploadFile, roles: str = Form(""), sheet: str = Form("
 COPYBOOK = (".cpy", ".cbl", ".cob", ".copy")
 
 
+def _dictionary_files(file, roles):
+    """Source dictionaries read for the admin to confirm, as target tables are (_zip_tables): ({role: heading} as
+    proposed or as given, every heading met, one row per file). The upload is files or a zip of them, one per
+    source object, named after it (CUSTMAST.pdf, CUSTMAST_metadata.xlsx); CSV, Excel, PDF, Word or a copybook.
+    Nothing is kept: the page keeps each one ticked (PUT /dictionaries/{object})."""
+    _, members = _upload_files(file, (*documents.METADATA, ".csv", *COPYBOOK))
+    given, proposed, headings, out, mine = _said(roles) if roles.strip() else {}, {}, [], [], _source_names()
+    for path, size, read in members:
+        name = Path(path).name
+        obj = _table_of(name, META_SUFFIX)
+        row = {"file": name, "object": obj, "rows": [], "replaces": obj in mine, "problem": "", "prose": False}
+        out.append(row)
+        try:
+            if size > UPLOAD_MB * 2**20:
+                raise ValueError(f"larger than {UPLOAD_MB} MB")
+            if not obj:
+                raise ValueError("its name gives no source object")
+            if name.lower().endswith(COPYBOOK):
+                text = read().decode("utf-8", errors="replace")
+                rows, labels = copybook.dictionary(text)
+                row.update(copybook=text, labels=len(labels), redefines=[x for lay in copybook.layouts(text) for x in lay["redefines"]], rows=[{"column": r["column"], "name": r["name"], "key": "", "mandatory": "", "datatype": r["datatype"],
+                                                                     "length": r["length"], "refers": ""} for r in rows])
+                continue
+            if not name.lower().endswith((*documents.METADATA, ".csv")):
+                raise ValueError("not a CSV, an Excel workbook (.xlsx), a PDF, a Word document (.docx) or a copybook")
+            sheets = {s: automap.dictionary_table(t) for s, t in documents.tables(name, read()).items()}
+            try:
+                at, roles_at = _best_sheet(sheets, given, automap.ROLES)
+            except ValueError:
+                row["prose"] = _prose(name)
+                raise
+            headings += [h for h in sheets[at].columns if h not in headings]
+            proposed = proposed or roles_at
+            row["rows"] = automap.dictionary_rows(sheets[at], roles_at)
+        except ValueError as e:
+            row["problem"] = str(e)
+    return given or proposed, headings, out
+
+
+@app.post("/api/v1/dictionaries/files/read", dependencies=[Depends(require_admin)])
+def read_dictionary_files(file: list[UploadFile], roles: str = Form("")):
+    """Several source dictionaries read for the admin to confirm: which heading is which (once, for every file), and
+    per file its source object, its columns, and what does not fit. Nothing is kept."""
+    chosen, headings, files = _dictionary_files(file, roles)
+    return {"roles": {r: chosen.get(r, "") for r in automap.ROLES}, "headings": headings, "files": files}
+
+
+@app.post("/api/v1/documents/fields", dependencies=[Depends(require_admin)])
+def document_fields(file: list[UploadFile], name: str = Form(...)):
+    """The fields a PDF or Word document describes in prose, as the language model reads them, in the background
+    ("job": ask /documents/fields/{job}): {"rows": [{column, name, datatype, length}], "done", "message"}. file: the
+    upload as it was read (files, or a zip of them); name: the document of it to read. Only names the document has
+    word for word are kept; the admin checks every row before anything is kept."""
+    if not _prose(name):
+        raise HTTPException(422, "the model reads PDF and Word documents only" if describe.LLM_URL else "the language model is not set up on this server")
+    _, members = _upload_files(file, (*documents.METADATA, ".csv", *COPYBOOK))
+    found = next((read for path, size, read in members if Path(path).name == name), None)
+    if found is None:
+        raise HTTPException(404, f"{name} is not in the upload")
+    try:
+        text = documents.text(name, found())
+    except Exception:
+        raise HTTPException(400, f"could not read {name}")
+    if not text.strip():
+        raise HTTPException(422, "the document has no text to read (a scanned one would need OCR first)")
+    if sum(not s["done"] for s in _describing.values()) >= MAX_WAITING:
+        raise HTTPException(429, "the model is busy with other requests: try again in a minute")
+    job, state = os.urandom(8).hex(), {"rows": [], "done": False, "message": ""}
+    _describing[job] = state
+    threading.Thread(target=_read_fields, args=(state, text), daemon=True).start()
+    return {"job": job}
+
+
+def _read_fields(state, text):
+    with _one_at_a_time:
+        try:
+            state["rows"] = describe.fields(text)
+            if not state["rows"]:
+                state["message"] = "the model found no fields in the document"
+        except Exception as e:  # never leave the page waiting on a job that died
+            state["message"] = f"the model did not answer ({e})"
+        finally:
+            state["done"] = True
+
+
+@app.get("/api/v1/documents/fields/{job_id}", dependencies=[Depends(require_admin)])
+def document_fields_job(job_id: str):
+    if job_id not in _describing or "rows" not in _describing[job_id]:
+        raise HTTPException(404, "no such request (the server may have restarted): ask again")
+    return _describing[job_id]
+
+
 @app.get("/api/v1/copybooks")
 def copybooks():
     """The source objects that have a copybook, whose fixed-width files can be read, and the code pages there are."""
@@ -1642,21 +1735,19 @@ def copybooks():
 
 
 def _sheet(file, sheet):
-    """(an uploaded CSV, or one sheet of an uploaded workbook, read without headings; the workbook's sheets)."""
+    """(one table of an uploaded CSV, workbook, PDF or Word document, read without headings; the file's sheets or
+    tables, none for a CSV)."""
     raw = file.file.read(MAX_UPLOAD + 1)
     if len(raw) > MAX_UPLOAD:
         raise HTTPException(413, f"file larger than {MAX_UPLOAD // 2**20} MB")
-    sheets = []
     try:
-        if raw[:2] == b"PK":  # a workbook
-            book = pd.ExcelFile(io.BytesIO(raw))
-            sheets = [str(s) for s in book.sheet_names]
-            table = book.parse(sheet if sheet in sheets else sheets[0], header=None, dtype=str, **automap.TEXT_ONLY)
-        else:
-            table = pd.read_csv(io.BytesIO(raw), header=None, dtype=str, sep=None, engine="python")
-    except Exception:
-        raise HTTPException(400, "could not read the file: it must be a CSV or an Excel workbook (.xlsx)")
-    return table, sheets
+        found = documents.tables(file.filename, raw)
+    except ValueError as e:
+        raise HTTPException(400, f"{file.filename or 'the file'}: {e} (a CSV, an Excel workbook (.xlsx), a PDF or a Word document (.docx) is read)")
+    if not found:
+        raise HTTPException(422, "the file has no table")
+    sheets = [] if documents.kind(file.filename, raw) == ".csv" else list(found)
+    return found[sheet if sheet in found else next(iter(found))], sheets
 
 
 def _read_dictionary(file, roles, sheet, known):
@@ -1771,16 +1862,34 @@ _zip_sheets = {}  # ponytail: the sheets of the last few zips read, by what the 
 
 
 def _workbook(name, read, mark):
-    """{sheet: its table under its headings} of one workbook of an upload; ValueError if it cannot be read."""
+    """{sheet or table: its table under its headings} of one workbook, PDF or Word document of an upload; ValueError
+    if it cannot be read."""
     sheets = _zip_sheets.setdefault(mark, {})
     if name not in sheets:
         try:
-            sheets[name] = {s: automap.dictionary_table(t) for s, t in pd.read_excel(io.BytesIO(read()), sheet_name=None, header=None, dtype=str, **automap.TEXT_ONLY).items()}
-        except Exception:
-            sheets[name] = None
-    if sheets[name] is None:
-        raise ValueError("could not be read as an Excel workbook")
+            sheets[name] = {s: automap.dictionary_table(t) for s, t in documents.tables(name, read()).items()}
+        except ValueError as e:
+            sheets[name] = str(e)
+    if isinstance(sheets[name], str):
+        raise ValueError(sheets[name])
     return sheets[name]
+
+
+def _best_sheet(sheets, given, known):
+    """(the sheet or table that is the dictionary: where most roles find a heading, {role: heading} there), as
+    proposed, or as given where the heading is there; ValueError if none names each column once."""
+    found = {s: {**automap.dictionary_roles(d, known), **{r: h for r, h in given.items() if r in known and (h in d.columns or h == "")}}
+             for s, d in sheets.items() if not d.empty}
+    found = {s: r for s, r in found.items() if r["column"] and (not given.get("column") or r["column"] == given["column"])}
+    if not found:
+        raise ValueError("no sheet or table is a dictionary" + (f": none has the heading {given['column']}" if given.get("column") else ": none has a heading that names each column once"))
+    at = max(found, key=lambda s: sum(bool(h) for h in found[s].values()))
+    return at, found[at]
+
+
+def _prose(name):
+    """Whether the model may read a file's fields from its words: a PDF or Word document, with the model there."""
+    return bool(describe.LLM_URL) and name.lower().endswith(documents.DOCUMENTS)
 
 
 NO_DATA = "No data yet: added with its columns, types, names and code lists; suggestions for it rest on names until its data is added."
@@ -1798,10 +1907,12 @@ def _table_of(name, suffix):
     return re.sub(r"\W+", "_", suffix.sub("", stem)).strip("_")
 
 
-def _upload_files(uploads, kind):
+def _upload_files(uploads, kinds):
     """(the uploads' bytes together, [(name, size, read)]): each file itself, or the files of a zip of them. Several
-    files may be chosen at once. kind: ".xlsx" or ".csv", what the upload is for, said in a refusal."""
-    refuse = HTTPException(400, f"could not read the file: it must be {'an Excel workbook (.xlsx)' if kind == '.xlsx' else 'a CSV'}, or a zip of them")
+    files may be chosen at once. kinds: the suffixes the upload is for (".csv", documents.METADATA, ...), said in a
+    refusal; a file that is no zip passes when it is a CSV upload or has one of them."""
+    said = list(dict.fromkeys(documents.WORDS.get(k, "a COBOL copybook") for k in kinds))
+    refuse = HTTPException(400, f"could not read the file: it must be {', '.join(said[:-1]) + ' or ' if len(said) > 1 else ''}{said[-1]}, or a zip of them")
     raws, members = [], []
     for upload in uploads:
         raw = upload.file.read(UPLOAD_MB * 2**20 + 1)
@@ -1810,7 +1921,7 @@ def _upload_files(uploads, kind):
             raise HTTPException(413, f"the upload is too large: at most {UPLOAD_MB} MB and {MAX_ZIP_FILES} files")
         alone = [(Path(upload.filename or "").name, len(raw), lambda raw=raw: raw)]
         if raw[:2] != b"PK":  # no zip, and so no workbook either
-            if kind != ".csv":
+            if ".csv" not in kinds and not alone[0][0].lower().endswith(kinds):
                 raise refuse
             members += alone
             continue
@@ -1852,7 +1963,7 @@ def _zip_tables(file, roles):
     (_data_tables); a sheet holding it under the dictionary's column names is taken too. A table with no data
     is added on its names ("note" says so), or keeps the data it has. roles: the admin's, applied to every
     file. A file that does not fit says why in "problem" and has no "keep"."""
-    raw, members = _upload_files(file, ".xlsx")
+    raw, members = _upload_files(file, documents.METADATA)
     given, proposed, headings, out, existing = _said(roles) if roles.strip() else {}, {}, [], [], db.targets()
     mark = hashlib.sha256(raw).hexdigest()
     for old in [m for m in _zip_sheets if m != mark][:-2]:
@@ -1865,8 +1976,8 @@ def _zip_tables(file, roles):
         try:
             if name.lower().endswith(".csv"):
                 raise ValueError("a CSV: data files are added under Add data, once the table's metadata is here")
-            if not name.lower().endswith(".xlsx"):
-                raise ValueError("not an Excel workbook (.xlsx)")
+            if not name.lower().endswith(documents.METADATA):
+                raise ValueError("not an Excel workbook (.xlsx), a PDF or a Word document (.docx)")
             if size > UPLOAD_MB * 2**20:
                 raise ValueError(f"larger than {UPLOAD_MB} MB")
             if not table:
@@ -1874,15 +1985,14 @@ def _zip_tables(file, roles):
             if _origin(table) != "uploaded" and table in get_mappers():
                 row["replaces"] = _origin(table)  # "repository" or "demo": the page asks before replacing it
             sheets = {s: _target_half(d) for s, d in _workbook(path, read, mark).items()}
-            found = {s: {**automap.dictionary_roles(d, automap.TARGET_ROLES), **{r: h for r, h in given.items() if r in automap.TARGET_ROLES and (h in d.columns or h == "")}}
-                     for s, d in sheets.items() if not d.empty}
-            found = {s: r for s, r in found.items() if r["column"] and (not given.get("column") or r["column"] == given["column"])}
-            if not found:
-                raise ValueError("no sheet is a dictionary" + (f": none has the heading {given['column']}" if given.get("column") else ": none has a heading that names each column once"))
-            at = max(found, key=lambda s: sum(bool(h) for h in found[s].values()))
+            try:
+                at, roles_at = _best_sheet(sheets, given, automap.TARGET_ROLES)
+            except ValueError:
+                row["prose"] = _prose(name)  # its fields may be in sentences: the page offers the model's reading
+                raise
             headings += [h for h in sheets[at].columns if h not in headings]
-            proposed = proposed or found[at]
-            said = pd.DataFrame(automap.dictionary_rows(sheets[at], found[at]), dtype=str).fillna("")
+            proposed = proposed or roles_at
+            said = pd.DataFrame(automap.dictionary_rows(sheets[at], roles_at), dtype=str).fillna("")
             row["columns"] = len(said)
             row["detail"] = {"columns": said[["column", "name", "datatype", "length", "code"]].to_dict("records"), "codes": {}}
             # a sheet holding the data, if there is one: most of the dictionary's columns among its headings. A change
@@ -1924,7 +2034,7 @@ def _data_tables(file, pairs=None):
     columns and the table it is guessed to be for, by name (ACCOUNT_MASTER.csv, ACCOUNT_MASTER_data.csv;
     "" when none fits). pairs: {file: table} as the admin confirmed them; a file is then checked against its
     table's metadata (exactly the same columns) and "keep" is what is stored. Of the rows SAMPLE_ROWS are kept."""
-    _, members = _upload_files(file, ".csv")
+    _, members = _upload_files(file, (".csv",))
     existing, out = db.targets(), []
     for path, size, read in members:
         name = Path(path).name
@@ -2057,6 +2167,31 @@ def set_demo(on: bool = Body(..., embed=True)):
     if not on and not (automap.load_tables(TARGET_DIR) if Path(TARGET_DIR).is_dir() else {}) and not _extra_dirs():
         raise HTTPException(422, "there is no other target table: upload one before switching the demo tables off")
     db.set_setting("demo_schema", "on" if on else "off")
+    return _targets()
+
+
+class TargetRows(BaseModel):
+    name: str = ""
+    rows: list[dict[str, str]]  # one per column: column, and as far as known name, datatype, length, key, mandatory
+
+
+@app.put("/api/v1/targets/{table}", dependencies=[Depends(require_admin)])
+def keep_target(table: str, req: TargetRows):
+    """Keep a target table from its columns given as rows (as the model read them from a document, and an admin
+    checked): added with no data, or keeping the data it has when its columns are the same. Its data comes under
+    Add data; it is offered once the model is retrained."""
+    if not re.fullmatch(r"[A-Za-z0-9_]+", table):
+        raise HTTPException(422, "a table's name must be letters, digits and underscores")
+    said = pd.DataFrame(req.rows, dtype=str).fillna("") if req.rows else pd.DataFrame(columns=["column"])
+    said = said.apply(lambda s: s.str.strip()) if len(said) else said
+    kept = db.targets().get(table)
+    data = pd.read_csv(io.StringIO(kept["data"]), dtype=str).fillna("") if kept else None
+    if data is None or list(data.columns) != list(said.get("column", [])):
+        data = pd.DataFrame(columns=list(said.get("column", [])))
+    try:
+        db.set_target(table, _target(table, req.name, said, data, None))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
     return _targets()
 
 

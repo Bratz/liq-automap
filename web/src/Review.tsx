@@ -2,13 +2,13 @@ import { Download, Loader2, LogOut, RefreshCw, Trash2, Upload } from "lucide-rea
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getFamilies, getWaiting, getValueModel, setValueModel, getRuleExamples, getTargets, proposeFamilies, getProposed, setFamilies, keepDictionary,
-  readDictionary, readTargetZip, uploadTargetZip, readTargetData, uploadTargetData, setDemoTables, setRepeats, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
+  readDictionaryFiles, readFields, keepTarget, readTargetZip, uploadTargetZip, readTargetData, uploadTargetData, setDemoTables, setRepeats, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, getTables, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
   applyWeights, exportWeights, getWeights, proposeWeights,
 } from "./api";
-import type { DataRead, Figures, Progress, ServiceStatus, ValueModels, Weights, ZipRead } from "./api";
+import type { DataRead, DictionaryFilesRead, FieldRow, Figures, Progress, ServiceStatus, ValueModels, Weights, ZipRead } from "./api";
 import { BANDS } from "./planState";
-import type { Changes, Dictionary, Families, Family, DictionaryRead, DictionaryRow, DraftInfo, GlossaryEntry, Targets, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
+import type { Changes, Dictionary, Families, Family, DictionaryRow, DraftInfo, GlossaryEntry, Targets, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { LABEL as RULE_LABEL, describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, cn, Help, Segmented, type Tone } from "./ui";
 
@@ -39,6 +39,68 @@ const LABEL: Record<Filter, string> = {
   pending: "Pending", auto_approved: "Auto-approved", approved: "Approved", rejected: "Rejected", all: "All",
 };
 const STATUS_TONE: Record<MappingStatus, Tone> = { pending: "warning", auto_approved: "info", approved: "success", rejected: "error" };
+
+const chosenNames = (files: File[]) => (files.length === 1 ? files[0].name : `${files.length} files`);
+
+// The fields a PDF or Word document describes in sentences, as the language model reads them: the admin checks
+// every row (unticks one that is no field, corrects a name) before they are kept.
+function ModelFields({ busy, what, onRead, onKeep }: { busy: boolean; what: string; onRead: () => Promise<FieldRow[]>; onKeep: (rows: FieldRow[]) => Promise<boolean> }) {
+  const [rows, setRows] = useState<FieldRow[] | null>(null);
+  const [off, setOff] = useState<Set<number>>(new Set());
+  const [working, setWorking] = useState(false);
+  const [problem, setProblem] = useState("");
+  const read = async () => {
+    setWorking(true);
+    setProblem("");
+    try {
+      setRows(await onRead());
+      setOff(new Set());
+    } catch (e) {
+      setProblem(sentence((e as Error).message));
+    }
+    setWorking(false);
+  };
+  if (!rows) {
+    return (
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="xs" variant="outline" disabled={busy || working} onClick={() => void read()}>Read with the model</Button>
+          {working ? <span role="status" className="flex items-center gap-1.5 caption"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />The model is reading the document. This takes a few minutes.</span>
+            : <span className="caption">It may describe its fields in sentences: the model can list them, for you to check.</span>}
+        </div>
+        {problem && <Alert tone="error" role="alert">{problem}</Alert>}
+      </div>
+    );
+  }
+  const kept = rows.filter((_, i) => !off.has(i));
+  return (
+    <div className="space-y-2">
+      <p className="caption m-0">Read by the model: check every row. Only names the document has word for word are listed; untick a row that is no field.</p>
+      <div className="max-h-[18rem] overflow-auto">
+        <table className="data">
+          <thead><tr><th scope="col" className="w-8" /><th scope="col">Column</th><th scope="col">Logical name</th><th scope="col">Declared</th></tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={r.column}>
+                <td><input type="checkbox" aria-label={`Keep ${r.column}`} checked={!off.has(i)} onChange={() => setOff((now) => toggled(now, i))} /></td>
+                <td className="font-mono text-[0.8125rem]">{r.column}</td>
+                <td><input type="text" className="control-sm w-52" aria-label={`Logical name of ${r.column}`} value={r.name}
+                           onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} /></td>
+                <td className="caption">{r.datatype}{r.length ? `(${r.length})` : ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="xs" variant="accent" disabled={busy || kept.length === 0} onClick={async () => { if (await onKeep(kept)) setRows(null); }}>
+          Keep {what} with {kept.length} {kept.length === 1 ? "column" : "columns"}
+        </Button>
+        <Button size="xs" variant="ghost" onClick={() => setRows(null)}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
 
 const toggled = <K,>(set: Set<K>, key: K) => {
   const next = new Set(set);
@@ -371,8 +433,9 @@ const TARGET_ROLE_LABEL: [string, string][] = [
 ];
 const ZIP_ROLE_LABEL: [string, string][] = [...TARGET_ROLE_LABEL, ["long", "Long description"], ["allowed", "Values it may take"]];
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");
-function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData, onDelete, onDemo, onRepeats }: {
+function TargetTables({ found, busy, onReadZip, onAddZip, onReadFields, onKeepFields, onReadData, onAddData, onDelete, onDemo, onRepeats }: {
   onReadZip: (files: File[], roles?: Record<string, string>) => Promise<ZipRead>; onAddZip: (files: File[], roles: Record<string, string>, tables: string[]) => Promise<boolean>;
+  onReadFields: (files: File[], name: string) => Promise<FieldRow[]>; onKeepFields: (table: string, rows: FieldRow[]) => Promise<boolean>;
   onReadData: (files: File[]) => Promise<DataRead>; onAddData: (files: File[], pairs: Record<string, string>) => Promise<boolean>;
   found: Targets; busy: boolean;
   onDelete: (table: string) => void; onDemo: (on: boolean) => void; onRetrain: () => void;
@@ -380,7 +443,6 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
 }) {
   const [several, setSeveral] = useState(false);
   const [zip, setZip] = useState<File[] | null>(null);
-  const chosenNames = (files: File[]) => (files.length === 1 ? files[0].name : `${files.length} files`);
   const [zipRead, setZipRead] = useState<ZipRead | null>(null);
   const [working, setWorking] = useState(""); // what the zip is waited for, in words
   const [zipProblem, setZipProblem] = useState("");
@@ -469,13 +531,13 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
             className={cn("flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-4 text-center caption focus-within:ring-2 focus-within:ring-accent-500",
                           dragging ? "border-accent-500 bg-surface-card" : "border-edge")}>
             <Upload className="h-5 w-5" aria-hidden />
-            <span className="text-body-sm font-medium text-neutral-800 dark:text-neutral-100">{zip ? `${chosenNames(zip)} · choose or drop others` : "Drop the metadata here: Excel workbooks, or a zip of them, or choose one"}</span>
+            <span className="text-body-sm font-medium text-neutral-800 dark:text-neutral-100">{zip ? `${chosenNames(zip)} · choose or drop others` : "Drop the metadata here: Excel workbooks, PDF or Word documents, or a zip of them, or choose one"}</span>
             <span>
-              One workbook per table, named after it (ACCOUNT_MASTER.xlsx or ACCOUNT_MASTER_metadata.xlsx). The tables are added with their
+              One file per table, named after it (ACCOUNT_MASTER.xlsx, ACCOUNT_MASTER_metadata.pdf). The tables are added with their
               columns, types, names and code lists; their data comes next, under Add data. At most {found.zip.files} files and {found.zip.mb} MB.
               Nothing is kept until you add the tables.
             </span>
-            <input type="file" accept=".zip,.xlsx" className="sr-only" aria-label="Metadata: an Excel workbook, or a zip of them" disabled={busy || !!working}
+            <input type="file" accept=".zip,.xlsx,.pdf,.docx" className="sr-only" aria-label="Metadata: Excel workbooks, PDF or Word documents, or a zip of them" disabled={busy || !!working}
                    multiple onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length) void readZip(f); e.target.value = ""; }} />
           </label>
           {working && <p role="status" className="flex items-center gap-2 text-body-sm"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{working}</p>}
@@ -515,7 +577,7 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
                       <tr className={f.problem ? "attention" : undefined}>
                         <td>{!f.problem && <input type="checkbox" aria-label={`Add ${f.table}`} checked={!off.has(f.table)} onChange={() => setOff((now) => toggled(now, f.table))} />}</td>
                         <td>
-                          {f.problem ? <Badge tone="error">Left out</Badge>
+                          {f.problem ? <Badge tone={f.prose ? "warning" : "error"}>{f.prose ? "No table of fields" : "Left out"}</Badge>
                             : typeof f.replaces === "string" ? (off.has(f.table) ? <Badge tone="neutral">A {f.replaces === "demo" ? "demo" : "built-in"} table: tick to replace it</Badge>
                               : <Badge tone="error">Replaces the {f.replaces === "demo" ? "demo" : "built-in"} table {f.table}</Badge>)
                             : off.has(f.table) ? <Badge tone="neutral">Not added</Badge>
@@ -539,6 +601,11 @@ function TargetTables({ found, busy, onReadZip, onAddZip, onReadData, onAddData,
                       </tr>
                       {(f.problem || f.note) && (
                         <tr className={f.problem ? "attention" : undefined}><td /><td colSpan={3} className={f.problem ? "!pt-0 text-body-sm" : "!pt-0 caption"}>{f.problem ? sentence(f.problem) : f.note}</td></tr>
+                      )}
+                      {f.prose && (
+                        <tr><td /><td colSpan={3} className="!pt-0">
+                          <ModelFields busy={busy} what={f.table} onRead={() => onReadFields(zip, f.file)} onKeep={(rows) => onKeepFields(f.table, rows)} />
+                        </td></tr>
                       )}
                       {inside.has(f.file) && f.detail && (
                         <tr>
@@ -831,20 +898,48 @@ function Drafts({ found, busy, onDelete }: { found: DraftInfo[]; busy: boolean; 
 const ROLE_LABEL: [string, string][] = [
   ["column", "Technical name"], ["name", "Logical name"], ["key", "Key"], ["mandatory", "Mandatory"], ["datatype", "Datatype"], ["length", "Length"], ["refers", "Refers to"],
 ];
-type Draft = { object: string; name: string; rows: DictionaryRow[]; file?: File; read?: DictionaryRead };
+type Draft = { object: string; name: string; rows: DictionaryRow[] };
+type KeptDictionary = { object: string; name: string; rows: DictionaryRow[]; copybook: string };
+const asDictionary = (r: FieldRow): DictionaryRow => ({ ...r, key: "", mandatory: "", refers: "" });
 
-function Dictionaries({ found, busy, onRead, onKeep, onDelete }: {
+function Dictionaries({ found, busy, onReadFiles, onReadFields, onKeep, onKeepMany, onDelete }: {
   found: Dictionary[]; busy: boolean;
-  onRead: (file: File, roles?: Record<string, string>, sheet?: string) => Promise<DictionaryRead | null>;
-  onKeep: (object: string, name: string, rows: DictionaryRow[], copybook?: string) => Promise<boolean>; onDelete: (object: string) => void;
+  onReadFiles: (files: File[], roles?: Record<string, string>) => Promise<DictionaryFilesRead>;
+  onReadFields: (files: File[], name: string) => Promise<FieldRow[]>;
+  onKeep: (object: string, name: string, rows: DictionaryRow[]) => Promise<boolean>;
+  onKeepMany: (kept: KeptDictionary[]) => Promise<boolean>; onDelete: (object: string) => void;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const read = async (file: File, roles?: Record<string, string>, sheet?: string) => {
-    const got = await onRead(file, roles, sheet);
-    if (got) setDraft((d) => ({ object: d?.file === file ? d.object : file.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_]+/g, "_").toLowerCase(),
-                               name: d?.file === file ? d.name : "", rows: got.rows, file, read: got }));
+  const [open, setOpen] = useState(false);
+  const [files, setFiles] = useState<File[] | null>(null);
+  const [got, setGot] = useState<DictionaryFilesRead | null>(null);
+  const [objects, setObjects] = useState<Record<string, string>>({}); // file: the source object it is kept as
+  const [off, setOff] = useState<Set<string>>(new Set()); // the files not to keep
+  const [inside, setInside] = useState<Set<string>>(new Set()); // the files looked into
+  const [working, setWorking] = useState("");
+  const [problem, setProblem] = useState("");
+  const [showHeadings, setShowHeadings] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const close = () => { setOpen(false); setFiles(null); setGot(null); setProblem(""); setShowHeadings(false); };
+  const readFiles = async (chosen: File[], roles?: Record<string, string>) => {
+    setFiles(chosen);
+    setProblem("");
+    setWorking("Reading the files…");
+    try {
+      const r = await onReadFiles(chosen, roles);
+      setGot(r);
+      if (!roles) { setObjects(Object.fromEntries(r.files.map((f) => [f.file, f.object]))); setOff(new Set()); setInside(new Set()); }
+    } catch (e) {
+      setProblem(sentence((e as Error).message));
+      if (!roles) setGot(null);
+    }
+    setWorking("");
   };
+  const named = (object: string) => found.find((d) => d.object === object)?.name ?? ""; // a dictionary replaced keeps its logical name
+  const objectOf = (file: string) => (objects[file] ?? "").trim();
+  const fit = got?.files.filter((f) => !f.problem) ?? [];
+  const chosen = fit.filter((f) => !off.has(f.file) && objectOf(f.file));
+  const notFound = ROLE_LABEL.filter(([role]) => !got?.roles[role]);
   const setRow = (i: number, change: Partial<DictionaryRow>) => setDraft((d) => d && { ...d, rows: d.rows.map((r, j) => (j === i ? { ...r, ...change } : r)) });
   // what a column may refer to: the columns of the other dictionaries
   const targets = found.filter((d) => d.object !== draft?.object).flatMap((d) => d.rows.map((r) => `${d.object}.${r.column}`));
@@ -853,63 +948,142 @@ function Dictionaries({ found, busy, onRead, onKeep, onDelete }: {
       <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
         <h2 className="section-title">Source dictionaries</h2>
         <Help label="About source dictionaries">
-          A dictionary says what a source object's columns are. Upload it as it came, as CSV, Excel or a COBOL copybook: the headings are read and you
-          confirm which is the technical name, the logical name and so on before anything is kept. Then say, per column, which column of
-          another object it refers to: files are only joined along those links. The datatype and length a dictionary declares are held
-          against the target, and a column wider than its target is pointed out on its rule.
+          A dictionary says what a source object's columns are. Upload them as they came, as CSV, Excel, PDF, Word or COBOL copybooks, several at once:
+          the headings are read and you confirm which is the technical name, the logical name and so on before anything is kept. A document that
+          describes its fields in sentences can be read by the model, for you to check. Then say, with Change, which column of another object a
+          column refers to: files are only joined along those links. The datatype and length a dictionary declares are held against the target,
+          and a column wider than its target is pointed out on its rule.
         </Help>
         <span className="flex-1" />
-        <input ref={input} type="file" accept=".csv,.xlsx,.cpy,.cbl,.cob" className="sr-only" aria-label="Dictionary file"
-               onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ""; }} />
-        <Button size="xs" disabled={busy} icon={<Upload className="h-3.5 w-3.5" aria-hidden />} onClick={() => input.current?.click()}>
-          Upload a dictionary
+        <Button size="xs" variant={open ? "primary" : "outline"} aria-pressed={open} disabled={busy} icon={<Upload className="h-3.5 w-3.5" aria-hidden />}
+                onClick={() => { if (open) close(); else { setOpen(true); setDraft(null); } }}>
+          Upload dictionaries
         </Button>
       </div>
+      {open && (
+        <div className="space-y-3 border-b border-edge-subtle bg-surface-muted/40 px-4 py-3">
+          <label
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); const f = [...e.dataTransfer.files]; if (f.length && !working) void readFiles(f); }}
+            className={cn("flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-4 py-4 text-center caption focus-within:ring-2 focus-within:ring-accent-500",
+                          dragging ? "border-accent-500 bg-surface-card" : "border-edge")}>
+            <Upload className="h-5 w-5" aria-hidden />
+            <span className="text-body-sm font-medium text-neutral-800 dark:text-neutral-100">{files ? `${chosenNames(files)} · choose or drop others` : "Drop the dictionaries here: CSV, Excel, PDF, Word or copybooks, or a zip of them, or choose them"}</span>
+            <span>One file per source object, named after it (CUSTMAST.pdf, CUSTMAST_metadata.xlsx). Nothing is kept until you keep them.</span>
+            <input type="file" accept=".zip,.csv,.xlsx,.pdf,.docx,.cpy,.cbl,.cob" className="sr-only" aria-label="Dictionaries: CSV, Excel, PDF, Word or copybooks, or a zip of them"
+                   disabled={busy || !!working} multiple onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length) void readFiles(f); e.target.value = ""; }} />
+          </label>
+          {working && <p role="status" className="flex items-center gap-2 text-body-sm"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />{working}</p>}
+          {problem && <Alert tone="error" role="alert">{problem}</Alert>}
+          {files && got && (
+            <>
+              {got.headings.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 caption">
+                  <span>{notFound.length === 0 ? `All ${ROLE_LABEL.length} headings were recognised.` : `Not found in the files: ${notFound.map(([, label]) => label.toLowerCase()).join(", ")}.`}</span>
+                  <Button size="xs" variant="ghost" aria-expanded={showHeadings} onClick={() => setShowHeadings(!showHeadings)}>
+                    {showHeadings ? "Hide the headings" : "Change which heading is which"}
+                  </Button>
+                </div>
+              )}
+              {showHeadings && got.headings.length > 0 && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 caption">
+                  {ROLE_LABEL.map(([role, label]) => (
+                    <label key={role} className="flex items-center gap-1">
+                      {label}
+                      <select className="control-sm w-auto max-w-[14rem]" aria-label={`The heading that gives the ${label.toLowerCase()}`} value={got.roles[role] ?? ""} disabled={busy || !!working}
+                              onChange={(e) => void readFiles(files, { ...got.roles, [role]: e.target.value })}>
+                        <option value="">(not in the files)</option>
+                        {got.headings.map((h) => <option key={h}>{h}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              )}
+              <div className="overflow-x-auto">
+                <table className="data">
+                  <thead><tr><th scope="col" className="w-8" /><th scope="col">What happens</th><th scope="col">Source object</th><th scope="col" /></tr></thead>
+                  <tbody>
+                    {[...got.files].sort((a, b) => Number(!!b.problem) - Number(!!a.problem)).map((f) => (
+                      <Fragment key={f.file}>
+                        <tr className={f.problem ? "attention" : undefined}>
+                          <td>{!f.problem && <input type="checkbox" aria-label={`Keep the dictionary of ${f.file}`} checked={!off.has(f.file)} onChange={() => setOff((now) => toggled(now, f.file))} />}</td>
+                          <td>
+                            {f.problem ? <Badge tone={f.prose ? "warning" : "error"}>{f.prose ? "No table of fields" : "Left out"}</Badge>
+                              : off.has(f.file) ? <Badge tone="neutral">Not kept</Badge>
+                              : found.some((d) => d.object === objectOf(f.file)) ? <Badge tone="warning">Will replace {objectOf(f.file)}</Badge> : <Badge tone="success">Will be kept</Badge>}
+                          </td>
+                          <td title={f.file}>
+                            <input type="text" className="control-sm w-44 font-mono text-[0.8125rem]" aria-label={`Source object of ${f.file}`} value={objects[f.file] ?? ""}
+                                   onChange={(e) => setObjects({ ...objects, [f.file]: e.target.value })} />
+                            <div className="caption">
+                              {f.file}{!f.problem && ` · ${f.rows.length} columns`}
+                              {f.copybook !== undefined && ` · a COBOL copybook${f.labels ? `, ${f.labels} fields with named values` : ""}${(f.redefines ?? []).length ? `; not read, as redefinitions: ${f.redefines!.join(", ")}` : ""}`}
+                            </div>
+                          </td>
+                          <td className="text-right">
+                            {!f.problem && (
+                              <Button size="xs" variant="ghost" aria-expanded={inside.has(f.file)} onClick={() => setInside((now) => toggled(now, f.file))}>
+                                {inside.has(f.file) ? "Close" : "Look inside"}
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                        {f.problem && <tr className="attention"><td /><td colSpan={3} className="!pt-0 text-body-sm">{sentence(f.problem)}</td></tr>}
+                        {f.prose && (
+                          <tr><td /><td colSpan={3} className="!pt-0">
+                            <ModelFields busy={busy} what={objectOf(f.file) || f.file} onRead={() => onReadFields(files, f.file)}
+                                         onKeep={(rows) => onKeepMany([{ object: objectOf(f.file), name: named(objectOf(f.file)), rows: rows.map(asDictionary), copybook: "" }])} />
+                          </td></tr>
+                        )}
+                        {inside.has(f.file) && (
+                          <tr><td /><td colSpan={3}>
+                            <ul className="space-y-1.5" aria-label={`Columns of ${f.file}`}>
+                              {f.rows.map((r) => (
+                                <li key={r.column} className="text-body-sm">
+                                  <span className="font-mono text-[0.8125rem] font-medium">{r.column}</span>{" "}
+                                  <span className="caption">{r.datatype}{r.length ? `(${r.length})` : ""}{r.key && " · key"}{r.mandatory && " · mandatory"}</span>
+                                  {r.name && <> · {r.name}</>}
+                                </li>
+                              ))}
+                            </ul>
+                          </td></tr>
+                        )}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button size="xs" variant="accent" disabled={busy || !!working || chosen.length === 0}
+                        onClick={async () => {
+                          if (await onKeepMany(chosen.map((f) => ({ object: objectOf(f.file), name: named(objectOf(f.file)), rows: f.rows, copybook: f.copybook ?? "" })))) close();
+                        }}>
+                  {chosen.length === 0 ? "Tick a dictionary to keep it" : `Keep ${chosen.length} ${chosen.length === 1 ? "dictionary" : "dictionaries"}`}
+                </Button>
+                <Button size="xs" variant="ghost" disabled={!!working} onClick={close}>Cancel</Button>
+                <span className="caption">
+                  {got.files.length - fit.length > 0 && `${got.files.length - fit.length} of ${got.files.length} files are left out. `}
+                  A source object's name is letters, digits and underscores. Links to other objects are set afterwards, with Change.
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+      )}
       {draft && (
         <div className="space-y-3 border-b border-edge-subtle bg-surface-muted/40 px-4 py-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            <strong className="text-body-sm">{draft.file ? `Read from ${draft.file.name}` : `Changing ${draft.object}`}</strong>
+            <strong className="text-body-sm">Changing <span className="font-mono">{draft.object}</span></strong>
             <span className="flex-1" />
-            <input type="text" className="control-sm w-44 font-mono text-[0.8125rem]" placeholder="source object" aria-label="Source object of the dictionary" disabled={!draft.file}
-                   value={draft.object} onChange={(e) => setDraft({ ...draft, object: e.target.value })} />
             <input type="text" className="control-sm w-44" placeholder="called" aria-label="Logical name of the source object" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            <Button size="xs" variant="accent" disabled={busy || !draft.object.trim() || draft.rows.length === 0}
-                    onClick={async () => { if (await onKeep(draft.object.trim(), draft.name.trim(), draft.rows, draft.read ? draft.read.copybook ?? "" : undefined)) setDraft(null); }}>
+            <Button size="xs" variant="accent" disabled={busy || draft.rows.length === 0}
+                    onClick={async () => { if (await onKeep(draft.object, draft.name.trim(), draft.rows)) setDraft(null); }}>
               Keep
             </Button>
             <Button size="xs" variant="ghost" onClick={() => setDraft(null)}>
               Cancel
             </Button>
           </div>
-          {draft.read?.copybook !== undefined && (
-            <p className="caption m-0">
-              A COBOL copybook: each field with its name from the comment above it. Once it is kept, the source object's mainframe files (.dat) can be mapped
-              {Object.keys(draft.read.labels ?? {}).length > 0 && `; ${Object.keys(draft.read.labels ?? {}).length} fields have their values named by 88 levels`}
-              {(draft.read.redefines ?? []).length > 0 && `; not read, as redefinitions: ${draft.read.redefines!.join(", ")}`}.
-            </p>
-          )}
-          {draft.read && draft.file && draft.read.copybook === undefined && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 caption">
-              {draft.read.sheets.length > 1 && (
-                <label className="flex items-center gap-1">
-                  Sheet
-                  <select className="control-sm w-auto" aria-label="Sheet of the workbook" value={draft.read.sheet} onChange={(e) => void read(draft.file!, undefined, e.target.value)}>
-                    {draft.read.sheets.map((s) => <option key={s}>{s}</option>)}
-                  </select>
-                </label>
-              )}
-              {ROLE_LABEL.map(([role, label]) => (
-                <label key={role} className="flex items-center gap-1">
-                  {label}
-                  <select className="control-sm w-auto max-w-[14rem]" aria-label={`The heading that gives the ${label.toLowerCase()}`} value={draft.read!.roles[role] ?? ""} disabled={busy}
-                          onChange={(e) => void read(draft.file!, { ...draft.read!.roles, [role]: e.target.value }, draft.read!.sheet)}>
-                    <option value="">(not in the file)</option>
-                    {draft.read!.headings.map((h) => <option key={h}>{h}</option>)}
-                  </select>
-                </label>
-              ))}
-            </div>
-          )}
           {draft.rows.length === 0 ? (
             <p className="caption">No row names a column: choose the heading that holds the technical names.</p>
           ) : (
@@ -971,7 +1145,7 @@ function Dictionaries({ found, busy, onRead, onKeep, onDelete }: {
                 <td className="font-mono text-[0.8125rem]">{Object.entries(d.refers).map(([c, to]) => `${c} → ${to}`).join("; ") || "—"}</td>
                 <td><Badge tone={d.origin === "admin" ? "info" : "neutral"}>{d.origin === "admin" ? "Uploaded" : "From the repository"}</Badge></td>
                 <td className="whitespace-nowrap text-right">
-                  <Button size="xs" variant="ghost" disabled={busy} onClick={() => setDraft({ object: d.object, name: d.name, rows: d.rows })}>
+                  <Button size="xs" variant="ghost" disabled={busy} onClick={() => { setDraft({ object: d.object, name: d.name, rows: d.rows }); close(); }}>
                     Change
                   </Button>
                   {d.origin === "admin" && (
@@ -1911,6 +2085,13 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
           found={targets}
           busy={busy}
           onReadZip={(file, roles) => readTargetZip(token, file, roles)}
+          onReadFields={(files, name) => readFields(token, files, name)}
+          onKeepFields={(table, rows) =>
+            act(async () => {
+              setTargets(await keepTarget(token, table, rows));
+              return `Added ${table} with ${n(rows.length, "column")}, as the model read them. Add its data, then retrain to use it.`;
+            })
+          }
           onReadData={(file) => readTargetData(token, file)}
           onAddData={(file, chosen) =>
             act(async () => {
@@ -2020,17 +2201,17 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
       <Dictionaries
         found={dictionaries}
         busy={busy}
-        onRead={async (file, roles, sheet) => {
-          let got: DictionaryRead | null = null;
-          await act(async () => {
-            got = await readDictionary(token, file, roles, sheet);
-            return `${file.name}: ${n(got.rows.length, "column")} read. ${got.copybook !== undefined ? "Name the source object, then keep it." : "Check which heading is which, then keep it."}`;
-          });
-          return got;
-        }}
-        onKeep={(object, name, rows, copybook) =>
+        onReadFiles={(files, roles) => readDictionaryFiles(token, files, roles)}
+        onReadFields={(files, name) => readFields(token, files, name)}
+        onKeepMany={(kept) =>
           act(async () => {
-            setDictionaries(await keepDictionary(token, object, name, rows, copybook));
+            for (const k of kept) setDictionaries(await keepDictionary(token, k.object, k.name, k.rows, k.copybook));
+            return `Kept the ${kept.length === 1 ? "dictionary" : "dictionaries"} of ${kept.map((k) => k.object).join(", ")}: in use from the next file.`;
+          })
+        }
+        onKeep={(object, name, rows) =>
+          act(async () => {
+            setDictionaries(await keepDictionary(token, object, name, rows));
             return `The dictionary of ${object} is in use from the next file.`;
           })
         }

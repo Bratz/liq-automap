@@ -330,6 +330,7 @@ export type ZipFile = {
   file: string; table: string; columns: number; rows: number; kept: number; code_lists: number; problem: string;
   replaces: boolean | "repository" | "demo"; // an uploaded table of this name, or one that comes with the application
   note: string; // what is missing from a table that will be added: a CSV is the data alone
+  prose?: boolean; // a PDF or Word document with no table of fields: the model can read them from its words
   detail?: { columns: { column: string; name: string; datatype: string; length: string; code: string }[]; codes: Record<string, string[]> }; // to look inside before adding
 };
 export type ZipRead = { roles: Record<string, string>; headings: string[]; files: ZipFile[]; sample_rows: number };
@@ -355,6 +356,9 @@ export const uploadTargetData = (token: string, files: File[], pairs: Record<str
   body.append("pairs", JSON.stringify(pairs));
   return call<Targets & { added: string[]; left_out: { file: string; problem: string }[]; dropped: Record<string, string[]> }>("/targets/data", { method: "POST", body, headers: auth(token) });
 };
+// a target table kept from its columns as rows: the model's reading of a document, checked
+export const keepTarget = (token: string, table: string, rows: FieldRow[]) =>
+  call<Targets>(`/targets/${encodeURIComponent(table)}`, json("PUT", { rows }, token));
 export const deleteTarget = (token: string, table: string) => call<Targets>(`/targets/${encodeURIComponent(table)}`, { method: "DELETE", headers: auth(token) });
 export const setDemoTables = (token: string, on: boolean) => call<Targets>("/targets/demo", json("PUT", { on }, token));
 export const setRepeats = (token: string, table: string, several: boolean | null) =>
@@ -366,19 +370,31 @@ export type DictionaryRow = { column: string; name: string; key: string; mandato
 export type Dictionary = {
   object: string; name: string; origin: "file" | "admin"; columns: number; key: string[]; mandatory: string[]; refers: Record<string, string>; rows: DictionaryRow[];
 };
-// A dictionary file as read: its headings, which heading is taken for what, and the rows it would be kept as
-export type DictionaryRead = {
-  headings: string[]; roles: Record<string, string>; rows: DictionaryRow[]; sheets: string[]; sheet: string;
-  copybook?: string; labels?: Record<string, number>; redefines?: string[]; // read from a COBOL copybook: its text, 88-level values per field, layouts not read
-};
 export const getDictionaries = (token: string) => call<Dictionary[]>("/dictionaries", { headers: auth(token) });
-/** Reads a CSV or Excel dictionary in any layout; nothing is stored. roles: the admin's own choice of headings. */
-export const readDictionary = (token: string, file: File, roles?: Record<string, string>, sheet?: string) => {
-  const body = new FormData();
-  body.append("file", file);
-  if (roles) body.append("roles", JSON.stringify(roles));
-  if (sheet) body.append("sheet", sheet);
-  return call<DictionaryRead>("/dictionaries/read", { method: "POST", body, headers: auth(token) });
+// Several dictionaries read at once, as target tables are: one per source object, named after its file
+export type DictionaryFile = {
+  file: string; object: string; rows: DictionaryRow[]; replaces: boolean; problem: string; prose: boolean;
+  copybook?: string; labels?: number; redefines?: string[]; // a COBOL copybook: its text, fields with 88-level values, layouts not read
+};
+export type DictionaryFilesRead = { roles: Record<string, string>; headings: string[]; files: DictionaryFile[] };
+export const readDictionaryFiles = (token: string, files: File[], roles?: Record<string, string>) =>
+  call<DictionaryFilesRead>("/dictionaries/files/read", { method: "POST", body: zipBody(files, roles), headers: auth(token) });
+
+// The fields a PDF or Word document describes in words, as the language model reads them (minutes): name is the
+// document within the upload. Asked in the background and waited for here.
+export type FieldRow = { column: string; name: string; datatype: string; length: string };
+export const readFields = async (token: string, files: File[], name: string): Promise<FieldRow[]> => {
+  const body = zipBody(files);
+  body.append("name", name);
+  const { job } = await call<{ job: string }>("/documents/fields", { method: "POST", body, headers: auth(token) });
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const state = await call<{ rows: FieldRow[]; done: boolean; message: string }>(`/documents/fields/${job}`, { headers: auth(token) });
+    if (state.done) {
+      if (state.message) throw new Error(state.message);
+      return state.rows;
+    }
+  }
 };
 // copybook: the text it was read from; "" for a dictionary read from another file; undefined for an edit (the object keeps its copybook)
 export const keepDictionary = (token: string, object: string, name: string, rows: DictionaryRow[], copybook?: string) =>

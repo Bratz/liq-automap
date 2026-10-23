@@ -127,6 +127,7 @@ dictionary has not arrived, so its long description is kept and not used.
 | `structure.py` | One file to several tables: which tables a file feeds, row filters, repeating groups, one row per key |
 | `joins.py` | Several source files read as one, joined by what the source dictionaries declare |
 | `memory.py` | A source system's approved columns, recalled for its next file by header and values |
+| `documents.py` | The tables of a metadata file: Excel sheets, PDF and Word tables, CSV |
 | `copybook.py` | COBOL copybooks as source dictionaries, and fixed-width (EBCDIC) files read with them |
 | `codemap.py` | Code values: a source column's values matched to a target code list's descriptions |
 | `names.py` | Logical names and what values say, compared by meaning (an embedding model, `liq-embed`). Off unless `LIQ_EMBED_URL` is set |
@@ -176,12 +177,16 @@ be saved) and `key` (`Y` / blank: the columns that identify a row; the output th
 key). `tables.csv` (`table,name`) names the tables in words, and `<TABLE>.txt` is a specification the
 rule builder reads.
 
-Uploaded tables come in two steps (Admin > Target tables). **Add metadata**: one Excel workbook per table,
-or a zip of them, named after the table (`ACCOUNT_MASTER_metadata.xlsx`); the table is added with its
+Uploaded tables come in two steps (Admin > Target tables). **Add metadata**: one Excel workbook, PDF or Word
+document per table, or a zip of them, named after the table (`ACCOUNT_MASTER_metadata.xlsx`); the table is added with its
 columns, types, names and code lists (made from the Code Value Domain and Code Value Number), and is
 matched on its names until data comes. **Add data**: one CSV per table, or a zip of them, at any later
 time; each file is paired with its table on screen (pre-selected by name) and must have exactly the
 table's columns. An upload may replace a table that comes with the application, once ticked.
+A PDF or Word document is read by its tables (one running over pages is joined); one that describes its
+fields in sentences can be read by the language model, which lists them for the admin to check. Source
+dictionaries are uploaded the same way (Admin > Source dictionaries): several files or a zip, CSV, Excel,
+PDF, Word or copybooks, each source object named after its file.
 
 The API reads the main target from `./target` (`LIQ_TARGET_DIR`); with none there it uses the built-in
 demo schema unless an admin switched it off. The first start trains one model per table and saves them

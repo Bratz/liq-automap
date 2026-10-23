@@ -3,6 +3,7 @@ import io
 import json
 import os
 import tempfile
+import time
 
 _tmp = tempfile.mkdtemp()
 os.environ.setdefault("DATABASE_URL", "sqlite:///" + os.path.join(_tmp, "test.db").replace("\\", "/"))
@@ -1334,7 +1335,7 @@ def test_several_target_tables_from_a_zip_of_workbooks(monkeypatch):
     assert detail["columns"][2] == {"column": "ACCT_STAT", "name": "Account status", "datatype": "CHAR", "length": "1", "code": "d_AccountStatus"}
     assert detail["codes"]["d_AccountStatus"] == ["1 = Active", "2 = Dormant", "9 = Closed"] and detail["codes"]["d_YesNo"] == ["Y", "N"]
     assert files["ACCOUNT_MASTER.xlsx"] == {"file": "ACCOUNT_MASTER.xlsx", "table": "ACCOUNT_MASTER", "columns": 10, "rows": 1500, "kept": 1000, "code_lists": 4, "replaces": False, "problem": "", "note": ""}
-    assert files["BRANCH_REF.xlsx"]["kept"] == 40 and files["READ_ME.txt"]["problem"] == "not an Excel workbook (.xlsx)"
+    assert files["BRANCH_REF.xlsx"]["kept"] == 40 and files["READ_ME.txt"]["problem"] == "not an Excel workbook (.xlsx), a PDF or a Word document (.docx)"
     assert "not in the data: VALUE_DT, NARRATIVE" in files["LOAN_SCHEDULE.xlsx"]["problem"]
     assert "ACCOUNT_MASTER" not in {t["table"] for t in client.get("/api/v1/targets", headers=auth).json()["tables"]}   # reading keeps nothing
     # a heading the admin points elsewhere is applied to every file
@@ -1658,3 +1659,60 @@ def test_an_admin_scores_applies_and_puts_back_sets_of_weights(monkeypatch):
     finally:
         back = client.post("/api/v1/weights/apply", json={"set_id": None}, headers=auth).json()   # the defaults again
     assert back["in_force"]["set"] is None and names.W_FIELD == 0.2 and weights.current()["names.W_FIELD"] == 0.2
+
+
+def test_metadata_as_pdf_and_word_on_both_sides(monkeypatch):
+    import docx
+    import describe
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph
+    from reportlab.lib.styles import getSampleStyleSheet
+    auth = _admin(monkeypatch)
+    head = ["Field name", "Business name", "Data type", "Length", "Mandatory"]
+    body = [["PARTY_ID", "Party Reference", "NUMBER", "9", "M"], ["DCMNT_TYPE", "Document Type", "VARCHAR2", "40", "O"]]
+    pdf = io.BytesIO()
+    grid = Table([head, *body])
+    grid.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, "black")]))
+    SimpleDocTemplate(pdf).build([Paragraph("Documents of a party", getSampleStyleSheet()["Title"]), grid])
+    word = docx.Document()
+    t = word.add_table(rows=0, cols=len(head))
+    for r in [head, *body]:
+        for c, v in zip(t.add_row().cells, r):
+            c.text = v
+    w = io.BytesIO()
+    word.save(w)
+    prose = io.BytesIO()
+    SimpleDocTemplate(prose).build([Paragraph("Each record starts with CUST-NO, the customer number, nine digits.", getSampleStyleSheet()["Normal"])])
+    files = [("file", ("PARTY_DOCS.pdf", pdf.getvalue())), ("file", ("PARTY_NOTES_metadata.docx", w.getvalue())),
+             ("file", ("CUSTMAST.cpy", open("samples/vsam/CUSTMAST.cpy", "rb").read())), ("file", ("CUST_SPEC.pdf", prose.getvalue())), ("file", ("READ_ME.txt", b"hello"))]
+    monkeypatch.setattr(describe, "LLM_URL", "http://model")
+    assert client.post("/api/v1/dictionaries/files/read", files=files).status_code == 401
+    # the source side: several files at once, each object named after its file
+    got = client.post("/api/v1/dictionaries/files/read", files=files, headers=auth).json()
+    by = {f["file"]: f for f in got["files"]}
+    assert got["roles"]["column"] == "Field name" and got["roles"]["mandatory"] == "Mandatory"
+    assert by["PARTY_DOCS.pdf"]["object"] == "PARTY_DOCS" and by["PARTY_NOTES_metadata.docx"]["object"] == "PARTY_NOTES"
+    assert by["PARTY_DOCS.pdf"]["rows"] == by["PARTY_NOTES_metadata.docx"]["rows"]
+    assert by["PARTY_DOCS.pdf"]["rows"][0] == {"column": "PARTY_ID", "name": "Party Reference", "key": "", "mandatory": "Y", "datatype": "NUMBER", "length": "9", "refers": ""}
+    assert by["CUSTMAST.cpy"]["copybook"] and by["CUSTMAST.cpy"]["labels"] > 0 and not by["CUSTMAST.cpy"]["problem"]
+    assert by["CUST_SPEC.pdf"]["prose"] and "dictionary" in by["CUST_SPEC.pdf"]["problem"] and by["READ_ME.txt"]["problem"] and not by["READ_ME.txt"]["prose"]
+    # the target side: the same documents under Add metadata
+    tables = {f["file"]: f for f in client.post("/api/v1/targets/zip/read", files=files[:2] + files[3:4], headers=auth).json()["files"]}
+    assert tables["PARTY_DOCS.pdf"]["columns"] == 2 and not tables["PARTY_DOCS.pdf"]["problem"] and tables["CUST_SPEC.pdf"]["prose"]
+    # the prose one, read by the model in the background, then kept as a target table from the rows checked
+    monkeypatch.setattr(describe, "fields", lambda text: [{"column": "CUST-NO", "name": "Customer number", "datatype": "NUMBER", "length": "9"}] if "CUST-NO" in text else [])
+    job = client.post("/api/v1/documents/fields", files=files, data={"name": "CUST_SPEC.pdf"}, headers=auth).json()["job"]
+    for _ in range(50):
+        state = client.get(f"/api/v1/documents/fields/{job}", headers=auth).json()
+        if state["done"]:
+            break
+        time.sleep(0.1)
+    assert state["rows"][0]["column"] == "CUST-NO" and not state["message"]
+    assert client.post("/api/v1/documents/fields", files=files, data={"name": "READ_ME.txt"}, headers=auth).status_code == 422
+    assert client.post("/api/v1/documents/fields", files=files, data={"name": "ELSE.pdf"}, headers=auth).status_code == 404
+    try:
+        kept = client.put("/api/v1/targets/CUST_SPEC", json={"name": "Customer", "rows": state["rows"]}, headers=auth)
+        assert kept.status_code == 200, kept.text
+        assert any(t["table"] == "CUST_SPEC" for t in kept.json()["tables"])
+        assert client.put("/api/v1/targets/CUST_SPEC", json={"rows": [{"column": ""}]}, headers=auth).status_code == 422
+    finally:
+        client.delete("/api/v1/targets/CUST_SPEC", headers=auth)

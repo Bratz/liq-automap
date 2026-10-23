@@ -249,6 +249,30 @@ def source_names(rows, columns, source="", examples=()):
     return {c: " ".join(str(answer.get(c, "")).split())[:60] for c in columns}
 
 
+# Fields in prose: a specification that describes a record in sentences rather than a table (documents.py found
+# none). The model lists them, and only names the document has word for word are kept; a person checks every row.
+FIELDS = """List the fields (columns) of the record or table this document describes, in the order it gives them. For each: its technical name exactly as written (CUST-NO, FRST_LN_OF_ADRS), its name in words, its datatype and its length, each as the document says; empty where it says nothing. Do not invent fields.
+Answer in JSON: {"fields": [{"column", "name", "datatype", "length"}]}."""
+MAX_FIELDS = 300
+
+
+def fields(text):
+    """[{"column", "name", "datatype", "length"}] the model reads from a document's words."""
+    said = text[:SPEC_CHARS]  # ponytail: the first SPEC_CHARS of the document; split it into parts if a longer one comes
+    item = {"type": "object", "required": ["column", "name", "datatype", "length"], "additionalProperties": False,
+            "properties": {k: {"type": "string", "maxLength": 80} for k in ("column", "name", "datatype", "length")}}
+    shape = {"type": "object", "required": ["fields"], "additionalProperties": False, "properties": {"fields": {"type": "array", "items": item, "maxItems": MAX_FIELDS}}}
+    ask = [{"role": "system", "content": f"{DOMAIN}\n{FIELDS}".strip()}, {"role": "user", "content": said}]
+    answer = json.loads(chat(ask, shape, max_tokens=4000), strict=False).get("fields", [])
+    out, seen = [], set()
+    for f in answer:
+        f = {k: " ".join(str(f.get(k, "")).split()) for k in ("column", "name", "datatype", "length")}
+        if f["column"] and f["column"] not in seen and re.search(rf"(?<![\w-]){re.escape(f['column'])}(?![\w-])", said):
+            seen.add(f["column"])
+            out.append({**f, "length": (re.findall(r"\d+", f["length"]) or [""])[0]})
+    return out
+
+
 def tidy(answer, line, rows, table, profile=None, coded=False):
     """The model's answer as an assignment the app can run, or None for "unsupported". Raises ValueError
     with a sentence for the reviewer when the answer cannot be used. profile: what planner.profile
@@ -401,6 +425,16 @@ def demo():
     assert next(o for o in options if o["properties"]["rule"]["const"] == "constant")["properties"]["then"] == {"type": "array", "maxItems": 0}
     assert next(o for o in options if o["properties"]["rule"]["const"] == "join")["properties"]["then"]["maxItems"] == rules.MAX_STEPS
     assert len(options) == len(rules.RULES) + 1 and all(set(o["properties"]["params"]["properties"]) <= set(rules.RULES.get(o["properties"]["rule"]["const"], ("", 0, []))[2]) for o in options)
+    # fields in prose: only names the document has word for word, once each; a length read as its digits
+    global chat
+    asked, chat = chat, lambda *a, **k: json.dumps({"fields": [
+        {"column": "CUST-NO", "name": "Customer number", "datatype": "numeric", "length": "9 digits"},
+        {"column": "CUST", "name": "made up", "datatype": "", "length": ""}, {"column": "CUST-NO", "name": "again", "datatype": "", "length": ""}]})
+    try:
+        assert fields("The record starts with CUST-NO, the customer number, nine digits.") == [
+            {"column": "CUST-NO", "name": "Customer number", "datatype": "numeric", "length": "9"}]
+    finally:
+        chat = asked
     print("ok")
 
 

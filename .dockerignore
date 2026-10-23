@@ -21,6 +21,7 @@
 !joins.py
 !memory.py
 !copybook.py
+!documents.py
 !weights.py
 !weights.json
 !bench.py
