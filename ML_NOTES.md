@@ -1934,3 +1934,11 @@ tests, the bench, an entry here and a question before it is pushed.
   Every set is kept (`weight_sets`), any can be put back, and the defaults too; the set in force can be
   downloaded and another uploaded (scored before it can be applied). A saved suggestion records the set it was
   made with. The image now carries bench.py, bench/bancs, bench/custmast.json and samples/vsam for the scoring.
+
+### The first set of weights applied on the live site (2026-10-23)
+- Set 1: names.W_FIELD 0.2 -> 0.35, scored on the VM in Admin > Weights (about 16 minutes for this set and the
+  defaults): CUSTMAST with names a reviewer would accept 18 -> 20 right of 36, its mainframe file with the
+  copybook 21 -> 23, without names 17 -> 17. The full bench (`bench.py --fast`, local, embeddings on) identical
+  in every set at 0.2 and 0.35: the simulated sources have no names in words, and the System A file places the
+  same columns. Not mixed, so applied (2026-10-23, by the user). The gain rests on the draft truth of CUSTMAST,
+  not yet checked by the user, and on one file.
