@@ -40,13 +40,26 @@ def label_score(value, description):
     return score
 
 
+_known = {}  # (value, id of the code list) -> (the list, its answer): a list of 3,312 professions is scored once per value
+MAX_KNOWN = 200_000
+
+
 def best_label(value, code_list):
     """(code value, score) of the description this label fits best; (None, score) if nothing fits
-    well enough or two codes fit equally."""
+    well enough or two codes fit equally. Kept per value and code list: the planner asks again on every pass."""
+    key = (value, id(code_list))
+    got = _known.get(key)
+    if got is not None and got[0] is code_list and got[1] == len(code_list):
+        return got[2]
     scored = sorted(((label_score(value, desc), code) for code, desc in code_list.items()), reverse=True)
     if not scored or scored[0][0] < MIN_SCORE or (len(scored) > 1 and scored[1][0] == scored[0][0]):
-        return None, scored[0][0] if scored else 0.0
-    return scored[0][1], scored[0][0]
+        answer = None, scored[0][0] if scored else 0.0
+    else:
+        answer = scored[0][1], scored[0][0]
+    if len(_known) > MAX_KNOWN:
+        _known.clear()
+    _known[key] = (code_list, len(code_list), answer)  # the list is held, so its id cannot be another list's
+    return answer
 
 
 def coverage(values, code_list):

@@ -568,7 +568,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             ))}
           </ul>
         )}
-        {found && !found.files && found.source_objects.length > 0 && (
+        {found && !found.files && found.source_objects.length > 0 && !fixedWidth && ( // a mainframe file's object is its copybook's, chosen below
           <select
             className="control w-full" aria-label="Source object" title="The source object this file is: its dictionary gives logical names, the key and the mandatory columns"
             value={found.source_object} disabled={busy}
@@ -587,20 +587,20 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
         )}
         {fixedWidth && (
           <div className="space-y-1.5">
-            <select className="control w-full" aria-label="Copybook of the fixed-width file" value={bookObject} disabled={busy}
+            <select className="control w-full" aria-label="Copybook of the mainframe file" value={bookObject} disabled={busy}
                     onChange={(e) => request({ what: "Changing the copybook", apply: () => { setBookObject(e.target.value); reset(); } })}>
               <option value="">Read with the copybook of…</option>
               {(books?.objects ?? []).map((o) => <option key={o.object} value={o.object}>{o.name || o.object}</option>)}
             </select>
-            <select className="control w-full" aria-label="Code page of the fixed-width file" value={page} disabled={busy}
+            <select className="control w-full" aria-label="Code page of the mainframe file" value={page} disabled={busy}
                     onChange={(e) => request({ what: "Changing the code page", apply: () => { setPage(e.target.value); reset(); } })}>
               {Object.entries(books?.code_pages ?? { cp037: "EBCDIC, US and Canada" }).map(([k, label]) => <option key={k} value={k}>{k}: {label}</option>)}
             </select>
-            <select className="control w-full" aria-label="Record format of the fixed-width file" value={recordFormat} disabled={busy}
+            <select className="control w-full" aria-label="Record format of the mainframe file" value={recordFormat} disabled={busy}
                     onChange={(e) => request({ what: "Changing the record format", apply: () => { setRecordFormat(e.target.value); reset(); } })}>
               {Object.entries(books?.record_formats ?? { detect: "Detect" }).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
-            <select className="control w-full" aria-label="Floating-point fields of the fixed-width file" value={floats} disabled={busy}
+            <select className="control w-full" aria-label="Floating-point fields of the mainframe file" value={floats} disabled={busy}
                     onChange={(e) => request({ what: "Changing how floats are read", apply: () => { setFloats(e.target.value); reset(); } })}>
               {Object.entries(books?.floats ?? { ibm: "IBM hexadecimal (z/OS)" }).map(([k, label]) => <option key={k} value={k}>Floats: {label}</option>)}
             </select>
@@ -625,7 +625,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
               as a dictionary for an admin to add on the Admin page, and the next file from this source starts with them.
             </Help>
             <span className="caption ml-auto">
-              {naming ? "the model is reading…" : `${Object.values(inUse).filter(Boolean).length} in use`}
+              {naming ? "the model is reading…" : `${new Set([...proposed.filter((c) => c.by === "dictionary" && c.name).map((c) => c.column), ...Object.keys(inUse)]).size} in use`}
             </span>
             <ChevronDown className="h-3.5 w-3.5 text-neutral-400 transition-transform group-open:rotate-180" aria-hidden />
           </summary>

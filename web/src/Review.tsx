@@ -880,7 +880,7 @@ function Dictionaries({ found, busy, onRead, onKeep, onDelete }: {
           </div>
           {draft.read?.copybook !== undefined && (
             <p className="caption m-0">
-              A COBOL copybook: each field with its name from the comment above it. Its files, fixed-width, can now be mapped
+              A COBOL copybook: each field with its name from the comment above it. Once it is kept, the source object's mainframe files (.dat) can be mapped
               {Object.keys(draft.read.labels ?? {}).length > 0 && `; ${Object.keys(draft.read.labels ?? {}).length} fields have their values named by 88 levels`}
               {(draft.read.redefines ?? []).length > 0 && `; not read, as redefinitions: ${draft.read.redefines!.join(", ")}`}.
             </p>
@@ -1901,7 +1901,7 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
           let got: DictionaryRead | null = null;
           await act(async () => {
             got = await readDictionary(token, file, roles, sheet);
-            return `${file.name}: ${n(got.rows.length, "column")} read. Check which heading is which, then keep it.`;
+            return `${file.name}: ${n(got.rows.length, "column")} read. ${got.copybook !== undefined ? "Name the source object, then keep it." : "Check which heading is which, then keep it."}`;
           });
           return got;
         }}

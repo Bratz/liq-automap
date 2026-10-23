@@ -1897,3 +1897,19 @@ tests, the bench, an entry here and a question before it is pushed.
 - Not covered by these cases: IBM hexadecimal floats (test6 uses IEEE) and blocked files (BDW); both only by
   the self-check, on bytes worked out by hand. Not read: a file's own header and trailer records (Cobrix skips
   them by byte counts given per file), PIC G and N, level 66 RENAMES.
+
+### CUSTMAST.dat on the live site (2026-10-23)
+- The copybook was kept as the dictionary of `custmast` and CUSTMAST.dat read: 12 records x 47 columns, fixed
+  length, names from the comments, 88 labels in use (SEX_IND at 1.0). Faults found and fixed:
+  - **Sets numbered by the wrong number.** A copybook flattens OCCURS as ADR-LN1-1; the set step numbered
+    two-number names by the number placed as in ADR1-TYP (after the first word), so line 1 of address 2 was
+    read as part of set 1 (BP_ADDRESS 23 rows, not 17; line 1 of both addresses joined). It now takes the
+    number in the place its single-numbered siblings carry theirs, the end first, then after the first word.
+  - **BP_BASIC took 46 s to plan on the VM** (five tables at once: 502 from the proxy), CSV and .dat alike:
+    the Profession code list (3,312 labels, from a code sheet) was fuzzy-matched against every value of every
+    column on each of the planner's passes. `codemap.best_label` now keeps its answer per value and code list:
+    locally 256 s to 65 s the first time, 6.7 s after; the figures are unchanged.
+  - The page: one source-object select for a .dat (its copybook's), the copybook's messages, "mainframe
+    file" rather than "fixed-width", and Column names counting the dictionary's names as in use.
+- Not changed (reported): the ID set prefers BP_DOCUMNT to BP_IDENTFN when its names say "ID Document Type";
+  BP_ADDRESS (names only) fills little; several wrong name-only pairs in BP_BASIC.

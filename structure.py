@@ -205,15 +205,25 @@ def conform(mapper, out):
 def numbered(columns):
     """Columns that differ only in a number: [{"template": "collateral # type", "columns": {1: name, 2: name}}],
     for templates with at least two numbers. Candidates for a repeating group (or for a join).
-    A name with several numbers (ADR1-LN1) is numbered by the one its siblings with a single number are
-    numbered by (ADR1-TYP: the address, so "adr # ln 1"), else by its first."""
+    A name with several numbers is numbered by the one in the place its siblings with a single number carry
+    theirs: after the first word (ADR1-TYP, so ADR1-LN1 is "adr # ln1") or at the end (ADR-TYP-1, as a copybook's
+    OCCURS is flattened, so ADR-LN1-1 is "adr ln1 #"); else by its first."""
+    template = lambda n, r: re.sub(r"\s+", " ", f"{n[:r.start()]} # {n[r.end():]}").strip()
     named = {c: (_name(c), list(re.finditer(r"\d+", _name(c)))) for c in columns}
-    single = {n[:runs[0].start()].strip() for n, runs in named.values() if len(runs) == 1}
+    places = {}  # first word -> where its single-numbered names carry the number: ("start", index) or ("end", from the end)
+    for n, runs in named.values():
+        if len(runs) == 1:
+            words = template(n, runs[0]).split()
+            places.setdefault(words[0], set()).update({("start", words.index("#")), ("end", len(words) - 1 - words.index("#"))})
     found = {}
     for c, (n, runs) in named.items():
         if runs:
-            pick = next((r for r in runs if n[:r.start()].strip() in single), runs[0])
-            found.setdefault(re.sub(r"\s+", " ", f"{n[:pick.start()]} # {n[pick.end():]}").strip(), {})[int(pick.group())] = c
+            def fits(r, side):
+                words = template(n, r).split()
+                return (side, words.index("#") if side == "start" else len(words) - 1 - words.index("#")) in places.get(words[0], set())
+            # the place counted from the end first: ADR-LN1-1 against ADR-TYP-1 has its set number last, whatever comes before it
+            pick = next((r for side in ("end", "start") for r in runs if fits(r, side)), runs[0]) if len(runs) > 1 else runs[0]
+            found.setdefault(template(n, pick), {})[int(pick.group())] = c
     return [{"template": t, "columns": dict(sorted(cols.items()))} for t, cols in found.items() if len(cols) >= 2]
 
 
@@ -430,6 +440,9 @@ def demo():
             pass
     found = numbered(["c1_type", "c2_type", "c1_val", "c2_val", "tier1_capital", "addr_line_1", "addr_line_2", "name"])
     assert [t["template"] for t in found] == ["c # type", "c # val", "addr line #"] and found[0]["columns"] == {1: "c1_type", 2: "c2_type"}
+    suffixed = numbered(["ADR-TYP-1", "ADR-LN1-1", "ADR-LN2-1", "ADR-TYP-2", "ADR-LN1-2", "ADR-LN2-2"])      # a copybook's OCCURS: the set at the end
+    assert [(t["template"], t["columns"]) for t in suffixed] == [("adr typ #", {1: "ADR-TYP-1", 2: "ADR-TYP-2"}), ("adr ln1 #", {1: "ADR-LN1-1", 2: "ADR-LN1-2"}),
+                                                                 ("adr ln2 #", {1: "ADR-LN2-1", 2: "ADR-LN2-2"})]
     found = numbered(["ADR1-TYP", "ADR1-LN1", "ADR1-LN2", "ADR2-TYP", "ADR2-LN1", "ADR2-LN2"])                # the address is the set, not the line
     assert [(t["template"], t["columns"]) for t in found] == [("adr # typ", {1: "ADR1-TYP", 2: "ADR2-TYP"}), ("adr # ln1", {1: "ADR1-LN1", 2: "ADR2-LN1"}),
                                                               ("adr # ln2", {1: "ADR1-LN2", 2: "ADR2-LN2"})]
