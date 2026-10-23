@@ -1629,3 +1629,32 @@ def test_a_copybook_is_a_dictionary_and_its_fixed_width_files_are_read_with_it(m
     finally:
         client.delete("/api/v1/dictionaries/custmast", headers=auth)
         main.db.set_setting("copybook:custmast", "")
+
+
+def test_an_admin_scores_applies_and_puts_back_sets_of_weights(monkeypatch):
+    import names, weights
+    auth = _admin(monkeypatch)
+    ran = []
+    monkeypatch.setattr(main, "_bench", lambda values: ran.append(values) or {"CSV, no names": {"right": 17 + len(values), "placed": 30, "with a target": 36}})
+    got = client.get("/api/v1/weights", headers=auth).json()
+    assert got["in_force"]["set"] is None and got["in_force"]["weights"]["names.W_FIELD"] == 0.2 and got["specs"]["names.W_FIELD"]["group"]
+    assert client.post("/api/v1/weights", json={"weights": {"names.W_NOPE": 1}}, headers=auth).status_code == 422
+    assert client.post("/api/v1/weights", json={"weights": {"names.W_FIELD": 9}}, headers=auth).status_code == 422
+    try:
+        made = client.post("/api/v1/weights", json={"weights": {"names.W_FIELD": 0.35, "planner.PLACE_FROM": 0.3}, "note": "field up"}, headers=auth).json()
+        first = made["sets"][0]
+        assert first["weights"] == {"names.W_FIELD": 0.35} and first["note"] == "field up"     # only what differs from the defaults
+        for _ in range(50):
+            first = next(s for s in client.get("/api/v1/weights", headers=auth).json()["sets"] if s["id"] == first["id"])
+            if first["status"] != "scoring":
+                break
+            __import__("time").sleep(0.1)
+        assert first["status"] == "scored" and first["bench"]["this set"]["CSV, no names"]["right"] == 18 and first["bench"]["in force"]["CSV, no names"]["right"] == 17
+        assert names.W_FIELD == 0.2                                                               # scored, not yet in force
+        now = client.post("/api/v1/weights/apply", json={"set_id": first["id"]}, headers=auth).json()
+        assert now["in_force"]["set"] == first["id"] and names.W_FIELD == 0.35
+        assert client.get("/api/v1/weights/export", headers=auth).json()["weights"]["names.W_FIELD"] == 0.35
+        assert client.get("/api/v1/rules").json()["bands"] == {"high": 0.8, "medium": 0.6}
+    finally:
+        back = client.post("/api/v1/weights/apply", json={"set_id": None}, headers=auth).json()   # the defaults again
+    assert back["in_force"]["set"] is None and names.W_FIELD == 0.2 and weights.current()["names.W_FIELD"] == 0.2

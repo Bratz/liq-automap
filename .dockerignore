@@ -21,3 +21,9 @@
 !joins.py
 !memory.py
 !copybook.py
+!weights.py
+!weights.json
+!bench.py
+!bench/bancs/**
+!bench/custmast.json
+!samples/vsam/**

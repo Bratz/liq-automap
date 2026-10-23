@@ -69,7 +69,9 @@ first in a row, how far apart they are and how often each is filled; families an
 (several amounts, identifiers, flags) by fill, distinct values and value shares. An unplaced column that
 fits no member of a family is reported as possibly having no place in the target.
 
-The weights are set by hand. Weights learned from the bench, a feed-forward network and per-column
+The weights are set by hand, and kept in `weights.json` (33 of them, with what each does): an admin can change
+them on the Admin page (Weights), where a changed set is scored on the bench before it can be applied, and
+every set applied is kept. Weights learned from the bench, a feed-forward network and per-column
 distribution matching were measured and left out; a character-level CNN (`charcnn.py`) was not ahead
 either and sits behind an admin's choice, off by default and only where PyTorch is installed.
 

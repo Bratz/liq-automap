@@ -9,6 +9,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -32,6 +34,7 @@ import describe
 import copybook
 import joins
 import memory
+import weights
 import names
 import planner
 import rules
@@ -166,6 +169,7 @@ def get_mappers():
     global _mappers, _sources
     with _lock:
         if _mappers is None:
+            weights.apply(db.weights_in_force()[1])  # the admin's set, if one is in force: before anything is scored
             _mappers = article_model.load_tables(MODEL_DIR) or _train()
             _sources = _source_names()
         return _mappers
@@ -306,7 +310,8 @@ def health():
 def rule_catalogue():
     """The rules a target column can be filled by, for the page to build its editor from."""
     return {"rules": [{"rule": r, "family": family, "sources": n, "params": params} for r, (family, n, params) in rules.RULES.items()],
-            "date_formats": list(rules.DATE_FORMATS), "number_styles": list(rules.NUMBER_STYLES)}
+            "date_formats": list(rules.DATE_FORMATS), "number_styles": list(rules.NUMBER_STYLES),
+            "bands": {"high": weights.PAGE.get("page.HIGH", 0.8), "medium": weights.PAGE.get("page.MEDIUM", 0.6)}}
 
 
 def _threshold(table, settings=None):
@@ -749,6 +754,95 @@ def source_names_job(job_id: str):
     return _describing[job_id]
 
 
+# ---- the hand-set weights and thresholds (weights.py): an admin's sets, scored on the bench before they are applied ----
+
+class WeightSet(BaseModel):
+    weights: dict[str, float]  # the values to change: the rest keep their defaults
+    note: str = ""
+
+
+_scoring = threading.Lock()  # one set scored at a time: the bench is minutes of the machine's time
+BENCH_TIMEOUT = 1800
+
+
+def _bench(values):
+    """The bench's figures for a set of weights, run in a process of its own (the server's weights are not touched):
+    CUSTMAST against the BaNCS tables, as a CSV with and without names in words and as its mainframe file with its
+    copybook. A set's figures are kept by its values, so the set in force is scored once."""
+    key = "weights_bench:" + hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:16]
+    if db.setting(key):
+        return json.loads(db.setting(key))
+    out = Path(tempfile.mkdtemp()) / "bench.json"
+    given = out.with_name("weights.json")
+    given.write_text(json.dumps(values), encoding="utf-8")
+    done = subprocess.run([sys.executable, "bench.py", "--weights-check", str(given), "--out", str(out)], cwd=Path(__file__).resolve().parent.parent,
+                          capture_output=True, text=True, timeout=BENCH_TIMEOUT)
+    if done.returncode or not out.exists():
+        said = (done.stderr or done.stdout).strip().splitlines()
+        raise RuntimeError(said[-1] if said else f"exit {done.returncode}")
+    figures = json.loads(out.read_text(encoding="utf-8"))
+    db.set_setting(key, json.dumps(figures))
+    return figures
+
+
+def _score_set(set_id, values):
+    """Score a set and the set in force beside it, one at a time."""
+    with _scoring:
+        try:
+            db.set_weight_bench(set_id, "scored", {"this set": _bench(values), "in force": _bench(db.weights_in_force()[1])})
+        except Exception as e:  # never leave a set "scoring" for ever
+            db.set_weight_bench(set_id, "failed", {"error": str(e)[:300]})
+
+
+def _weights_view():
+    in_force, _ = db.weights_in_force()
+    return {"specs": weights.specs(), "defaults": weights.defaults(), "in_force": {"set": in_force, "weights": weights.current()},
+            "sets": db.weight_sets_all()}
+
+
+@app.get("/api/v1/weights", dependencies=[Depends(require_admin)])
+def list_weights():
+    """The hand-set weights and thresholds: what each is, its default, the value in force, and every set an admin
+    proposed, with what the bench made of it."""
+    get_mappers()
+    return _weights_view()
+
+
+@app.post("/api/v1/weights", dependencies=[Depends(require_admin)])
+def propose_weights(req: WeightSet):
+    """Keep a set and score it on the bench in the background (minutes); it can be applied once scored. Also how a
+    set downloaded from another deployment comes in."""
+    try:
+        values = weights.check(req.weights)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    values = {k: v for k, v in values.items() if v != weights.defaults()[k]}  # only what differs from the defaults
+    set_id = db.add_weight_set(values, " ".join(req.note.split())[:200])
+    threading.Thread(target=_score_set, args=(set_id, values), daemon=True).start()
+    return _weights_view()
+
+
+@app.post("/api/v1/weights/apply", dependencies=[Depends(require_admin)])
+def apply_weights(set_id: int | None = Body(None, embed=True)):
+    """Put a scored set in force (none: the defaults), from the next suggestion; no retrain. Every set stays kept, so
+    an earlier one, or the defaults, can be put back."""
+    if set_id is not None:
+        found = next((s for s in db.weight_sets_all() if s["id"] == set_id), None)
+        if found is None:
+            raise HTTPException(404, "no such set")
+        if found["status"] != "scored":
+            raise HTTPException(422, "a set is applied once the bench has scored it")
+    weights.apply(db.apply_weight_set(set_id))
+    return _weights_view()
+
+
+@app.get("/api/v1/weights/export", dependencies=[Depends(require_admin)])
+def export_weights():
+    """The set in force as JSON, every key with its value: to keep, compare, or propose on another deployment."""
+    in_force, _ = db.weights_in_force()
+    return {"set": in_force, "model_run": _run(), "weights": weights.current()}
+
+
 @app.post("/api/v1/describe")
 def describe_rules(file: UploadFile, table: str = Form(...), tables: str = Form(""), instructions: str = Form(""), source_object: str = Form(""), source_names: str = Form(""), reading: str = Form(""), others=Depends(_others)):
     """Start turning instructions (one per line) into rules for one target table; {"id"} to ask
@@ -981,7 +1075,7 @@ def save_mappings(file: UploadFile, tables: str = Form(...), table: str = Form(.
         counts.update(added=len(new), auto_approved=int((new.status == "auto_approved").sum()), pending=int((new.status == "pending").sum()))
         keep = lambda a: {k: a[k] for k in ("target", "rule", "sources", "params", "confidence", "basis") if k in a}
         db.add_shown((filename, raw), system, table, _run(),
-                     {"shown": [keep(a) for a in shown["assignments"]], "unused": shown["unused"],
+                     {"shown": [keep(a) for a in shown["assignments"]], "unused": shown["unused"], "weights": db.weights_in_force()[0],
                       "saved": [keep(a) for a in chosen], "not_migrated": left_out})
     if values:
         rows = pd.DataFrame([(system, name, sv, tv) for _, name, sv, tv in values],

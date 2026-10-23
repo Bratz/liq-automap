@@ -42,6 +42,7 @@ export type Plan = {
 // values say is to what the target's say (null = left out).
 export type Ranked = { source: string; score: number; votes?: number | null; name?: number | null; labels?: number | null; field?: number | null; table?: number | null; meaning?: number | null };
 export type RuleCatalogue = {
+  bands?: { high: number; medium: number }; // the confidences from which a suggestion is shown as High and as Medium
   rules: { rule: string; family: string; sources: number | null; params: string[] }[];
   date_formats: string[];
   number_styles: string[];
@@ -283,6 +284,19 @@ export const deleteSourceSystems = (token: string, sourceSystems: string[]) =>
 export type RuleAnswer = { target: string; rule: string; sources: string[]; params: Params; then?: { rule: string; params: Params }[] };
 // How single values are read: the linear model on character n-grams, or a character-level CNN where PyTorch is installed.
 export type ValueModels = { chosen: string; in_use: string; models: { kind: string; name: string; available: boolean }[] };
+
+// The hand-set weights and thresholds (weights.json): each set an admin proposed, scored on the bench before it is applied
+export type WeightSpec = { group: string; value: number; min: number; max: number; what: string };
+export type Figures = Record<string, { right: number; placed: number; "with a target": number }>;
+export type WeightSet = {
+  id: number; weights: Record<string, number>; note: string; status: "scoring" | "scored" | "failed";
+  bench: { "this set"?: Figures; "in force"?: Figures; error?: string } | null; created_at: string; applied_at: string;
+};
+export type Weights = { specs: Record<string, WeightSpec>; defaults: Record<string, number>; in_force: { set: number | null; weights: Record<string, number> }; sets: WeightSet[] };
+export const getWeights = (token: string) => call<Weights>("/weights", { headers: auth(token) });
+export const proposeWeights = (token: string, weights: Record<string, number>, note: string) => call<Weights>("/weights", json("POST", { weights, note }, token));
+export const applyWeights = (token: string, setId: number | null) => call<Weights>("/weights/apply", json("POST", { set_id: setId }, token));
+export const exportWeights = (token: string) => call<{ set: number | null; model_run: string; weights: Record<string, number> }>("/weights/export", { headers: auth(token) });
 export const getValueModel = (token: string) => call<ValueModels>("/value-model", { headers: auth(token) });
 export const setValueModel = (token: string, kind: string) => call<ValueModels>("/value-model", json("PUT", { kind }, token));
 export type Family = { what: string; columns: string[] };

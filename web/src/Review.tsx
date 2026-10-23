@@ -4,8 +4,10 @@ import {
   addRuleExample, deleteDictionary, deleteDraft, deleteRuleExample, deleteTarget, getAllDrafts, getChanges, getDictionaries, getProgress, getStatus, getFamilies, getWaiting, getValueModel, setValueModel, getRuleExamples, getTargets, proposeFamilies, getProposed, setFamilies, keepDictionary,
   readDictionary, readTargetZip, uploadTargetZip, readTargetData, uploadTargetData, setDemoTables, setRepeats, deleteMappings, deleteSourceSystems, deleteStructures, deleteValueMappings, getGlossary, getMappings, getNames, getSourceSystems, getStructures, importNames,
   getValueMappings, getTables, login, resetGlossaryEntry, retrain, setGlossaryEntry, setName, setStatusBulk, setStructureStatus, setThreshold, setValueStatus, STATUSES,
+  applyWeights, exportWeights, getWeights, proposeWeights,
 } from "./api";
-import type { DataRead, Progress, ServiceStatus, ValueModels, ZipRead } from "./api";
+import type { DataRead, Figures, Progress, ServiceStatus, ValueModels, Weights, ZipRead } from "./api";
+import { BANDS } from "./planState";
 import type { Changes, Dictionary, Families, Family, DictionaryRead, DictionaryRow, DraftInfo, GlossaryEntry, Targets, LogicalNames, Mapping, MappingStatus, Params, RuleAnswer, RuleExamples, SourceSystem, Status, StoredStructure, TargetTable, ValueMapping } from "./api";
 import { LABEL as RULE_LABEL, describe, describeRows } from "./ruleText";
 import { Alert, Badge, Button, cn, Help, Segmented, type Tone } from "./ui";
@@ -24,6 +26,7 @@ const PANELS = [
   { id: "examples", group: "Matching", label: "Rule builder examples", lead: "Shows the model what an instruction written in words should turn into.", when: "Counts from the next instruction" },
   { id: "model", group: "Matching", label: "Value model", lead: "How single values are read to say which target column they look like.", when: "Counts after a retrain" },
   { id: "approval", group: "Matching", label: "Automatic approval", lead: "The confidence from which a suggestion saved unchanged is approved without you.", when: "Counts from the next save" },
+  { id: "weights", group: "Matching", label: "Weights", lead: "How much each signal counts, and the thresholds for placing a column. Hand-set, not learned: a changed set is scored on the bench before it can be applied.", when: "Counts from the next suggestion" },
 ] as const;
 type PanelId = (typeof PANELS)[number]["id"];
 const WHEN_TONE = (when: string): Tone => (when === "Counts at once" ? "success" : when.includes("retrain") ? "warning" : "info");
@@ -1389,6 +1392,117 @@ function ValueModelPanel({ found, busy, onSet }: { found: ValueModels; busy: boo
   );
 }
 
+/** The hand-set weights and thresholds: each with its default and the value in force; a changed set is scored on the
+ * bench, shown beside the set in force, and applied by the admin. Every set is kept, so any can be put back. */
+function WeightsPanel({ found, busy, onPropose, onApply, onExport }: {
+  found: Weights; busy: boolean;
+  onPropose: (weights: Record<string, number>, note: string) => void; onApply: (setId: number | null) => void; onExport: () => void;
+}) {
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [note, setNote] = useState("");
+  const upload = useRef<HTMLInputElement>(null);
+  const inForce = found.in_force.weights;
+  const changed = Object.fromEntries(Object.entries(draft).filter(([k, v]) => v.trim() !== "" && Number(v) !== inForce[k]).map(([k, v]) => [k, Number(v)]));
+  const bad = Object.entries(changed).filter(([k, v]) => !Number.isFinite(v) || v < found.specs[k].min || v > found.specs[k].max).map(([k]) => k);
+  const groups = [...new Set(Object.values(found.specs).map((s) => s.group))];
+  const short = (k: string) => k.split(".")[1];
+  const figures = (f?: Figures) => (f ? Object.entries(f).map(([set, x]) => `${set}: ${x.right} of ${x["with a target"]} right`).join(" · ") : "");
+  return (
+    <section className="card-base">
+      <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
+        <h2 className="section-title">Weights and thresholds</h2>
+        <Help label="About weights">
+          The numbers that decide how much each signal counts (the column name, the values, the logical names, what values say, a
+          source system's memory) and from when a column is placed. They are set by hand and checked on the bench, not learned; the
+          learned weights are the value models, made at each retrain. Change one or more, score the set (a few minutes: the bench reads
+          CUSTMAST against the BaNCS tables), compare it with the set in force, and apply it if it is better. Every set is kept.
+        </Help>
+        <span className="flex-1" />
+        <span className="caption">In force: {found.in_force.set === null ? "the defaults" : `set ${found.in_force.set}`}</span>
+        <Button size="xs" variant="ghost" icon={<Download className="h-3.5 w-3.5" aria-hidden />} onClick={onExport}>Download</Button>
+        <input ref={upload} type="file" accept=".json" className="sr-only" aria-label="A set of weights to score"
+               onChange={async (e) => {
+                 const f = e.target.files?.[0];
+                 e.target.value = "";
+                 if (!f) return;
+                 try {
+                   const got = JSON.parse(await f.text());
+                   onPropose(got.weights ?? got, `uploaded from ${f.name}`);
+                 } catch {
+                   window.alert(`${f.name} is not a weights file (JSON).`);
+                 }
+               }} />
+        <Button size="xs" variant="ghost" icon={<Upload className="h-3.5 w-3.5" aria-hidden />} disabled={busy} onClick={() => upload.current?.click()}>Upload</Button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="data">
+          <thead><tr><th scope="col">Weight</th><th scope="col">What it does</th><th scope="col">Default</th><th scope="col">In force</th><th scope="col">New</th></tr></thead>
+          <tbody>
+            {groups.map((g) => [
+              <tr key={g}><td colSpan={5} className="label pt-4">{g}</td></tr>,
+              ...Object.entries(found.specs).filter(([, s]) => s.group === g).map(([k, s]) => (
+                <tr key={k}>
+                  <td className="font-mono text-[0.8125rem]" title={k}>{short(k)}</td>
+                  <td className="caption max-w-md">{s.what}</td>
+                  <td className="tabular-nums">{s.value}</td>
+                  <td className={cn("tabular-nums", inForce[k] !== s.value && "font-semibold")}>{inForce[k]}</td>
+                  <td>
+                    <input type="text" inputMode="decimal" className={cn("control-sm w-20 tabular-nums", bad.includes(k) && "border-error-500")} aria-label={`New value of ${k}`}
+                           placeholder={String(inForce[k])} value={draft[k] ?? ""} disabled={busy}
+                           onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))} />
+                  </td>
+                </tr>
+              )),
+            ])}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-edge-subtle px-4 py-3">
+        <input type="text" className="control-sm min-w-0 flex-1" placeholder="What this set is for (optional)" aria-label="Note on the set" value={note} maxLength={200}
+               onChange={(e) => setNote(e.target.value)} />
+        <Button size="xs" variant="accent" disabled={busy || Object.keys(changed).length === 0 || bad.length > 0}
+                onClick={() => { onPropose({ ...Object.fromEntries(Object.entries(inForce).filter(([k]) => inForce[k] !== found.defaults[k])), ...changed }, note); setDraft({}); setNote(""); }}>
+          {bad.length ? `Out of bounds: ${bad.map(short).join(", ")}` : Object.keys(changed).length ? `Score ${Object.keys(changed).length} changed` : "Change a value to score a set"}
+        </Button>
+      </div>
+      {found.sets.length > 0 && (
+        <div className="border-t border-edge-subtle px-4 py-3">
+          <h3 className="label mb-2">Sets</h3>
+          <ul className="m-0 list-none space-y-2 p-0">
+            {found.sets.map((s) => (
+              <li key={s.id} className={cn("rounded-lg border p-2.5", found.in_force.set === s.id ? "border-accent-500" : "border-edge")}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-body-sm">Set {s.id}</strong>
+                  <span className="caption">{s.created_at.slice(0, 16)}{s.note && ` · ${s.note}`}</span>
+                  <Badge tone={s.status === "scored" ? "success" : s.status === "failed" ? "error" : "info"} dot>{s.status === "scoring" ? "scoring on the bench…" : s.status}</Badge>
+                  {found.in_force.set === s.id && <Badge tone="info">in force</Badge>}
+                  <span className="flex-1" />
+                  {s.status === "scored" && found.in_force.set !== s.id && (
+                    <Button size="xs" variant="outline" disabled={busy} onClick={() => onApply(s.id)}>{s.applied_at ? "Put back" : "Apply"}</Button>
+                  )}
+                </div>
+                <div className="caption mt-1 font-mono text-[0.75rem]">
+                  {Object.keys(s.weights).length ? Object.entries(s.weights).map(([k, v]) => `${short(k)} ${found.defaults[k]} → ${v}`).join(", ") : "the defaults"}
+                </div>
+                {s.bench?.error && <div className="mt-1 text-body-sm text-error-700 dark:text-error-300">The bench failed: {s.bench.error}</div>}
+                {s.bench?.["this set"] && (
+                  <div className="mt-1 caption">
+                    <div>This set: {figures(s.bench["this set"])}</div>
+                    <div>The set in force then: {figures(s.bench["in force"])}</div>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {found.in_force.set !== null && (
+            <Button size="xs" variant="ghost" className="mt-2" disabled={busy} onClick={() => onApply(null)}>Put the defaults back</Button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Per table: the confidence from which an unchanged suggestion is approved on save. */
 function Thresholds({ tables, waiting, busy, onSet }: { tables: TargetTable[]; waiting: Mapping[]; busy: boolean; onSet: (table: string, value: number | null) => void }) {
   // of the suggestions now waiting for a table (saved unchanged, with a confidence), how many a level would have approved
@@ -1450,6 +1564,14 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
   const [examples, setExamples] = useState<RuleExamples | null>(null);
   const [families, setFamiliesFound] = useState<Families | null>(null);
   const [valueModel, setValueModelFound] = useState<ValueModels | null>(null);
+  const [weightsFound, setWeightsFound] = useState<Weights | null>(null);
+  // a set is scored in the background: look again until none is scoring
+  const scoring = !!weightsFound?.sets.some((s) => s.status === "scoring");
+  useEffect(() => {
+    if (!scoring || !token) return;
+    const timer = setInterval(() => void getWeights(token).then(setWeightsFound).catch(() => undefined), 10000);
+    return () => clearInterval(timer);
+  }, [scoring, token]);
   const [dictionaries, setDictionaries] = useState<Dictionary[]>([]);
   const [changes, setChanges] = useState<Changes | null>(null);
   const [targets, setTargets] = useState<Targets | null>(null);
@@ -1488,6 +1610,7 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
     getRuleExamples(token).then(setExamples).catch(fail);
     getFamilies(token).then(setFamiliesFound).catch(fail);
     getValueModel(token).then(setValueModelFound).catch(fail);
+    getWeights(token).then(setWeightsFound).catch(fail);
     getDictionaries(token).then(setDictionaries).catch(fail);
     getChanges(token).then(setChanges).catch(fail);
     getTargets(token).then(setTargets).catch(fail);
@@ -1951,6 +2074,39 @@ export default function Review({ part, enabled, visible, tables, onTables }: Pro
             void act(async () => {
               setFamiliesFound(await setFamilies(token, table, groups));
               return `The lookalike columns of ${table} are kept: retrain to use them.`;
+            })
+          }
+        />
+      )}
+      </Pane>
+      <Pane id="weights" now={panel}>
+      {weightsFound && (
+        <WeightsPanel
+          found={weightsFound}
+          busy={busy}
+          onPropose={(values, note) =>
+            void act(async () => {
+              setWeightsFound(await proposeWeights(token, values, note));
+              return "The set is kept and being scored on the bench: a few minutes. Its figures appear below, beside the set in force.";
+            })
+          }
+          onApply={(setId) =>
+            void act(async () => {
+              const got = await applyWeights(token, setId);
+              setWeightsFound(got);
+              if (got.in_force) Object.assign(BANDS, { high: got.in_force.weights["page.HIGH"], medium: got.in_force.weights["page.MEDIUM"] });
+              return setId === null ? "The defaults are in force, from the next suggestion." : `Set ${setId} is in force, from the next suggestion.`;
+            })
+          }
+          onExport={() =>
+            void act(async () => {
+              const got = await exportWeights(token);
+              const a = document.createElement("a");
+              a.href = URL.createObjectURL(new Blob([JSON.stringify(got, null, 1)], { type: "application/json" }));
+              a.download = `weights_${got.set ?? "defaults"}.json`;
+              a.click();
+              URL.revokeObjectURL(a.href);
+              return "The weights in force are downloaded.";
             })
           }
         />

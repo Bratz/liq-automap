@@ -29,7 +29,8 @@ export const ONE_SIDED = [HEADER_ONLY, VALUES_ONLY, BESIDE, FAMILY, SPEC_DEFAULT
 // sources with headers that say something, 1,369 placements at 0.8 and above, 11 wrong; of the 1,301
 // resting on header and values, 2 wrong. On the two sample files, 28 placements at 0.6 and above, none
 // wrong; the three wrong ones were all below 0.6.
-export const levelOf = (r: { basis: string; confidence: number }) => band(r.basis === APPROVED, r.confidence, 0.8, 0.6);
+export const BANDS = { high: 0.8, medium: 0.6 }; // as the server's weights say (page.HIGH, page.MEDIUM), once the rule catalogue is read
+export const levelOf = (r: { basis: string; confidence: number }) => band(r.basis === APPROVED, r.confidence, BANDS.high, BANDS.medium);
 // Code values: the score is how the label matched (1 exact, 0.95 a word, 0.85 initials, 0.8 a prefix, 0.7 one letter).
 export const valueLevel = (v: ValueRow) => band(v.basis === "approved earlier", v.confidence, 0.8, 0.5);
 

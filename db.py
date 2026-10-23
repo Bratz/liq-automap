@@ -153,6 +153,19 @@ source_names = sa.Table(
     sa.Column("name", sa.Text, nullable=False),
 )
 
+# Sets of the hand-set weights and thresholds (weights.py): each as an admin proposed it, with what the bench made of
+# it, and whether it was applied. The set in force is the setting "weights"; none: weights.json's defaults.
+weight_sets = sa.Table(
+    "weight_sets", metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("weights", sa.Text, nullable=False),               # JSON {key: value}: only those that differ from the defaults
+    sa.Column("note", sa.Text, nullable=False, server_default=""),
+    sa.Column("status", sa.Text, nullable=False, server_default="scoring"),  # scoring, scored, failed
+    sa.Column("bench", sa.Text, nullable=False, server_default=""),  # JSON: the bench's figures for it
+    sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+    sa.Column("applied_at", sa.DateTime(timezone=True)),           # the last time it was put in force
+)
+
 # Examples an admin gives the rule builder for a table: an instruction and the rule it should give.
 rule_examples = sa.Table(
     "rule_examples", metadata,
@@ -575,6 +588,49 @@ def set_target(table, fields=None):
         conn.execute(sa.delete(target_tables).where(target_tables.c.table_name == table))
         if fields is not None:
             conn.execute(sa.insert(target_tables).values(table_name=table, **fields))
+
+
+def add_weight_set(values, note=""):
+    with get_engine().begin() as conn:
+        return conn.execute(sa.insert(weight_sets).values(weights=json.dumps(values, sort_keys=True), note=note)).inserted_primary_key[0]
+
+
+def set_weight_bench(set_id, status, bench):
+    with get_engine().begin() as conn:
+        conn.execute(sa.update(weight_sets).where(weight_sets.c.id == set_id).values(status=status, bench=json.dumps(bench)))
+
+
+def weight_sets_all():
+    """Every set, newest first: [{"id", "weights", "note", "status", "bench", "created_at", "applied_at"}]."""
+    with get_engine().connect() as conn:
+        rows = conn.execute(sa.select(weight_sets).order_by(weight_sets.c.id.desc())).mappings().all()
+    return [{**dict(r), "weights": json.loads(r["weights"]), "bench": json.loads(r["bench"]) if r["bench"] else None,
+             "created_at": str(r["created_at"] or ""), "applied_at": str(r["applied_at"] or "")} for r in rows]
+
+
+def apply_weight_set(set_id):
+    """Put a set in force (None: the defaults); returns its weights."""
+    with get_engine().begin() as conn:
+        if set_id is None:
+            conn.execute(sa.delete(settings).where(settings.c.key == "weights"))
+            return {}
+        found = conn.execute(sa.select(weight_sets.c.weights).where(weight_sets.c.id == set_id)).scalar()
+        if found is None:
+            raise KeyError(set_id)
+        conn.execute(sa.update(weight_sets).where(weight_sets.c.id == set_id).values(applied_at=sa.func.now()))
+        conn.execute(sa.delete(settings).where(settings.c.key == "weights"))
+        conn.execute(sa.insert(settings).values(key="weights", value=str(set_id)))
+        return json.loads(found)
+
+
+def weights_in_force():
+    """(set id or None, its weights) of the set in force."""
+    raw = setting("weights")
+    if not raw:
+        return None, {}
+    with get_engine().connect() as conn:
+        found = conn.execute(sa.select(weight_sets.c.weights).where(weight_sets.c.id == int(raw))).scalar()
+    return (int(raw), json.loads(found)) if found else (None, {})
 
 
 def setting(key, default=""):

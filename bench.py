@@ -13,6 +13,8 @@ target data only. Everything here is scored through planner.plan, as the site do
   python bench.py --joined   several source files joined for one target table (see joined()); also part of the full run
   python bench.py --bancs    CUSTMAST.csv against the four BaNCS tables of bench/bancs (IDS workbooks, BP_ADDRESS with
                              names only), as the site plans it, with and without names in words and target documents
+  python bench.py --weights-check FILE --out OUT   a set of hand-set weights (JSON {key: value}, see weights.json) scored on
+                             --bancs and --copybook, the figures written to OUT: what Admin > Weights runs before a set is applied
   python bench.py --copybook CUSTMAST read from its fixed-width EBCDIC file with its copybook (phase D): the copybook's names
                              and 88-level labels, against the CSV with and without names a reviewer would accept
   python bench.py --memory   a source system's memory (phase C): CUSTMAST's truth approved, then a second file of the system
@@ -835,6 +837,14 @@ def main(argv):
         return weights(*targets(), SEEDS)
     if "--joined" in argv:
         return show_joined(*targets(), SEEDS[:1] if "--fast" in argv else SEEDS)
+    if "--weights-check" in argv:
+        import weights
+        weights.apply(weights.check(json.load(open(argv[argv.index("--weights-check") + 1], encoding="utf-8"))))
+        mappers = bancs_tables()
+        found = pd.concat([bancs(mappers), copybook_bancs(mappers)])
+        figures = {k: {"right": int(v["right"]), "placed": int(v["placed"]), "with a target": int(v["with a target"])} for k, v in report(found, "set").items()}
+        json.dump(figures, open(argv[argv.index("--out") + 1], "w", encoding="utf-8"), indent=1)
+        return
     if "--copybook" in argv:
         found = copybook_bancs()
         show("CUSTMAST against the BaNCS tables: CSV, or its fixed-width file read with its copybook", report(found, "set"))

@@ -1,6 +1,7 @@
 import { ArrowRightLeft, BookOpen, Library, Monitor, Moon, Settings, ShieldCheck, Sun, Workflow } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getHealth, getRules, getTables, type Health, type RuleCatalogue, type TargetTable } from "./api";
+import { BANDS } from "./planState";
 import Guide from "./Guide";
 import Predict from "./Predict";
 import Review from "./Review";
@@ -31,6 +32,7 @@ export default function App() {
         setHealth(h);
         setTables(t);
         setRules(r);
+        if (r.bands) Object.assign(BANDS, r.bands);
       })
       .catch((e: Error) => setError(e.message));
   }, []);

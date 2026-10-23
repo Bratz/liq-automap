@@ -1921,3 +1921,16 @@ tests, the bench, an entry here and a question before it is pushed.
   against scoring every label on BP_BASIC's four largest lists (Profession 3,312 labels, SUB_GROUP 312, and two
   more) with 592 values: 2,368 pairs, the same code and score in every one; 226 s to 22 s. BP_BASIC's first
   plan locally 256 s to 15 s, the same 29 columns filled; the copybook bench unchanged (21 right).
+
+### The hand-set weights out of the code (2026-10-23)
+- `weights.json` holds the 33 hand-set weights and thresholds (how the signals add up, placing, column names,
+  tables and rows, code values, memory, the page's High/Medium bands) with their defaults, bounds and what each
+  does; `weights.py` checks a set and puts it into the modules (`python weights.py` checks that the file says
+  what the code says). The learned weights stay what they were: the value models, saved at each retrain.
+- Admin > Weights, as the user chose: change any, score the set on the bench in the background
+  (`bench.py --weights-check`: CUSTMAST against the BaNCS tables, as CSV with and without names and as its
+  mainframe file; in a process of its own, so the server's weights are untouched; 7 to 8 minutes locally,
+  figures kept per set of values so the set in force is scored once), see it beside the set in force, apply it.
+  Every set is kept (`weight_sets`), any can be put back, and the defaults too; the set in force can be
+  downloaded and another uploaded (scored before it can be applied). A saved suggestion records the set it was
+  made with. The image now carries bench.py, bench/bancs, bench/custmast.json and samples/vsam for the scoring.

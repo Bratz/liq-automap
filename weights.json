@@ -1,0 +1,44 @@
+{
+  "about": "The hand-set weights and thresholds of the matcher and planner, with the values they have by default. Not learned: chosen by hand and checked on bench.py. An admin can change them on the Admin page (Weights); a changed set is scored on the BaNCS set first, and every set applied is kept. Keys are module.CONSTANT; page.* are the page's confidence bands.",
+  "weights": {
+    "article_model.W_HEADER": {"group": "How the signals add up", "value": 0.9, "min": 0, "max": 1, "what": "How much the best column-name match counts against the values' vote (times how good that match is)"},
+    "names.W_FIELD": {"group": "How the signals add up", "value": 0.2, "min": 0, "max": 2, "what": "Logical names: a source column's name in words against a target's name and document"},
+    "names.W_TABLE": {"group": "How the signals add up", "value": 0.2, "min": 0, "max": 2, "what": "Table names: the source object's name against the target table's"},
+    "names.W_MEANING": {"group": "How the signals add up", "value": 0.5, "min": 0, "max": 2, "what": "What a column's values say, compared by meaning with what a target's values say"},
+    "memory.W_MEMORY": {"group": "How the signals add up", "value": 0.5, "min": 0, "max": 2, "what": "The source system's memory: a column like one approved before, toward that column's target"},
+
+    "planner.PLACE_FROM": {"group": "Placing a column", "value": 0.3, "min": 0, "max": 1, "what": "A source column is placed in a target from this score"},
+    "planner.GENERATE_BELOW": {"group": "Placing a column", "value": 0.5, "min": 0, "max": 1, "what": "A running number (ROW_ID) is generated when no source column scores this much for it"},
+    "planner.FAMILY_FROM": {"group": "Placing a column", "value": 0.9, "min": 0, "max": 1, "what": "Among lookalike target columns, a column is placed by what each is like from this standing"},
+    "planner.SPREAD_FROM": {"group": "Placing a column", "value": 0.5, "min": 0, "max": 1, "what": "Among lookalike dates, a column is placed by order and gaps alone from this standing"},
+    "planner.ORDER_KEPT": {"group": "Placing a column", "value": 0.95, "min": 0.5, "max": 1, "what": "Two date columns keep an order when one is the earlier in this share of rows"},
+    "planner.SPLIT_MIN": {"group": "Placing a column", "value": 0.4, "min": 0, "max": 1, "what": "A column is split when two of its pieces each fit their target at least this well"},
+    "planner.SPLIT_EXTRA": {"group": "Placing a column", "value": 0.2, "min": 0, "max": 1, "what": "Once split, a further piece (a middle name) is placed at this lower bar"},
+    "planner.SPLIT_MARGIN": {"group": "Placing a column", "value": 0.05, "min": 0, "max": 1, "what": "The pieces together must beat the whole column's best fit by this much"},
+    "planner.PIECE_HINT": {"group": "Placing a column", "value": 0.3, "min": 0, "max": 1, "what": "Added, for choosing only, where a piece's position matches the target's name (first word to first name)"},
+    "automap.ELSEWHERE_CONFIDENCE": {"group": "Placing a column", "value": 0.7, "min": 0, "max": 1, "what": "Confidence of a mapping approved for another source system: a strong hint, below High"},
+
+    "automap.SOUNDS_ALIKE": {"group": "Column names", "value": 0.9, "min": 0, "max": 1, "what": "Two words that sound alike count this much as a match; a name this alike is placed before any pair resting on values"},
+    "automap.GLUED": {"group": "Column names", "value": 0.8, "min": 0, "max": 1, "what": "A name written without separators, as an abbreviation of the other (licnum = license number)"},
+    "automap.VALUES_DISAGREE": {"group": "Column names", "value": 0.1, "min": 0, "max": 1, "what": "Below this share of values supporting the target, a pair rests on the header only"},
+    "automap.HEADER_SUPPORTS": {"group": "Column names", "value": 0.3, "min": 0, "max": 1, "what": "Below this name likeness, a pair rests on the values only"},
+
+    "structure.MATCHED": {"group": "Tables and rows", "value": 0.6, "min": 0, "max": 1, "what": "A source column names a target column from this likeness (which tables a file feeds)"},
+    "structure.EXCLUSIVE": {"group": "Tables and rows", "value": 0.1, "min": 0, "max": 1, "what": "...and by this much more than in any other table, to count as that table's own"},
+    "structure.NAMES_TABLE": {"group": "Tables and rows", "value": 0.75, "min": 0, "max": 1, "what": "A record-type value names a table from this likeness"},
+    "structure.LEANS": {"group": "Tables and rows", "value": 0.3, "min": 0, "max": 1, "what": "Below MATCHED but from here up, a column still goes to the table its name is closest to"},
+    "structure.NAMED_TABLE": {"group": "Tables and rows", "value": 0.5, "min": 0, "max": 1, "what": "The table term from which a table counts as the one the source object is named after"},
+
+    "codemap.MIN_SCORE": {"group": "Code values", "value": 0.7, "min": 0, "max": 1, "what": "A source value is matched to a code's description from this score"},
+    "codemap.BY_MEANING": {"group": "Code values", "value": 0.6, "min": 0, "max": 1, "what": "Confidence shown for a code offered by meaning alone (never High)"},
+    "names.MEANS_FROM": {"group": "Code values", "value": 0.5, "min": 0, "max": 1, "what": "A value is offered the code whose description it is this much nearer to by meaning than to the average"},
+    "names.MEANS_AHEAD": {"group": "Code values", "value": 0.05, "min": 0, "max": 1, "what": "...and by this much nearer than to the next"},
+
+    "memory.HEADER_ALIKE": {"group": "Memory of a source system", "value": 0.6, "min": 0, "max": 1, "what": "A column may be a remembered one from this header likeness (to its header or name)"},
+    "memory.VALUES_ALIKE": {"group": "Memory of a source system", "value": 0.7, "min": 0, "max": 1, "what": "...and from this likeness of their values"},
+    "memory.AMBIGUOUS": {"group": "Memory of a source system", "value": 0.15, "min": 0, "max": 1, "what": "Two remembered columns of different targets this close: memory says nothing"},
+
+    "page.HIGH": {"group": "The page", "value": 0.8, "min": 0, "max": 1, "what": "A suggestion is shown as High from this confidence"},
+    "page.MEDIUM": {"group": "The page", "value": 0.6, "min": 0, "max": 1, "what": "...and as Medium from this one; below, Low: check"}
+  }
+}
