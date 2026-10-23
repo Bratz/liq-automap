@@ -394,7 +394,8 @@ CUSTMAST = Path("bench/custmast.json")  # the file, per table its repeating grou
 def bancs_tables():
     """(mappers, the folders' parts) for the tables of BANCS, trained as the site trains uploaded tables."""
     parts = [[{}, {}, {}, {}, [], [], {}, {}, {}]]
-    for d in sorted(p for p in BANCS.glob("*") if (p / automap.DATATYPES_FILE).exists()):
+    # with the repository's own target (BP_DOCUMNT), as on the live site: a set can go to it as well
+    for d in sorted(p for p in [*BANCS.glob("*"), *Path("targets").glob("*")] if (p / automap.DATATYPES_FILE).exists()):
         tables = automap.load_tables(d)
         parts.append([tables, automap.load_datatypes(d, tables), *automap.load_codes(d), automap.load_mandatory(d), automap.load_keys(d),
                       automap.load_names(d), automap.load_spec(d), automap.load_documents(d)])
@@ -403,7 +404,8 @@ def bancs_tables():
         for into, add in zip(merged, part):
             into.update(add) if isinstance(into, dict) else into.extend(add)
     tables, datatypes, links, codes, mandatory, keys, logical, spec, documents = merged
-    return article_model.fit_tables(tables, datatypes, (), links, codes, mandatory, keys, logical, None, None, spec, documents)
+    fitted = article_model.fit_tables(tables, datatypes, (), links, codes, mandatory, keys, logical, None, None, spec, documents)
+    return {t: fitted[t] for t in sorted(fitted)}  # in the order the site has them: a tie went to BP_DOCUMNT there, not here
 
 
 def bancs(mappers=None):
@@ -464,6 +466,9 @@ def copybook_bancs(mappers=None):
     return pd.DataFrame(records)
 
 
+REPEATS_SET = {"BP_IDENTFN": True}  # as an admin set it on the live site: its sample has one row per customer, its target several
+
+
 def tables_bancs(mappers=None, names_said=None):
     """Which tables CUSTMAST is found to feed, and the numbered set each takes (structure.suggest, as Find target tables
     does), against the truth: with no names, with the names a reviewer would accept, and with names_said (another
@@ -478,7 +483,7 @@ def tables_bancs(mappers=None, names_said=None):
     rows = []
     for label, said in ways.items():
         names.CONTEXT.set({"columns": said, "tables": {}})
-        found = {e["table"]: e for e in structure.suggest(mappers, src)}
+        found = {e["table"]: e for e in structure.suggest(mappers, src, repeats=REPEATS_SET)}
         names.CONTEXT.set(None)
         for t in mappers:
             want, got = t in case["tables"], found[t]["suggested"]

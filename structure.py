@@ -252,13 +252,13 @@ def filter_values(src, keep=()):
     return out
 
 
-def set_likeness(sub):
+def set_likeness(sub, bar=MATCHED):
     """How alike a numbered set and a table are, as Cupid has it for two structures (Madhavan, Bernstein, Rahm,
     "Generic Schema Matching with Cupid", VLDB 2001): the share of the leaves of both, the set's columns and the
-    table's, with a strong link (a likeness from MATCHED) to some leaf of the other. sub: (set column, target).
+    table's, with a strong link (a likeness from bar) to some leaf of the other. sub: (set column, target).
     Many set columns that all name one target count for little: ADR1-CITY, ADR1-PIN ... each like BP_BASIC's
     SHRT_ADRS1 (Short Address 1) once named in words, against BP_ADDRESS's CITY, ADDRS_SHRTCODE, STATE."""
-    strong = sub >= MATCHED
+    strong = sub >= bar
     return float((strong.any(axis=1).sum() + strong.any(axis=0).sum()) / sum(sub.shape)) if sub.size else 0.0
 
 
@@ -271,12 +271,25 @@ def set_columns(spec):
     return list(g["members"][0]) if g else []
 
 
-def _groups(mappers, columns, sim, templates, repeats=None):
+def _leaves(mapper, src, cols):
+    """(set column, target) of the matcher's full score, as a column is placed with: names, the values' vote, code
+    labels, logical names. Cupid's leaf likeness is the elements' combined one, not their names alone: by names,
+    CUSTMAST's Identity Document Type / Expiry Date went to BP_DOCUMNT's Document Level Type / Expiry Date, while
+    58% of ID1-TYP's values (PAN, VOTR...) are codes of BP_IDENTFN's IDENTIFIER_TYP and none of BP_DOCUMNT's lists."""
+    classes = list(mapper.name_model.classes)
+    out = np.zeros((len(cols), len(classes)))
+    for r in mapper.match(src[cols], k=len(classes)).itertuples():
+        out[cols.index(r.source_column), classes.index(r.target)] = r.score
+    return out
+
+
+def _groups(mappers, columns, sim, templates, repeats=None, src=None):
     """{table: {"members": [[columns]]}}: the repeating groups of a row and the table each feeds.
     Numbered templates form one set by their first word (adr # typ, adr # ln1: the addresses; id # typ: the
     identifiers; coll id #, coll value #: the collateral). A set may feed a table when at least two of its templates name
     different columns of it and they share at least two numbers; it is given to the one such table it is most alike
-    (set_likeness), and a table takes one set at most. A table whose target data holds one row per parent (repeats
+    (set_likeness, on the full score of each column from the bar a column is placed from: _leaves; on the names
+    alone without src), and a table takes one set at most. A table whose target data holds one row per parent (repeats
     False, learned at training) takes none.
     repeats: {table: True / False} an admin set, in place of what was learned."""
     sets = {}
@@ -295,7 +308,8 @@ def _groups(mappers, columns, sim, templates, repeats=None):
             if len({int(s.argmax()) for s, _ in fit}) >= 2 and len(numbers) >= 2:
                 # the rest of the set comes too, whatever its names match (adr # ln 1 beside adr # city)
                 members = [[tpl["columns"][n] for tpl in tpls if numbers <= set(tpl["columns"])] for n in sorted(numbers)]
-                alike = set_likeness(sim[t][[columns.index(c) for m in members for c in m]])
+                cols = [c for one in members for c in one]
+                alike = set_likeness(_leaves(m, src, cols), planner.PLACE_FROM) if src is not None else set_likeness(sim[t][[columns.index(c) for c in cols]])
                 offers.append((alike, lead, t, members))
     out, given = {}, set()
     for _, lead, t, members in sorted(offers, key=lambda o: o[0], reverse=True):
@@ -337,7 +351,7 @@ def suggest(mappers, src, approved=(), table_terms=None, repeats=None):
         if len(named) >= 2 and sum(map(len, named.values())) * 2 >= len(values) and len(named) > len(routes.get("named", {})):
             routes = {"column": column, "named": named}
 
-    groups = _groups(mappers, columns, sim, templates, repeats)
+    groups = _groups(mappers, columns, sim, templates, repeats, src)
     out = []
     for t, m in mappers.items():
         classes = list(m.name_model.classes)

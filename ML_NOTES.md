@@ -1971,3 +1971,28 @@ tests, the bench, an entry here and a question before it is pushed.
 - Map a file: Find target tables now waits for the model's names, with the time left by how long it took per
   column last time (the setting names_seconds_per_column), then finds the tables with them in use. "Go on
   without them" finds the tables at once, as before.
+
+### Why the identifiers went to BP_DOCUMNT, and a set's likeness on the full score (2026-10-23)
+- On the live site CUSTMAST's ID set (ID1-TYP ... ID2-EXP-DT) went to BP_DOCUMNT, leaving ID-TYP and ID-NO unused
+  and BP_IDENTFN with nonsense (the title as Valid Till). The bench had no BP_DOCUMNT and listed the tables in
+  another order, so it never met the choice.
+- Three causes. (1) By names alone BP_IDENTFN and BP_DOCUMNT tie for the set (0.323 each, no names and the
+  model's names), and the site lists its tables alphabetically: the tie went to BP_DOCUMNT. (2) Named "Identity
+  Document Type / Number / Issue Date / Expiry Date" (the first CSV dictionary), the set shares words with
+  BP_DOCUMNT (Document Level Type, Issue date, Expiry Date: 0.452 against 0.323). (3) In the bench, BP_IDENTFN takes
+  no set at all: its sample has one row per customer (50 rows, 50 customers), so `repeats` learned False; the
+  live site has the admin's "Takes them".
+- The values said the other: 58% of ID1-TYP's values (PAN, VOTR, CIN, BRTH ...) are codes of BP_IDENTFN's
+  IDENTIFIER_TYP list (d_BPNationalID), none of BP_DOCUMNT's (its lists are loan and account documents).
+- Change, grounded in Cupid (whose leaf likeness is the elements' combined one) and COMA (instance matchers beside
+  name matchers): a set column links to a target by the matcher's full score (names, the values' vote, code labels,
+  logical names) from the bar a column is placed from (planner.PLACE_FROM), not by its name alone
+  (`structure._leaves`). About 2 to 5 s more per Find target tables locally (a match of the set's columns per table).
+- The bench now has BP_DOCUMNT among the BaNCS tables, the tables in the site's order, and BP_IDENTFN's "Takes
+  them" (`bench.REPEATS_SET`). `--tables` with four kinds of names (none, a reviewer's, the live model's, the CSV
+  dictionary's): 15 of 20 right tables and 12 of 20 right sets before, 18 and 18 after. The two left were the CSV
+  dictionary's: by its words the set is still nearer BP_DOCUMNT (0.387 against 0.355 on the full score: Cupid
+  counts links, and BP_DOCUMNT has many date columns). The user chose to word the dictionary as the target does
+  (Identification Type / Number / Issue Date / Valid Till) rather than rule links out by code lists: 20 of 20.
+- `samples/vsam/CUSTMAST_metadata.xlsx`: CUSTMAST.csv's own dictionary, as an RDBMS would give it (the user's
+  choice: field names as the CSV's headers, not the copybook's; CIF-NO the key; NOT NULL where every row is filled).
