@@ -2010,3 +2010,23 @@ tests, the bench, an entry here and a question before it is pushed.
   Simulated sources and the real files: the same right and placed. Mixed, so left out (the user's rule).
 - The cause underneath: BP_IDENTFN's sample IDENTIFIER_VALUE is made-up digits, not passport or PAN numbers, so the
   values cannot tell an identity number from a customer number. Realistic sample values would let them.
+
+### A model of values and metadata together, trained on the target: tried and stopped (2026-10-23)
+- The question: a model trained on the target data and its data model, not a CNN on values alone. Built as an
+  experiment (`joint.py`, not kept): the bge-small embedding server, frozen, embeds each column's words (logical name,
+  long description and comments, datatype; for a source, its name in words or header) and its values (the mean of up
+  to 20 distinct values); a logistic regression over the element-wise products and the four cross likenesses says
+  "the same column". Trained on the BaNCS tables alone, Magneto's recipe: each column's other half of rows, perturbed,
+  its header mangled or written as its logical name, against its own column and every other column of its table.
+  Added to a column's score as a term (as names.combine adds one), the planner planning with it.
+- CUSTMAST against the BaNCS tables (36 columns with a target; right / placed / precision):
+  no names 17/30/0.57 -> 19/21/0.91 at weight 0.5 (18/22/0.82 at 1.0): it mostly took wrong placements away;
+  with the names a reviewer would accept 20/34/0.59 -> 18/30/0.60 (18/25/0.72 at 1.0); the mainframe file with its
+  copybook 23/34/0.68 -> 21/32/0.66 (20/30/0.67). Mixed, so not taken (the user's rule).
+- Likely why it lost with names: averaging the term in lowers every score, and right but modest pairs (0.3 to 0.35)
+  fall under the 0.3 a column is placed from. Not checked column by column.
+- Not tried, if it is taken up again: the joint score only to re-rank a column's top three targets (Magneto's
+  retrieve-then-re-rank, which cannot pull a right pair under the bar), or only for columns with no name in words;
+  more target tables to learn from (five, about 210 columns, here); the simulated sources and the CSV dictionary.
+- What no model fixes here: BP_IDENTFN's made-up IDENTIFIER_VALUE sample (digit strings) teaches any model that an
+  identifier value is a digit string.
