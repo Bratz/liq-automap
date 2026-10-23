@@ -1942,3 +1942,32 @@ tests, the bench, an entry here and a question before it is pushed.
   in every set at 0.2 and 0.35: the simulated sources have no names in words, and the System A file places the
   same columns. Not mixed, so applied (2026-10-23, by the user). The gain rests on the draft truth of CUSTMAST,
   not yet checked by the user, and on one file.
+
+### A newcomer's CUSTMAST, and numbered sets given to a table as a whole (2026-10-23)
+- Tried on the live site as someone new would: CUSTMAST.csv, a new source system, Find target tables, Suggest.
+  The tables were found by headers alone, while the model wrote the column names (about 6 minutes for 48
+  columns, with no estimate); the names were then not used until "Use these names". With them, BP_ADDRESS
+  dropped out of the tables found, though 18 columns named it.
+- Why BP_ADDRESS dropped out: named in words, each address column is also like other tables' address columns
+  (Address City: BP_CONTACT.SITE_ADDS 0.79, BP_BASIC.SHRT_ADRS1 0.64), so few stay BP_ADDRESS's own (0.1 better
+  than any other table), and the two left both name STATE.
+- The fix follows Cupid (Madhavan, Bernstein, Rahm, "Generic Schema Matching with Cupid", VLDB 2001): two
+  structures are as alike as the share of the leaves of both with a strong link (a likeness from the acceptance
+  threshold, here MATCHED 0.6) to some leaf of the other (`structure.set_likeness`). A numbered set is given to
+  the table it is most alike, and that table is suggested ("numbered set"); a table takes one set at most.
+  CUSTMAST: the address set 0.46 / 0.52 (no names / names) for BP_ADDRESS against 0.12 / 0.14 for BP_BASIC
+  and 0.10 / 0.23 for BP_CONTACT; the identifiers 0.32 for BP_IDENTFN. Many set columns that all name
+  SHRT_ADRS1 count for little: one leaf on the table's side.
+- Cupid's boost (c_inc 1.2): the set's columns are raised towards the table given the set
+  (`structure.SET_BOOST`, Admin > Weights), for choosing only: the confidence shown is the unboosted score.
+  Shown boosted at first, a wrong ADR1-TYP rose from 0.92 to 1.0.
+- `bench.py --tables`, new: the tables found and each one's set against the truth. Until now the bench gave the
+  tables as the truth has them, which is how the drop-out went unseen. 12 of 12 right with no names, with the
+  names a reviewer would accept, and with the names the live model wrote.
+- `bench.py --bancs`, names a reviewer would accept: 18 -> 20 right of 36 (ADR1-LN1, ADR1-LN2 now placed, right),
+  31 -> 34 placed (ID1-NO now placed, wrong, at 0.26: Low); no names 17 -> 17; the copybook bench unchanged
+  (20, 23); the simulated sources at their floor; all tests pass. Mixed in one table, kept by the user's choice
+  with the confidence unboosted. Run with the default weights (W_FIELD 0.2; the live site has 0.35).
+- Map a file: Find target tables now waits for the model's names, with the time left by how long it took per
+  column last time (the setting names_seconds_per_column), then finds the tables with them in use. "Go on
+  without them" finds the tables at once, as before.

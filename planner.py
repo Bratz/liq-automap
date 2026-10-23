@@ -349,9 +349,13 @@ def plan(mapper, src, log, source_system=""):
     ranked = mapper.match(src, k=len(targets))                     # every (source, target) pair, scored
     pair = {(r["source_column"], r["target"]): r for r in ranked.to_dict("records")}
     score = {k: float(r["score"]) for k, r in pair.items()}
+    # what the reviewer is shown: a numbered set's columns are raised towards the table given the set, for choosing
+    # only (article_model.match); the boost raised a wrong ADR1-TYP from 0.92 to 1.0 (CUSTMAST, 2026-10-23)
+    shown = {k: float(r.get("shown", r["score"])) for k, r in pair.items()}
     filled, used, out = {}, set(), []
 
     def add(target, rule, sources, params, confidence, basis, note=""):
+        confidence *= min((shown[(c, target)] / score[(c, target)] for c in sources if score.get((c, target))), default=1.0)
         a = {"target": target, "rule": rule, "sources": list(sources), "params": params or {},
              "confidence": round(float(confidence), 3), "basis": basis, "note": note}
         filled[target] = a
@@ -503,7 +507,7 @@ def plan(mapper, src, log, source_system=""):
             if seen is not None and abs(seen - kept) >= ORDER_KEPT:
                 ca, cb = a["sources"][0], b["sources"][0]
                 for x, c in ((a, cb), (b, ca)):
-                    x.update(sources=[c], confidence=round(score[(c, x["target"])], 3), basis=_basis(pair[(c, x["target"])]))
+                    x.update(sources=[c], confidence=round(shown[(c, x["target"])], 3), basis=_basis(pair[(c, x["target"])]))
 
     # 4c. lookalikes. Only among columns whose name says nothing: the score has said that a column is a date, or
     # one of a family, and cannot say which. Every way of giving the columns their targets is tried, and the

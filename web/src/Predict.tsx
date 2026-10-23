@@ -1,4 +1,4 @@
-import { ChevronDown, Download, FileSpreadsheet, Save, Search, Table2, Upload, Wand2, X } from "lucide-react";
+import { ChevronDown, Download, FileSpreadsheet, Loader2, Save, Search, Table2, Upload, Wand2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -66,6 +66,8 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const [named, setNamed] = useState<Record<string, string>>({});
   const [inUse, setInUse] = useState<Record<string, string>>({});
   const [naming, setNaming] = useState(""); // the model's job while it reads the columns; "" = not reading
+  const [waiting, setWaiting] = useState(false); // the tables are found once the model's names are in
+  const [left, setLeft] = useState<number | null>(null); // about how many seconds the model still needs
   // a fixed-width file: read with the copybook of the source object chosen for it, in a code page chosen for it
   const fixedWidth = !!file && /\.(dat|bin|ebc|vsam)$/i.test(file.name);
   const [books, setBooks] = useState<Copybooks | null>(null);
@@ -207,6 +209,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     setInUse({});
     setProposed(null);
     setNaming("");
+    setWaiting(false);
     setDraft(null);
     setFound(null);
     setPicked({});
@@ -240,21 +243,49 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (file && system.trim()) request({ what: "Looking for the target tables again", apply: () => void find(file).then(() => propose(file)) });
+    if (file && system.trim()) request({ what: "Looking for the target tables again", apply: () => void start(file) });
   };
 
   // ---- each column's name in words: proposed, checked by the reviewer, then used like a column name ----
-  const propose = async (f: File) => {
-    if (more.length) return; // several files: each has a dictionary, which names its columns
+  // The names come first and the tables are found with them: found by headers alone, BP_ADDRESS was missed and its
+  // columns went unused (CUSTMAST, 2026-10-23). The model takes minutes; the reviewer can go on without its names.
+  const start = async (f: File) => {
+    if (more.length) return void find(f); // several files: each has a dictionary, which names its columns
+    let got;
     try {
-      const got = await proposeNames(f, system.trim());
-      setProposed(got.columns);
-      setNamed({ ...Object.fromEntries(got.columns.map((c) => [c.column, c.name])), ...inUse }); // what the reviewer used stays
-      setNaming(got.job ?? "");
+      setStatus({ kind: "", text: "Reading the column names…" });
+      got = await proposeNames(f, system.trim());
     } catch (e) {
       setStatus({ kind: "error", text: `Column names: ${(e as Error).message}` });
+      return void find(f);
     }
+    const now = { ...Object.fromEntries(got.columns.map((c) => [c.column, c.name])), ...inUse }; // what the reviewer used stays
+    setProposed(got.columns);
+    setNamed(now);
+    setFound(null);
+    if (got.job && got.columns.some((c) => !now[c.column]?.trim())) { // a name still to come: wait for it
+      setStatus({ kind: "", text: "" });
+      setLeft(got.estimate);
+      setWaiting(true);
+      setNaming(got.job);
+    } else applyNames(now, f);
   };
+  const applyNames = (all: Record<string, string>, f: File) => {
+    const next = Object.fromEntries(Object.entries(all).filter(([, n]) => n.trim()));
+    setSourceNames(next);
+    setInUse(next);
+    void find(f);
+  };
+  const goWithout = () => {
+    setWaiting(false);
+    if (file) void find(file); // the names still come, to use later
+  };
+  useEffect(() => {
+    if (waiting && !naming && file) {
+      setWaiting(false);
+      applyNames(named, file);
+    }
+  }, [waiting, naming]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!naming) return;
     let stop = false;
@@ -265,6 +296,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
         // the model's names fill only what the reviewer has not written
         setProposed((all) => all && all.map((c) => (!c.by && got.names[c.column] ? { ...c, name: got.names[c.column], by: "model" } : c)));
         setNamed((now) => ({ ...now, ...Object.fromEntries(Object.entries(got.names).filter(([c, n]) => n && !now[c])) }));
+        setLeft(got.left);
         if (got.done) {
           setNaming("");
           if (got.message) setStatus({ kind: "error", text: `Column names: ${got.message}` });
@@ -291,6 +323,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
         if (file) void find(file);
       },
     });
+  const minutes = (s: number | null) => (s === null ? "a few minutes, the first time" : s < 60 ? "under a minute left" : `about ${Math.ceil(s / 60)} minutes left`);
   const downloadNames = () => {
     const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
     const csv = ["column,name", ...(proposed ?? []).map((c) => `${cell(c.column)},${cell(named[c.column] ?? "")}`)].join("\n");
@@ -574,7 +607,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             value={found.source_object} disabled={busy}
             onChange={(e) => {
               const next = e.target.value;
-              request({ what: "Changing the source object", apply: () => { setSourceObject(next); if (file) void find(file).then(() => propose(file)); } });
+              request({ what: "Changing the source object", apply: () => { setSourceObject(next); if (file) void start(file); } });
             }}
           >
             <option value="">No source dictionary</option>
@@ -609,9 +642,18 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
           </div>
         )}
         <Button type="submit" variant={found ? "outline" : "accent"} className="w-full" icon={<Search className="h-4 w-4" aria-hidden />}
-                disabled={busy || !file || !system.trim() || pending !== null || (fixedWidth && !bookObject)}>
+                disabled={busy || waiting || !file || !system.trim() || pending !== null || (fixedWidth && !bookObject)}>
           Find target tables
         </Button>
+        {waiting && (
+          <div role="status" className="space-y-1.5 rounded-lg border border-edge bg-surface-muted/40 p-2.5 caption">
+            <p className="m-0 flex items-center gap-1.5">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+              The model is writing the column names in words: {minutes(left)}. The tables are then found with them.
+            </p>
+            <Button size="xs" variant="ghost" onClick={goWithout}>Go on without them</Button>
+          </div>
+        )}
       </form>
 
       {proposed && !found?.files && (
@@ -625,7 +667,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
               as a dictionary for an admin to add on the Admin page, and the next file from this source starts with them.
             </Help>
             <span className="caption ml-auto">
-              {naming ? "the model is reading…" : `${new Set([...proposed.filter((c) => c.by === "dictionary" && c.name).map((c) => c.column), ...Object.keys(inUse)]).size} in use`}
+              {naming ? `the model is reading: ${minutes(left)}` : `${new Set([...proposed.filter((c) => c.by === "dictionary" && c.name).map((c) => c.column), ...Object.keys(inUse)]).size} in use`}
             </span>
             <ChevronDown className="h-3.5 w-3.5 text-neutral-400 transition-transform group-open:rotate-180" aria-hidden />
           </summary>

@@ -252,13 +252,32 @@ def filter_values(src, keep=()):
     return out
 
 
+def set_likeness(sub):
+    """How alike a numbered set and a table are, as Cupid has it for two structures (Madhavan, Bernstein, Rahm,
+    "Generic Schema Matching with Cupid", VLDB 2001): the share of the leaves of both, the set's columns and the
+    table's, with a strong link (a likeness from MATCHED) to some leaf of the other. sub: (set column, target).
+    Many set columns that all name one target count for little: ADR1-CITY, ADR1-PIN ... each like BP_BASIC's
+    SHRT_ADRS1 (Short Address 1) once named in words, against BP_ADDRESS's CITY, ADDRS_SHRTCODE, STATE."""
+    strong = sub >= MATCHED
+    return float((strong.any(axis=1).sum() + strong.any(axis=0).sum()) / sum(sub.shape)) if sub.size else 0.0
+
+
+SET_BOOST = 1.2  # Cupid's c_inc: a set's columns lean this much towards the table the set is given to (capped at 1)
+
+
+def set_columns(spec):
+    """The columns a table's rows read its numbered set from (the first member's names, as frame() renames them)."""
+    g = (spec or {}).get("group")
+    return list(g["members"][0]) if g else []
+
+
 def _groups(mappers, columns, sim, templates, repeats=None):
     """{table: {"members": [[columns]]}}: the repeating groups of a row and the table each feeds.
     Numbered templates form one set by their first word (adr # typ, adr # ln1: the addresses; id # typ: the
     identifiers; coll id #, coll value #: the collateral). A set may feed a table when at least two of its templates name
-    different columns of it and they share at least two numbers (identifiers may feed both an identification
-    and a document table); a table takes the one set that names most of its columns. A table whose target data
-    holds one row per parent (repeats False, learned at training) takes none.
+    different columns of it and they share at least two numbers; it is given to the one such table it is most alike
+    (set_likeness), and a table takes one set at most. A table whose target data holds one row per parent (repeats
+    False, learned at training) takes none.
     repeats: {table: True / False} an admin set, in place of what was learned."""
     sets = {}
     for tpl in templates:
@@ -276,10 +295,13 @@ def _groups(mappers, columns, sim, templates, repeats=None):
             if len({int(s.argmax()) for s, _ in fit}) >= 2 and len(numbers) >= 2:
                 # the rest of the set comes too, whatever its names match (adr # ln 1 beside adr # city)
                 members = [[tpl["columns"][n] for tpl in tpls if numbers <= set(tpl["columns"])] for n in sorted(numbers)]
-                offers.append(((len({int(s.argmax()) for s, _ in fit}), sum(s.max() for s, _ in fit)), t, members))
-    out = {}
-    for _, t, members in sorted(offers, key=lambda o: o[0], reverse=True):
-        out.setdefault(t, {"members": members})
+                alike = set_likeness(sim[t][[columns.index(c) for m in members for c in m]])
+                offers.append((alike, lead, t, members))
+    out, given = {}, set()
+    for _, lead, t, members in sorted(offers, key=lambda o: o[0], reverse=True):
+        if lead not in given and t not in out:
+            out[t] = {"members": members}
+            given.add(lead)
     return out
 
 
@@ -327,8 +349,9 @@ def suggest(mappers, src, approved=(), table_terms=None, repeats=None):
         terms = table_terms or {}
         closest = bool(terms) and terms.get(t, 0) >= NAMED_TABLE and terms.get(t, 0) == max(terms.values())
         by_columns = len(named) >= 2 or (len(named) == 1 and complete)
-        likely = by_columns or (closest and len(named) >= 1)
-        entry = {"table": t, "suggested": bool(likely), "basis": "column names" if by_columns or not likely else "table name",
+        by_set = t in groups  # a numbered set is most alike this table: its columns may all be like other tables' too
+        likely = by_columns or by_set or (closest and len(named) >= 1)
+        entry = {"table": t, "suggested": bool(likely), "basis": "column names" if by_columns or not likely else "numbered set" if by_set else "table name",
                  "matched": int(hit.sum()), "own": own, "filter": None, "group": None}
         if t in routes.get("named", {}):
             entry.update(suggested=True, basis="record type", filter={"column": routes["column"], "values": routes["named"][t]})
@@ -450,6 +473,10 @@ def demo():
     routes = filter_values(many)
     assert routes == {"rec": ["A", "B"]}              # id has a blank; name has three values in eight rows: an attribute, not a router
     assert filter_values(src) == {} and filter_values(src, keep=["rec"]) == {"rec": ["A", "B"]}   # four rows are too few to tell
+    # Cupid's likeness: four set columns naming four targets beat four naming one (Short Address 1), however high
+    one = np.array([[0.7, 0, 0, 0]] * 4)
+    four = np.eye(4) * 0.65
+    assert set_likeness(four) == 1.0 and set_likeness(one) == 5 / 8 and set_likeness(np.zeros((4, 4))) == 0.0
     print("ok")
 
 

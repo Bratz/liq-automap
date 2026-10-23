@@ -612,7 +612,8 @@ def _memory(system):
 def _plan(job, jobs, log, system):
     src = job["src"]
     # this table's own columns and logical names, and what the source system remembers
-    names.CONTEXT.set({**(job["context"] or {"columns": {}, "tables": {}}), "remembered": _memory(system) if system else []})
+    names.CONTEXT.set({**(job["context"] or {"columns": {}, "tables": {}}), "remembered": _memory(system) if system else [],
+                       "set": structure.set_columns(job["spec"])})
     out = set(_not_migrated(log, system, src.columns))
     cols = [c for c in structure.offered(get_mappers(), {j["table"]: j["spec"] for j in jobs}, job["table"], src, log, system) if c not in out]
     return planner.plan(job["mapper"], job["rows"][cols], log, system), cols
@@ -714,11 +715,16 @@ def _words():
     return describe.words(get_mappers())
 
 
+NAMES_RATE = "names_seconds_per_column"  # setting: how long the model took per column last time, for the page's estimate
+
+
 def _name_columns(state, rows, columns, source, examples=()):
     with _one_at_a_time:
         try:
+            state["started"] = time.time()  # waiting for the lock is not the model's time
             for i in range(0, len(columns), NAMES_PER_ASK):
                 state["names"].update(describe.source_names(rows, columns[i:i + NAMES_PER_ASK], source, examples))
+            db.set_setting(NAMES_RATE, f"{(time.time() - state['started']) / len(columns):.2f}")
         except Exception as e:  # never leave the page waiting on a job that died
             state["message"] = f"the model did not answer ({e})"
         finally:
@@ -741,18 +747,22 @@ def source_names(file: UploadFile, source_object: str = Form(""), source_system:
     if ask and describe.LLM_URL:
         if sum(not s["done"] for s in _describing.values()) >= MAX_WAITING:
             raise HTTPException(429, "the model is busy with other requests: try again in a minute")
-        job, state = os.urandom(8).hex(), {"names": {}, "done": False, "message": ""}
+        rate = float(db.setting(NAMES_RATE) or 0)
+        job, state = os.urandom(8).hex(), {"names": {}, "done": False, "message": "", "estimate": round(rate * len(ask)) if rate else None, "started": time.time()}
         _describing[job] = state
         threading.Thread(target=_name_columns, args=(state, src, ask, source["name"] or chosen, memory.examples(remembered)), daemon=True).start()
-    return {"columns": out, "job": job}
+    return {"columns": out, "job": job, "estimate": _describing[job]["estimate"] if job else None}
 
 
 @app.get("/api/v1/source-names/{job_id}")
 def source_names_job(job_id: str):
-    """{"names": {column: name}, "done", "message"}: what the model has written so far."""
+    """{"names": {column: name}, "done", "message", "left"}: what the model has written so far, and about how many
+    seconds are left by how long it took per column last time (None the first time)."""
     if job_id not in _describing or "names" not in _describing[job_id]:
         raise HTTPException(404, "no such request (the server may have restarted): ask again")
-    return _describing[job_id]
+    state = _describing[job_id]
+    left = None if state["estimate"] is None else max(0, round(state["estimate"] - (time.time() - state["started"])))
+    return {k: state[k] for k in ("names", "done", "message")} | {"left": left}
 
 
 # ---- the hand-set weights and thresholds (weights.py): an admin's sets, scored on the bench before they are applied ----

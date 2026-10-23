@@ -420,9 +420,10 @@ def bancs(mappers=None):
         for documents in (False, True):
             for t, m in mappers.items():
                 m.documents = kept[t] if documents else {}
-            names.CONTEXT.set({"columns": {c: n for c, n in case["names"].items() if n}, "tables": {}} if named else None)
+            said = {"columns": {c: n for c, n in case["names"].items() if n}, "tables": {}} if named else {"columns": {}, "tables": {}}
             label = f"{'names' if named else 'no names'}, {'documents' if documents else 'no documents'}"
             for t, c in case["tables"].items():
+                names.CONTEXT.set({**said, "set": structure.set_columns(specs[t])})  # as the site plans a table (api/main.py _plan)
                 rows = structure.frame(src, specs[t])
                 offered = structure.offered(mappers, specs, t, src)
                 truth = {col: f"{t}.{c['truth'][col]}" if col in c["truth"] else None for col in rows.columns}
@@ -453,14 +454,39 @@ def copybook_bancs(mappers=None):
         tables = {t: {"group": [[named(x) for x in m] for m in c["group"]] if c["group"] else None, "truth": {named(k): v for k, v in c["truth"].items()}}
                   for t, c in case["tables"].items()}
         specs = {t: {"filter": None, "group": {"members": c["group"]} if c["group"] else None} for t, c in tables.items()}
-        names.CONTEXT.set(context)
         for t, c in tables.items():
+            names.CONTEXT.set({**(context or {"columns": {}, "tables": {}}), "set": structure.set_columns(specs[t])})
             frame = structure.frame(src, specs[t])
             offered = structure.offered(mappers, specs, t, src)
             truth = {col: f"{t}.{c['truth'][col]}" if col in c["truth"] else None for col in frame.columns}
             records += score(mappers[t], frame[offered], truth, set=label, table=t)
         names.CONTEXT.set(None)
     return pd.DataFrame(records)
+
+
+def tables_bancs(mappers=None, names_said=None):
+    """Which tables CUSTMAST is found to feed, and the numbered set each takes (structure.suggest, as Find target tables
+    does), against the truth: with no names, with the names a reviewer would accept, and with names_said (another
+    reading, such as the model's). Until 2026-10-23 the bench gave the tables as the truth has them, and BP_ADDRESS
+    dropping out once the columns were named went unseen."""
+    case = json.load(open(CUSTMAST, encoding="utf-8"))
+    src = pd.read_csv(case["file"], dtype=str, keep_default_na=False)
+    mappers = mappers or bancs_tables()
+    ways = {"no names": {}, "names a reviewer would accept": {c: n for c, n in case["names"].items() if n}}
+    if names_said:
+        ways["names given"] = names_said
+    rows = []
+    for label, said in ways.items():
+        names.CONTEXT.set({"columns": said, "tables": {}})
+        found = {e["table"]: e for e in structure.suggest(mappers, src)}
+        names.CONTEXT.set(None)
+        for t in mappers:
+            want, got = t in case["tables"], found[t]["suggested"]
+            want_set = sorted(case["tables"][t]["group"] or []) if want else []
+            got_set = sorted((found[t]["group"] or {}).get("members") or [])
+            rows.append({"set": label, "table": t, "wanted": want, "suggested": got, "basis": found[t]["basis"],
+                         "right table": want == got, "right set": want_set == got_set})
+    return pd.DataFrame(rows)
 
 
 def remembered_from(src, tables, names_said=None):
@@ -844,6 +870,10 @@ def main(argv):
         found = pd.concat([bancs(mappers), copybook_bancs(mappers)])
         figures = {k: {"right": int(v["right"]), "placed": int(v["placed"]), "with a target": int(v["with a target"])} for k, v in report(found, "set").items()}
         json.dump(figures, open(argv[argv.index("--out") + 1], "w", encoding="utf-8"), indent=1)
+        return
+    if "--tables" in argv:
+        found = tables_bancs()
+        show("CUSTMAST: the tables found and the numbered set each takes, against the truth", found.set_index(["set", "table"]))
         return
     if "--copybook" in argv:
         found = copybook_bancs()

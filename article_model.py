@@ -33,6 +33,7 @@ import codemap
 import memory
 import names
 import planner
+import structure
 from automap import SYNTHETIC_CODE_LINKS, SYNTHETIC_CODES, SYNTHETIC_DATATYPES, _clean, _name, header_similarity
 
 TRAIN_VALUES = 500    # values taken from each target column for training
@@ -208,16 +209,22 @@ class ArticleMapper:
         # the source system's memory: a column like one an admin approved leans to that column's target (memory.py)
         remembered = (names.CONTEXT.get() or {}).get("remembered") or []
         recalled = memory.signal(src, remembered, list(classes)) if remembered else {}
+        # the columns of the numbered set this table was given lean towards it, as Cupid raises the leaves of two
+        # structures found alike (structure.set_likeness): ADR1-LN1 to BP_ADDRESS, though Short Address 1 is like it too
+        in_set = set((names.CONTEXT.get() or {}).get("set") or ())
         for col, votes, name, labels, mine, table, meaning in self.signals(src):
             evidence, total = score(votes, name, labels, mine, table, meaning)
             mem = recalled.get(col)
             if mem is not None:  # the remembered target rises (never falls: a weaker memory is no evidence against the pair); the column's others fall
                 mixed = (total + memory.W_MEMORY * mem) / (1 + memory.W_MEMORY)
                 total = np.where(mem > 0, np.maximum(total, mixed), mixed)
+            shown = total  # the score the reviewer sees: the boost decides what is placed, not how sure it looks
+            if col in in_set:
+                total = np.minimum(total * structure.SET_BOOST, 1.0)
             for rank, j in enumerate(np.argsort(-total)[:k], 1):
                 rows.append({
                     "source_column": col, "rank": rank,
-                    "target": classes[j], "score": round(float(total[j]), 3),
+                    "target": classes[j], "score": round(float(total[j]), 3), "shown": round(float(shown[j]), 3),
                     "votes": round(float(votes[j]), 2), "name": round(float(name[j]), 2),
                     "labels": round(float(labels[j]), 2), "evidence": round(float(evidence[j]), 2),
                     # the two logical-name terms as they went into the score; NaN = left out

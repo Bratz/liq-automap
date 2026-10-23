@@ -166,8 +166,9 @@ export const suggestTables = (file: File, sourceSystem: string) => call<Suggesti
 /** Each column's name in words, as proposed: from the source dictionary, the glossary, or (job) the language model. */
 export type ProposedName = { column: string; name: string; by: "dictionary" | "remembered" | "glossary" | "model" | "" };
 export const proposeNames = (file: File, sourceSystem: string) =>
-  call<{ columns: ProposedName[]; job: string | null }>("/source-names", upload(file, { source_system: sourceSystem }));
-export const namesJob = (id: string) => call<{ names: Record<string, string>; done: boolean; message: string }>(`/source-names/${id}`);
+  call<{ columns: ProposedName[]; job: string | null; estimate: number | null }>("/source-names", upload(file, { source_system: sourceSystem }));
+// left: about how many seconds the model still needs, by how long it took per column last time (null the first time)
+export const namesJob = (id: string) => call<{ names: Record<string, string>; done: boolean; message: string; left: number | null }>(`/source-names/${id}`);
 
 /** The suggested way to fill one table; jobs names every table the file feeds, with its structure. */
 export const getPlan = (file: File, table: string, sourceSystem: string, jobs: TableJob[]) =>

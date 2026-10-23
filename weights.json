@@ -27,6 +27,7 @@
     "structure.EXCLUSIVE": {"group": "Tables and rows", "value": 0.1, "min": 0, "max": 1, "what": "...and by this much more than in any other table, to count as that table's own"},
     "structure.NAMES_TABLE": {"group": "Tables and rows", "value": 0.75, "min": 0, "max": 1, "what": "A record-type value names a table from this likeness"},
     "structure.LEANS": {"group": "Tables and rows", "value": 0.3, "min": 0, "max": 1, "what": "Below MATCHED but from here up, a column still goes to the table its name is closest to"},
+    "structure.SET_BOOST": {"group": "Tables and rows", "value": 1.2, "min": 1, "max": 2, "what": "A numbered set's columns lean this much towards the table the set is given to, as Cupid raises the columns of two structures found alike"},
     "structure.NAMED_TABLE": {"group": "Tables and rows", "value": 0.5, "min": 0, "max": 1, "what": "The table term from which a table counts as the one the source object is named after"},
 
     "codemap.MIN_SCORE": {"group": "Code values", "value": 0.7, "min": 0, "max": 1, "what": "A source value is matched to a code's description from this score"},
