@@ -40,25 +40,65 @@ def label_score(value, description):
     return score
 
 
-_known = {}  # (value, id of the code list) -> (the list, its answer): a list of 3,312 professions is scored once per value
+_prepared = {}  # id of a code list -> (the list, its size, [(code, normalised, words, initials)]): read once per list
+_known = {}     # (value, id of the code list) -> (the list, its size, its answer): asked again on every pass of the planner
 MAX_KNOWN = 200_000
+
+
+def _labels(code_list):
+    """[(code, normalised description, its words, their initials)] of a code list, made once per list."""
+    got = _prepared.get(id(code_list))
+    if got is not None and got[0] is code_list and got[1] == len(code_list):
+        return got[2]
+    out = []
+    for code, desc in code_list.items():
+        tokens = [t for t in re.split(r"[^a-z0-9]+", str(desc).lower()) if t]
+        d = norm(desc)
+        out.append((code, d, tokens, "".join(t[0] for t in tokens if t not in _SMALL_WORDS), [(t, Counter(t)) for t in tokens + [d]]))
+    _prepared[id(code_list)] = (code_list, len(code_list), out)  # the list is held, so its id cannot be another list's
+    return out
+
+
+def _fits(v, letters, d, tokens, initials, counted):
+    """label_score(value, description) where it is MIN_SCORE or more; something below MIN_SCORE where it is not.
+    A word, or the whole description, is compared letter by letter (SequenceMatcher) only when the cheap upper bounds
+    of that comparison reach MIN_SCORE: a list of 3,312 professions is mostly passed over without it."""
+    if v == d:
+        return 1.0
+    if v in tokens:
+        return 0.95
+    if len(v) > 1 and v == initials:
+        return 0.85
+    score = 0.0
+    for t, has in counted:
+        if 2 * min(len(v), len(t)) / (len(v) + len(t)) < MIN_SCORE:  # the ratio cannot be more than this
+            continue
+        if 2 * sum((letters & has).values()) / (len(v) + len(t)) < MIN_SCORE:  # nor more than the letters they share
+            continue                                                 # (SequenceMatcher.quick_ratio, from counts made once)
+        score = max(score, SequenceMatcher(None, v, t).ratio())
+    if any(t.startswith(v) for t in tokens):
+        score = max(score, 0.8 if len(v) > 1 else 0.7)
+    return score
 
 
 def best_label(value, code_list):
     """(code value, score) of the description this label fits best; (None, score) if nothing fits
-    well enough or two codes fit equally. Kept per value and code list: the planner asks again on every pass."""
+    well enough or two codes fit equally. The same answer as scoring every description with label_score, where it
+    matters: a score under MIN_SCORE is not worked out exactly, and is never used. Kept per value and code list."""
     key = (value, id(code_list))
     got = _known.get(key)
     if got is not None and got[0] is code_list and got[1] == len(code_list):
         return got[2]
-    scored = sorted(((label_score(value, desc), code) for code, desc in code_list.items()), reverse=True)
+    v = norm(value)
+    letters = Counter(v)
+    scored = sorted(((_fits(v, letters, d, tokens, initials, counted), code) for code, d, tokens, initials, counted in _labels(code_list)), reverse=True) if v else []
     if not scored or scored[0][0] < MIN_SCORE or (len(scored) > 1 and scored[1][0] == scored[0][0]):
         answer = None, scored[0][0] if scored else 0.0
     else:
         answer = scored[0][1], scored[0][0]
     if len(_known) > MAX_KNOWN:
         _known.clear()
-    _known[key] = (code_list, len(code_list), answer)  # the list is held, so its id cannot be another list's
+    _known[key] = (code_list, len(code_list), answer)
     return answer
 
 
@@ -122,6 +162,16 @@ def demo():
     assert best_label("USD", {"840": "USD - US Dollar", "978": "EUR - Euro"})[0] == "840"
     assert best_label("Y", {"1": "Yes", "0": "No"})[0] == "1" and best_label("zzz", status)[0] is None
     assert best_label("T", {"1": "Term", "2": "Trade"})[0] is None                     # a tie is not a suggestion
+    # the shortcut gives what scoring every description gives, wherever a code is suggested or a tie refused
+    words = ["Active", "Repaid", "Term Loan", "Revolving Credit", "USD - US Dollar", "Bridge Loan B", "Written Off Assets"]
+    lists = [{str(i): w for i, w in enumerate(words)}, status, facility]
+    for code_list in lists:
+        for value in ["ACT", "REPAY", "TL", "RCF", "usd", "bridge", "WRITTEN", "loan", "Y", "credit facility", "ACTIVE", "zz", "Assets"]:
+            full = sorted(((label_score(value, d), c) for c, d in code_list.items()), reverse=True)
+            want = (None if full[0][0] < MIN_SCORE or (len(full) > 1 and full[1][0] == full[0][0]) else full[0][1])
+            assert best_label(value, code_list)[0] == want, (value, code_list)
+            if want is not None:
+                assert best_label(value, code_list)[1] == full[0][0]
 
     got = {r["source_value"]: r for r in suggest_values(["ACTIVE"] * 3 + ["10", "4", "LIVE"], status, {"10": "4"})}
     assert got["ACTIVE"]["target_value"] == "4" and got["ACTIVE"]["count"] == 3

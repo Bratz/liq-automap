@@ -1913,3 +1913,11 @@ tests, the bench, an entry here and a question before it is pushed.
     file" rather than "fixed-width", and Column names counting the dictionary's names as in use.
 - Not changed (reported): the ID set prefers BP_DOCUMNT to BP_IDENTFN when its names say "ID Document Type";
   BP_ADDRESS (names only) fills little; several wrong name-only pairs in BP_BASIC.
+- **The label lookup, made fast without changing an answer** (same day). The cache alone left the first plan
+  of BP_BASIC at 35 s on the VM. `codemap.best_label` now prepares each code list once (normalised text, words,
+  initials, letter counts) and compares a value with a word letter by letter (SequenceMatcher) only when the
+  two upper bounds of that comparison (the lengths; the letters they share, i.e. quick_ratio) reach the 0.7
+  threshold. A score under 0.7 is never used (no code is suggested), so it is not worked out exactly. Checked
+  against scoring every label on BP_BASIC's four largest lists (Profession 3,312 labels, SUB_GROUP 312, and two
+  more) with 592 values: 2,368 pairs, the same code and score in every one; 226 s to 22 s. BP_BASIC's first
+  plan locally 256 s to 15 s, the same 29 columns filled; the copybook bench unchanged (21 right).
