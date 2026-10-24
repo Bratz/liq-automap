@@ -125,6 +125,8 @@ const json = (method: string, body: unknown, token?: string): RequestInit => ({
 
 // The source object the uploader has said the file is: sent with every call that sends the file. "" = let the server tell.
 let sourceObject = "";
+// the source objects a dictionary describes, by name: offered before a file is read
+export const getSourceObjects = () => call<{ object: string; name: string }[]>("/source-objects");
 export const setSourceObject = (object: string) => {
   sourceObject = object;
 };

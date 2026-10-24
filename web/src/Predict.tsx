@@ -2,7 +2,7 @@ import { ChevronDown, Download, FileSpreadsheet, Loader2, Save, Search, Table2, 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  check, deleteDraft, DIALECTS, draftFile, exportFile, getDrafts, getPlan, keepDraft, getCopybooks, namesJob, openDraft, proposeNames, reconciliationFile, saveMappings, setMoreFiles,
+  check, deleteDraft, DIALECTS, draftFile, exportFile, getDrafts, getPlan, keepDraft, getCopybooks, getSourceObjects, namesJob, openDraft, proposeNames, reconciliationFile, saveMappings, setMoreFiles,
   setReading, setSourceNames, setSourceObject, sqlFile, startDraft, suggestTables,
 } from "./api";
 import type { Copybooks, ProposedName } from "./api";
@@ -68,6 +68,11 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const [naming, setNaming] = useState(""); // the model's job while it reads the columns; "" = not reading
   const [waiting, setWaiting] = useState(false); // the tables are found once the model's names are in
   const [left, setLeft] = useState<number | null>(null); // about how many seconds the model still needs
+  const [objects, setObjects] = useState<{ object: string; name: string }[]>([]); // the source dictionaries there are
+  const [chosenObject, setChosenObject] = useState(""); // the one the uploader picked before Find; "" = recognised from the columns
+  const [hint, setHint] = useState(""); // what Find needs first, said beside it
+  const systemInput = useRef<HTMLInputElement>(null);
+  useEffect(() => void getSourceObjects().then(setObjects).catch(() => setObjects([])), []);
   // a fixed-width file: read with the copybook of the source object chosen for it, in a code page chosen for it
   const fixedWidth = !!file && /\.(dat|bin|ebc|vsam)$/i.test(file.name);
   const [books, setBooks] = useState<Copybooks | null>(null);
@@ -243,7 +248,12 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (file && system.trim()) request({ what: "Looking for the target tables again", apply: () => void start(file) });
+    // a greyed-out button said nothing of why (a newcomer's test, 2026-10-23): it says what is missing, beside it
+    if (!file) { setHint("Choose a source file first: a CSV, several CSVs to join, or a mainframe file (.dat)."); fileInput.current?.focus(); return; }
+    if (!system.trim()) { setHint("Name the source system the file comes from: suggestions and approvals are kept per system."); systemInput.current?.focus(); return; }
+    if (fixedWidth && !bookObject) { setHint("Choose the copybook to read the mainframe file with."); return; }
+    setHint("");
+    request({ what: "Looking for the target tables again", apply: () => void start(file) });
   };
 
   // ---- each column's name in words: proposed, checked by the reviewer, then used like a column name ----
@@ -543,8 +553,9 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
         <div className="flex items-center gap-1.5">
           <span className="label">Source</span>
           <Help label="About the source file">
-            A CSV with column names in its first row, up to 5 MB. Suggestions and approvals are kept per source system, so name the
-            system the file comes from.
+            A CSV with column names in its first row, up to 5 MB; or several CSVs, joined along the links their dictionaries declare; or a
+            mainframe file (.dat) read with its source object's copybook. Suggestions and approvals are kept per source system, so name
+            the system the file comes from.
           </Help>
         </div>
         <label className={cn("control flex h-auto min-h-[2.75rem] cursor-pointer items-center gap-2.5 py-2", !file && "border-dashed")}>
@@ -552,19 +563,20 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
           <span className={cn("min-w-0 flex-1 truncate", !file && "text-neutral-500 dark:text-neutral-400")}>
             {file ? file.name + (more.length ? ` + ${more.length} more` : "") : "Choose one CSV file, or several to join"}
           </span>
-          {found && !found.files && <span className="caption shrink-0 tabular-nums">{found.rows} × {found.columns.length}</span>}
+          {found && !found.files && <span className="caption shrink-0 tabular-nums">{plural(found.rows, "row")} × {plural(found.columns.length, "column")}</span>}
           <input
             ref={fileInput} type="file" accept=".csv,.dat,.bin" multiple className="sr-only" aria-label="Source file"
             onChange={(e) => {
               const chosen = [...(e.target.files ?? [])];
-              request({ what: "Choosing another file", file: true, apply: () => { setFile(chosen[0] ?? null); setMore(chosen.slice(1)); setMoreFiles(chosen.slice(1)); setSourceObject(""); reset(); } });
+              request({ what: "Choosing another file", file: true, apply: () => { setFile(chosen[0] ?? null); setMore(chosen.slice(1)); setMoreFiles(chosen.slice(1)); setSourceObject(""); setChosenObject(""); setHint(""); reset(); } });
             }}
           />
         </label>
         <input
-          type="text" className="control w-full" value={system} maxLength={60} placeholder="Source system, e.g. CORE-BANK-A" aria-label="Source system"
+          ref={systemInput} type="text" className="control w-full" value={system} maxLength={60} placeholder="Source system, e.g. CORE-BANK-A" aria-label="Source system"
           onChange={(e) => {
             const next = e.target.value;
+            setHint("");
             if (found) request({ what: "Changing the source system", apply: () => { setSystem(next); reset(); } });
             else setSystem(next);
           }}
@@ -601,17 +613,18 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             ))}
           </ul>
         )}
-        {found && !found.files && found.source_objects.length > 0 && !fixedWidth && ( // a mainframe file's object is its copybook's, chosen below
+        {file && !more.length && !fixedWidth && objects.length > 0 && ( // a mainframe file's object is its copybook's, chosen below
           <select
             className="control w-full" aria-label="Source object" title="The source object this file is: its dictionary gives logical names, the key and the mandatory columns"
-            value={found.source_object} disabled={busy}
+            value={found ? found.source_object : chosenObject} disabled={busy}
             onChange={(e) => {
               const next = e.target.value;
-              request({ what: "Changing the source object", apply: () => { setSourceObject(next); if (file) void start(file); } });
+              if (!found) { setChosenObject(next); setSourceObject(next); return; }
+              request({ what: "Changing the source object", apply: () => { setChosenObject(next); setSourceObject(next); if (file) void start(file); } });
             }}
           >
-            <option value="">No source dictionary</option>
-            {found.source_objects.map((o) => (
+            <option value="">{found ? "No source dictionary" : "Source dictionary: recognised from the columns"}</option>
+            {objects.map((o) => (
               <option key={o.object} value={o.object}>
                 {o.name || o.object}
               </option>
@@ -642,9 +655,10 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
           </div>
         )}
         <Button type="submit" variant={found ? "outline" : "accent"} className="w-full" icon={<Search className="h-4 w-4" aria-hidden />}
-                disabled={busy || waiting || !file || !system.trim() || pending !== null || (fixedWidth && !bookObject)}>
+                disabled={busy || waiting || pending !== null}>
           Find target tables
         </Button>
+        {hint && <p role="alert" className="caption m-0 text-error-700 dark:text-error-300">{hint}</p>}
         {waiting && (
           <div role="status" className="space-y-1.5 rounded-lg border border-edge bg-surface-muted/40 p-2.5 caption">
             <p className="m-0 flex items-center gap-1.5">
@@ -676,14 +690,16 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
               const now = named[c.column] ?? "";
               const by = now !== c.name ? "yours" : c.by;
               return (
-                <li key={c.column} className="flex items-center gap-1.5">
-                  <span className="ident w-24 shrink-0 truncate text-[0.75rem]" title={c.column}>{c.column}</span>
+                <li key={c.column} className="space-y-0.5">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="ident min-w-0 flex-1 truncate text-[0.75rem]" title={c.column}>{c.column}</span>
+                    <span className="caption shrink-0" title="Where the name comes from">{by || "—"}</span>
+                  </div>
                   <input
-                    type="text" className="control-sm min-w-0 flex-1" value={now} maxLength={120} disabled={busy}
+                    type="text" className="control-sm w-full" value={now} maxLength={120} disabled={busy}
                     placeholder={naming && !c.by ? "…" : "no name"} aria-label={`Name of ${c.column} in words`}
                     onChange={(e) => setNamed((all) => ({ ...all, [c.column]: e.target.value }))}
                   />
-                  <span className="caption w-16 shrink-0 text-right" title="Where the name comes from">{by || "—"}</span>
                 </li>
               );
             })}
@@ -820,8 +836,9 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
       )}
 
       {!found && (
-        <Empty icon={<Upload className="h-5 w-5" aria-hidden />} title="Choose a source file">
-          Pick a CSV and name its source system. The tables it fills are suggested from its column names.
+        <Empty icon={<Upload className="h-5 w-5" aria-hidden />} title="Map a source file">
+          Map a file from a source system into the target tables{tables.length ? ` (${tables.slice(0, 5).map((t) => t.table).join(", ")}${tables.length > 5 ? ` and ${tables.length - 5} more` : ""})` : ""}.
+          Choose the file and name its system: the tables it fills are found from its columns, then each column's mapping is suggested for you to check.
         </Empty>
       )}
       {found && !states && (
@@ -836,9 +853,12 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             <Alert tone="warning" className="mb-4">
               <strong>Not used by any table.</strong> Fill a target from each, or leave it out:{" "}
               {[...loose].map((c) => (
-                <button key={c} type="button" className={cn(chip, "ml-1 bg-surface-card")} title={`Mark ${c} as not migrated`} onClick={() => leaveOut(c)}>
-                  <span className="font-mono">{c}</span> not migrated
-                </button>
+                <span key={c} className={cn(chip, "ml-1 bg-surface-card")}>
+                  <span className="font-mono">{c}</span>
+                  <button type="button" className="rounded-full p-0.5 hover:text-error-700" aria-label={`Leave out ${c}`} title="Leave out" onClick={() => leaveOut(c)}>
+                    <X className="h-3 w-3" aria-hidden />
+                  </button>
+                </span>
               ))}
               {loose.size > 1 && (
                 <button type="button" className={cn(chip, "ml-2 bg-surface-card font-medium")} onClick={() => setSkipped((now) => [...now, ...loose])}>

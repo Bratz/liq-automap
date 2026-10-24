@@ -1737,6 +1737,14 @@ def document_fields_job(job_id: str):
     return _describing[job_id]
 
 
+@app.get("/api/v1/source-objects")
+def source_objects():
+    """The source objects a dictionary describes, by name only (no columns): offered on the mapping page before a
+    file is read, as the copybooks are."""
+    get_mappers()
+    return [{"object": o, "name": d["name"]} for o, d in (_sources or {}).items()]
+
+
 @app.get("/api/v1/copybooks")
 def copybooks():
     """The source objects that have a copybook, whose fixed-width files can be read, and the code pages there are."""

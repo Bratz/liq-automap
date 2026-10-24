@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle, HelpCircle, Info, Loader2, XCircle } from "lucide-react";
-import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 // The few primitives every screen uses, with the variants of vam-portal's components/ui.
 
@@ -106,10 +106,30 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   );
 }
 
-/** A "?" that opens a short explanation. The detail lives here so the screen itself can stay terse. */
+/** A "?" that opens a short explanation. The detail lives here so the screen itself can stay terse. It closes on
+ * Escape, on a click elsewhere, and when another one opens: open, it covered the fields beneath it (2026-10-23). */
 export function Help({ label, children, align = "left" }: { label: string; children: ReactNode; align?: "left" | "right" }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const me = ref.current;
+    if (!open || !me) return;
+    const shut = () => { me.open = false; };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { shut(); me.querySelector("summary")?.focus(); } };
+    const onPointer = (e: PointerEvent) => { if (!me.contains(e.target as Node)) shut(); };
+    const onOther = (e: Event) => { if ((e as CustomEvent).detail !== me) shut(); };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    window.addEventListener("help-open", onOther);
+    window.dispatchEvent(new CustomEvent("help-open", { detail: me }));
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("help-open", onOther);
+    };
+  }, [open]);
   return (
-    <details className="group relative inline-block align-middle">
+    <details ref={ref} onToggle={(e) => setOpen(e.currentTarget.open)} className="group relative inline-block align-middle">
       <summary
         aria-label={label}
         className="flex h-5 w-5 cursor-pointer list-none items-center justify-center rounded-full text-neutral-400 hover:text-accent-700 dark:hover:text-accent-300 [&::-webkit-details-marker]:hidden"

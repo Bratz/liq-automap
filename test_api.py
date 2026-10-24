@@ -105,6 +105,11 @@ def test_health_and_plan():
     assert _plan().json()["fits_none"] == []   # no families confirmed: nothing held against one
 
 
+def test_source_objects_are_listed_by_name():
+    got = client.get("/api/v1/source-objects").json()
+    assert {"object", "name"} == set(got[0]) and any(o["object"] == "source_document_details" for o in got)
+
+
 def test_bad_uploads_are_refused():
     assert _plan(b"\x00\xff" * 10).status_code == 400
     assert _plan(b"a,b\n").status_code == 400
