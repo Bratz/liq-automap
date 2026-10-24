@@ -63,6 +63,11 @@ export default function TableReview({ state, info, rules, file, system, update, 
   useEffect(() => {
     if (open) showInTable(open.target);
   }, [open]);
+  // a column named in a red message opens its rule; a coded column's values open the code values
+  const goTo = (target: string) => (
+    <button type="button" className="font-mono underline hover:no-underline" onClick={() => showInTable(target)}>{column(target)}</button>
+  );
+  const showCodes = () => document.getElementById(`codes-${table}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
   // the Data view is read when it is opened, and again when a rule has changed
   const rulesKey = JSON.stringify(state.rows.map((r) => [r.target, r.rule, r.sources, r.params]));
   useEffect(() => {
@@ -449,16 +454,24 @@ export default function TableReview({ state, info, rules, file, system, update, 
         <Describe file={file} state={state} ed={ed} />
 
         {(required.length > 0 || blanks.length > 0 || unfit.size > 0 || (report && report.conflicts > 0)) && (
-          <div className="space-y-2 border-b border-edge-subtle px-4 py-3">
+          <div id={`alerts-${table}`} className="space-y-2 border-b border-edge-subtle px-4 py-3">
             {unfit.size > 0 && (
               <Alert tone="error" role="alert">
-                <strong>Values that will not load.</strong> {[...unfit].map(([t, m]) => `${column(t)}: ${m.count} (${m.why})`).join("; ")}. Change the rule,
-                give the values a target code, or correct the file: the mapping cannot be saved while the declared type will not take them.
+                <strong>Values that will not load.</strong>{" "}
+                {[...unfit].map(([t, m], i) => (
+                  <span key={t}>
+                    {i > 0 && "; "}
+                    {goTo(t)}: {m.count} ({m.why})
+                    {codeListOf(t) && <> · <button type="button" className="underline hover:no-underline" onClick={showCodes}>give them a target code</button></>}
+                  </span>
+                ))}
+                . Change the rule, give the values a target code, or correct the file: the mapping cannot be saved while the declared type will not take them.
               </Alert>
             )}
             {blanks.length > 0 && (
               <Alert tone="error" role="alert">
-                <strong>Mandatory values are missing.</strong> {blanks.map(([t, n]) => `${column(t)} in ${n} ${n === 1 ? "row" : "rows"}`).join(", ")}.
+                <strong>Mandatory values are missing.</strong>{" "}
+                {blanks.map(([t, n], i) => <span key={t}>{i > 0 && ", "}{goTo(t)} in {n} {n === 1 ? "row" : "rows"}</span>)}.
                 Correct the file: the mapping cannot be saved until every row has them.
               </Alert>
             )}
@@ -480,7 +493,8 @@ export default function TableReview({ state, info, rules, file, system, update, 
             )}
             {required.length > 0 && (
               <Alert tone="warning">
-                <strong>Required, not filled:</strong> <span className="font-mono">{required.map(column).join(", ")}</span>
+                <strong>Required, not filled:</strong>{" "}
+                <span className="font-mono">{required.map((t, i) => <span key={t}>{i > 0 && ", "}{goTo(t)}</span>)}</span>
               </Alert>
             )}
           </div>
@@ -633,7 +647,7 @@ export default function TableReview({ state, info, rules, file, system, update, 
       </div>
 
       {codedRows.length > 0 && (
-        <div className="card-base">
+        <div id={`codes-${table}`} className="card-base">
           <div className="flex flex-wrap items-center gap-3 border-b border-edge-subtle px-4 py-3">
             <h3 className="section-title">Code values</h3>
             <Help label="About code values">

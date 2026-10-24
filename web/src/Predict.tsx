@@ -361,6 +361,29 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     choose(gone ? rest : { ...picked, [table]: { filter: suggestion.filter, group: suggestion.group, main: suggestion.main } });
   };
   const ticked = (table: string, n: Numbered) => (picked[table].group?.members ?? []).some((m) => m.includes(Object.values(n.columns)[0]));
+  // numbered columns as sets, by the template's first word (adr # typ, adr # ln1: one set); a lone "# x" is a set of its own
+  const sets = (() => {
+    const by = new Map<string, Numbered[]>();
+    for (const n of found?.numbered ?? []) {
+      const lead = n.template.split(" ")[0];
+      const key = lead === "#" ? n.template : lead;
+      by.set(key, [...(by.get(key) ?? []), n]);
+    }
+    return [...by.entries()];
+  })();
+  // a set's name: the word most of its columns' names in words share (Address, Identification); else its spelling
+  const GENERIC = new Set(["code", "number", "date", "type", "name", "line", "the", "and", "for"]);
+  const setName = (key: string, tpls: Numbered[]) => {
+    const counts = new Map<string, number>();
+    for (const t of tpls)
+      for (const w of new Set((named[Object.values(t.columns)[0]] ?? "").toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2 && !GENERIC.has(w))))
+        counts.set(w, (counts.get(w) ?? 0) + 1);
+    const [word, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
+    return n >= Math.max(2, tpls.length / 3) ? word[0].toUpperCase() + word.slice(1) : key.replace(/ ?# ?/g, "").toUpperCase() || key;
+  };
+  const toggleSet = (table: string, tpls: Numbered[]) => setStructure(table, { group: tpls.every((t) => ticked(table, t)) ? null : groupOf(tpls) });
+  // the columns likely to say which rows feed a table: a record type (CUST-TYP, REC-TYPE), or one a table was suggested with
+  const likelyRoute = (c: string) => /(^|[^A-Z])(TYP|TYPE|KIND|REC|RECORD|CAT|CATEGORY|CLASS)([^A-Z]|$)/i.test(c) || (found?.tables ?? []).some((t) => t.filter?.column === c);
   const toggleNumbered = (table: string, n: Numbered) => {
     const now = found!.numbered.filter((t) => (t === n ? !ticked(table, t) : ticked(table, t)));
     setStructure(table, { group: groupOf(now) });
@@ -494,7 +517,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const structureControls = (table: string) => {
     const s = picked[table];
     const routes = Object.keys(found!.filter_values);
-    if (!routes.length && !found!.numbered.length) return null;
+    if (!routes.length && !sets.length) return null;
     return (
       <div className="mt-2 space-y-2 border-t border-edge-subtle pt-2">
         {routes.length > 0 && (
@@ -504,11 +527,20 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
               onChange={(e) => setStructure(table, { filter: e.target.value ? { column: e.target.value, values: [] } : null })}
             >
               <option value="">Every row</option>
-              {routes.map((c) => (
+              {routes.filter((c) => likelyRoute(c) || c === s.filter?.column).map((c) => (
                 <option key={c} value={c}>
                   Rows where {c} is…
                 </option>
               ))}
+              {routes.some((c) => !likelyRoute(c) && c !== s.filter?.column) && (
+                <optgroup label="More columns">
+                  {routes.filter((c) => !likelyRoute(c) && c !== s.filter?.column).map((c) => (
+                    <option key={c} value={c}>
+                      Rows where {c} is…
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
             {s.filter && (
               <div className="flex flex-wrap gap-x-3 gap-y-1">
@@ -530,17 +562,38 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             )}
           </>
         )}
-        {found!.numbered.length > 0 && (
-          <div>
-            <div className="caption mb-1">One row per numbered set of</div>
-            <div className="flex flex-wrap gap-x-3 gap-y-1">
-              {found!.numbered.map((n) => (
-                <label key={n.template} className={field} title={Object.values(n.columns).join(", ")}>
-                  <input type="checkbox" checked={ticked(table, n)} onChange={() => toggleNumbered(table, n)} />
-                  <span className="font-mono">{n.template}</span>
-                </label>
-              ))}
-            </div>
+        {sets.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="caption">One row per numbered set</div>
+            {sets.map(([key, tpls]) => {
+              const all = tpls.every((t) => ticked(table, t));
+              const some = tpls.some((t) => ticked(table, t));
+              const first = Object.values(tpls[0].columns);
+              return (
+                <div key={key}>
+                  <label className={field} title={tpls.flatMap((t) => Object.values(t.columns)).join(", ")}>
+                    <input type="checkbox" checked={all} ref={(el) => { if (el) el.indeterminate = some && !all; }} onChange={() => toggleSet(table, tpls)} />
+                    <span>
+                      <span className="font-medium">{setName(key, tpls)} set</span>{" "}
+                      <span className="text-neutral-500">({tpls.length} columns × {first.length}: {first.join(", ")}…)</span>
+                    </span>
+                  </label>
+                  {tpls.length > 1 && (
+                    <details className="ml-5">
+                      <summary className="cursor-pointer text-caption text-neutral-500">columns</summary>
+                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                        {tpls.map((n) => (
+                          <label key={n.template} className={field} title={Object.values(n.columns).join(", ")}>
+                            <input type="checkbox" checked={ticked(table, n)} onChange={() => toggleNumbered(table, n)} />
+                            <span className="font-mono">{Object.values(n.columns)[0]}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -804,14 +857,22 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   );
 
   // ---- the action bar ----
-  const blockers: { text: string; detail: string }[] = [];
+  // what blocks saving, each with where to go to change it: a greyed Save said nothing of why (a newcomer's test, 2026-10-23)
+  const goTable = (table: string) => {
+    setTab(table);
+    setTimeout(() => document.getElementById(`alerts-${table}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
+  };
+  const blockers: { text: string; detail: string; go: () => void }[] = [];
   const fitNone = [...loose].filter((c) => (states ?? []).some((s) => s.plan.fits_none?.includes(c)));
-  if (loose.size > 0) blockers.push({ text: `${plural(loose.size, "column")} unused`, detail: `Neither used nor marked not migrated: ${[...loose].join(", ")}` });
-  if (required.length > 0) blockers.push({ text: `${required.length} required not filled`, detail: required.join(", ") });
-  if (conflicts.length > 0) blockers.push({ text: `rows disagree in ${conflicts.join(", ")}`, detail: "Rows with the same key differ. Change the mapping or correct the file." });
-  if (blanks.length > 0) blockers.push({ text: `mandatory values missing in ${blanks.join(", ")}`, detail: "Some rows have no value for a mandatory column. Correct the file." });
-  if (unfit.length > 0) blockers.push({ text: `values that will not load in ${unfit.join(", ")}`, detail: "Some values do not fit the declared type of their column. Change the rule, give them a target code, or correct the file." });
-  if (broken > 0) blockers.push({ text: `${plural(broken, "rule")} cannot run`, detail: "Fix or undo the rules marked in red." });
+  if (loose.size > 0) blockers.push({ text: `${plural(loose.size, "column")} unused`, detail: `Neither used nor marked not migrated: ${[...loose].join(", ")}`,
+                                      go: () => document.getElementById("unused-columns")?.scrollIntoView({ block: "center", behavior: "smooth" }) });
+  if (required.length > 0) blockers.push({ text: `${required.length} required not filled`, detail: required.join(", "), go: () => openTarget(required[0]) });
+  if (conflicts.length > 0) blockers.push({ text: `rows disagree in ${conflicts.join(", ")}`, detail: "Rows with the same key differ. Change the mapping or correct the file.", go: () => goTable(conflicts[0]) });
+  if (blanks.length > 0) blockers.push({ text: `mandatory values missing in ${blanks.join(", ")}`, detail: "Some rows have no value for a mandatory column. Correct the file.", go: () => goTable(blanks[0]) });
+  if (unfit.length > 0) blockers.push({ text: `values that will not load in ${unfit.join(", ")}`, detail: "Some values do not fit the declared type of their column. Change the rule, give them a target code, or correct the file.",
+                                        go: () => goTable(unfit[0]) });
+  const failing = all.flatMap((s) => s.rows.filter((r) => r.error).map((r) => r.target));
+  if (broken > 0) blockers.push({ text: `${plural(broken, "rule")} cannot run`, detail: "Fix or undo the rules marked in red.", go: () => failing[0] && openTarget(failing[0]) });
   const tabButton = (id: string, label: ReactNode) => (
     <button
       type="button" role="tab" key={id} aria-selected={tab === id} onClick={() => setTab(id)}
@@ -850,6 +911,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
       {states && file && (
         <div className="pb-24">
           {loose.size > 0 && (
+            <div id="unused-columns">
             <Alert tone="warning" className="mb-4">
               <strong>Not used by any table.</strong> Fill a target from each, or leave it out:{" "}
               {[...loose].map((c) => (
@@ -866,6 +928,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
                 </button>
               )}
             </Alert>
+            </div>
           )}
           {fitNone.length > 0 && (
             <Alert className="mb-4">
@@ -995,9 +1058,9 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-6 py-3">
               {blockers.length > 0 ? (
                 blockers.map((b) => (
-                  <span key={b.text} title={b.detail}>
+                  <button key={b.text} type="button" title={`${b.detail} Click to go there.`} onClick={b.go} className="rounded-full hover:opacity-80 focus-visible:ring-2 focus-visible:ring-accent-500">
                     <Badge tone="error" dot>{b.text}</Badge>
-                  </span>
+                  </button>
                 ))
               ) : (
                 <>
@@ -1033,6 +1096,9 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
               <Button size="sm" icon={<Download className="h-4 w-4" aria-hidden />} onClick={() => download(jobs)} disabled={busy || broken > 0 || filled === 0 || conflicts.length > 0}>
                 {all.length > 1 ? "Files (zip)" : "Mapped file"}
               </Button>
+              {(blockers.length > 0 || !writes) && (
+                <span className="caption">{!writes ? "Saving is off on this site." : `Save waits for ${blockers.length === 1 ? "one thing" : `${blockers.length} things`}: click one to go there.`}</span>
+              )}
               <Button size="sm" variant="primary" icon={<Save className="h-4 w-4" aria-hidden />} onClick={save} loading={busy}
                       disabled={!writes || blockers.length > 0 || filled === 0 || !report}>
                 Save mappings
