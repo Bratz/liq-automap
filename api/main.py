@@ -23,7 +23,10 @@ from typing import Literal
 
 import pandas as pd
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 import article_model
@@ -199,6 +202,19 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Dovetail", lifespan=lifespan)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _refused(request, e):
+    """Every refusal logged with its reason: the access log says only "422", and the page that showed why is gone."""
+    log.warning("%s %s refused %s: %.300s", request.method, request.url.path, e.status_code, e.detail)
+    return await http_exception_handler(request, e)
+
+
+@app.exception_handler(RequestValidationError)
+async def _invalid(request, e):
+    log.warning("%s %s refused 422: %.300s", request.method, request.url.path, e.errors())
+    return await request_validation_exception_handler(request, e)
 
 
 def _records(df):

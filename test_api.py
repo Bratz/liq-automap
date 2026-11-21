@@ -1741,3 +1741,11 @@ def test_metadata_as_pdf_and_word_on_both_sides(monkeypatch):
         assert client.put("/api/v1/targets/CUST_SPEC", json={"rows": [{"column": ""}]}, headers=auth).status_code == 422
     finally:
         client.delete("/api/v1/targets/CUST_SPEC", headers=auth)
+
+
+def test_every_refusal_is_logged_with_its_reason(caplog):
+    with caplog.at_level("WARNING", logger="uvicorn.error"):
+        assert client.post("/api/v1/suggest", files=_csv(b"x\n1\n"), data={"source_system": " "}).status_code == 422
+        assert client.post("/api/v1/suggest", files=_csv(b"x\n1\n")).status_code == 422          # a form field missing
+    said = caplog.text
+    assert "POST /api/v1/suggest refused 422: name the source system" in said and "source_system" in said.split("name the source system")[1]
