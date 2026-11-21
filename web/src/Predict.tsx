@@ -26,6 +26,10 @@ type Props = { tables: TargetTable[]; rules: RuleCatalogue | null; writes: boole
 const WHY: Record<string, string> = { "column names": "by column names", "record type": "by record type", "approved earlier": "approved" };
 const chip = "inline-flex h-6 items-center gap-1 rounded-full border border-edge px-2 text-caption transition-colors hover:border-accent-500";
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+const FIXED_WIDTH = /\.(dat|bin|ebc|vsam)$/i; // a mainframe file, read with a copybook
+// a CSV that is not UTF-8 is decoded here and sent on as UTF-8: the server reads UTF-8 only (a Windows-1251 core, 2026-11-21)
+const ENCODINGS: [string, string][] = [["utf-8", "UTF-8"], ["windows-1251", "Windows-1251 (Cyrillic)"], ["windows-1252", "Windows-1252 (Western European)"],
+  ["windows-1250", "Windows-1250 (Central European)"], ["windows-1256", "Windows-1256 (Arabic)"], ["gbk", "GBK (Chinese)"], ["shift_jis", "Shift_JIS (Japanese)"]];
 const MAX_UPLOAD_MB = 4; // the Vercel proxy takes a request body of about 4.5 MB; the API itself takes 5 MB a file
 
 /** The repeating group made of the ticked numbered columns: one member per number they all have. */
@@ -72,10 +76,13 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
   const [objects, setObjects] = useState<{ object: string; name: string }[]>([]); // the source dictionaries there are
   const [chosenObject, setChosenObject] = useState(""); // the one the uploader picked before Find; "" = recognised from the columns
   const [hint, setHint] = useState(""); // what Find needs first, said beside it
+  const [encoding, setEncoding] = useState("utf-8");
+  const [notUtf8, setNotUtf8] = useState(false);
+  const originals = useRef<File[]>([]); // the files as chosen, before decoding
   const systemInput = useRef<HTMLInputElement>(null);
   useEffect(() => void getSourceObjects().then(setObjects).catch(() => setObjects([])), []);
   // a fixed-width file: read with the copybook of the source object chosen for it, in a code page chosen for it
-  const fixedWidth = !!file && /\.(dat|bin|ebc|vsam)$/i.test(file.name);
+  const fixedWidth = !!file && FIXED_WIDTH.test(file.name);
   const [books, setBooks] = useState<Copybooks | null>(null);
   const [bookObject, setBookObject] = useState("");
   const [page, setPage] = useState("cp037");
@@ -236,6 +243,17 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     }
     setPending(null);
   };
+  const takeFiles = async (files: File[], enc: string) => {
+    const csvs = files.filter((f) => !FIXED_WIDTH.test(f.name));
+    const bad = enc === "utf-8" && (await Promise.all(csvs.map(async (f) => {
+      try { new TextDecoder("utf-8", { fatal: true }).decode(await f.arrayBuffer()); return false; } catch { return true; }
+    }))).some(Boolean);
+    const sent = enc === "utf-8" ? files : await Promise.all(files.map(async (f) =>
+      FIXED_WIDTH.test(f.name) ? f : new File([new TextDecoder(enc).decode(await f.arrayBuffer())], f.name, { type: "text/csv" })));
+    setNotUtf8(bad);
+    if (bad) setHint("The file is not UTF-8: choose its encoding below (a Cyrillic legacy file is usually Windows-1251).");
+    setFile(sent[0] ?? null); setMore(sent.slice(1)); setMoreFiles(sent.slice(1));
+  };
   const find = (f: File) =>
     run(async () => {
       const got = await suggestTables(f, system.trim());
@@ -253,6 +271,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     if (!file) { setHint("Choose a source file first: a CSV, several CSVs to join, or a mainframe file (.dat)."); fileInput.current?.focus(); return; }
     if (!system.trim()) { setHint("Name the source system the file comes from: suggestions and approvals are kept per system."); systemInput.current?.focus(); return; }
     if (fixedWidth && !bookObject) { setHint("Choose the copybook to read the mainframe file with."); return; }
+    if (notUtf8) { setHint("The file is not UTF-8: choose its encoding below (a Cyrillic legacy file is usually Windows-1251)."); return; }
     const size = [file, ...more].reduce((n, f) => n + f.size, 0);
     if (size > MAX_UPLOAD_MB * 2 ** 20) {
       // the proxy refuses a bigger request with a bare "Bad gateway" (a 73 MB file, 2026-11-21): said here instead
@@ -628,10 +647,24 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
             ref={fileInput} type="file" accept=".csv,.dat,.bin" multiple className="sr-only" aria-label="Source file"
             onChange={(e) => {
               const chosen = [...(e.target.files ?? [])];
-              request({ what: "Choosing another file", file: true, apply: () => { setFile(chosen[0] ?? null); setMore(chosen.slice(1)); setMoreFiles(chosen.slice(1)); setSourceObject(""); setChosenObject(""); setHint(""); reset(); } });
+              request({ what: "Choosing another file", file: true, apply: () => { originals.current = chosen; setSourceObject(""); setChosenObject(""); setHint(""); reset(); void takeFiles(chosen, encoding); } });
             }}
           />
         </label>
+        {file && !fixedWidth && (
+          <label className="flex items-center gap-2 caption">
+            <span className="shrink-0">Encoding</span>
+            <select
+              className="control h-8 min-w-0 flex-1 py-0" value={encoding} aria-label="Encoding of the file"
+              onChange={(e) => {
+                const next = e.target.value;
+                request({ what: "Changing the encoding", apply: () => { setEncoding(next); setHint(""); reset(); void takeFiles(originals.current.length ? originals.current : [file, ...more], next); } });
+              }}
+            >
+              {ENCODINGS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            </select>
+          </label>
+        )}
         <input
           ref={systemInput} type="text" className="control w-full" value={system} maxLength={60} placeholder="Source system, e.g. CORE-BANK-A" aria-label="Source system"
           onChange={(e) => {
