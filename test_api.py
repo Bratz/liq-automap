@@ -10,6 +10,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///" + os.path.join(_tmp, "test.db
 os.environ["LIQ_MODEL_DIR"] = os.path.join(_tmp, "model")
 
 import pandas as pd
+import pytest
 from fastapi.testclient import TestClient
 
 import api.main as main
@@ -851,6 +852,21 @@ def test_an_extract_with_repeats_blank_mandatory_values_and_mixed_case(monkeypat
     built, _ = main.structure.build(main.get_mapper(T), frame, json.loads(job)[0]["assignments"], {f"{T}.DOC_STAT": {"received": "7", "EXPIRED": "3"}})
     assert set(built.DOC_STAT) == {"7", "3"} and list(built.ROW_ID)[-1] == "R0000000000000061"
 
+
+def test_pipe_separated_files_with_trailing_separators(monkeypatch):
+    read = lambda raw: main.automap.read_source(raw).to_dict("records")
+    assert read(b'CIF_NO|NAME|AMT\n1|Smith, John|1,200.50\n2|"Lee|Ann"|3\n') == [
+        {"CIF_NO": "1", "NAME": "Smith, John", "AMT": "1,200.50"}, {"CIF_NO": "2", "NAME": "Lee|Ann", "AMT": "3"}]
+    # every row one separator longer than the header: no value slides into the column on its left
+    assert read(b"CIF_NO|NAME|AMT\n1|Smith|5|\n2|Lee|6|\n") == [{"CIF_NO": "1", "NAME": "Smith", "AMT": "5"}, {"CIF_NO": "2", "NAME": "Lee", "AMT": "6"}]
+    assert read(b"CIF_NO|NAME|AMT|\n1|Smith|5|\n") == [{"CIF_NO": "1", "NAME": "Smith", "AMT": "5"}]  # no nameless empty column
+    with pytest.raises(ValueError, match="more values than the header"):
+        read(b"A|B|C\n1|2|3|x\n")                                          # a value past the header is not dropped
+    auth = _admin(monkeypatch)
+    kept = client.post("/api/v1/dictionaries", files={"file": ("d.csv", b"column|name|key\nCIF_NO|Customer number|Y\nNAME|Name|\n", "text/csv")},
+                       data={"object": "PIPED"}, headers=auth)
+    assert kept.status_code == 200, kept.text
+    assert "PIPED" in {d["object"] for d in client.get("/api/v1/dictionaries", headers=auth).json()}
 
 def test_logical_names(monkeypatch):
     auth = _admin(monkeypatch)

@@ -3,9 +3,11 @@ similarity, applying reviewer decisions to the model's ranking (suggest), readin
 the target folder (tables, datatypes.csv, codes.csv), and disguising target data as source files
 for evaluation (simulate). The model itself is in article_model.py.
 """
+import csv
 import io
 import random
 import re
+import warnings
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
@@ -373,17 +375,23 @@ def read_source(raw):
     always have headers. Separated by commas, or by |, ; or tabs: whichever splits the first row most."""
     head = raw[:4096].split(b"\n", 1)[0].decode("utf-8", "replace")
     sep = max([",", "|", ";", "\t"], key=head.count)
-    try:
-        src = pd.read_csv(io.BytesIO(raw), dtype=str, sep=sep, **TEXT_ONLY)
-    except pd.errors.ParserError:  # rows ending in more separators than the header has columns
-        n = len(pd.read_csv(io.BytesIO(raw), dtype=str, sep=sep, nrows=0).columns)
-
-        def trim(fields):
-            if any(str(f).strip() for f in fields[n:]):
-                raise ValueError(f"a row has more values than the header has columns: {fields[:3]}")
-            return fields[:n]  # the extra fields are empty: dropped
-        src = pd.read_csv(io.BytesIO(raw), dtype=str, sep=sep, engine="python", on_bad_lines=trim, **TEXT_ONLY)
+    # Rows ending in more separators than the header has columns: the extra fields must be empty, and are dropped.
+    # pandas would otherwise make the first column the index (every value one column to the left) or, told not to,
+    # drop the extra values unseen; csv sees each row as written.
+    rows = csv.reader(io.StringIO(raw.decode("utf-8-sig")), delimiter=sep)
+    n = len(next(rows, []))
+    for fields in rows:
+        if any(f.strip() for f in fields[n:]):
+            raise ValueError(f"a row has more values than the header has columns: {fields[:3]}")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", pd.errors.ParserWarning)  # the empty extra fields, checked above
+        try:
+            src = pd.read_csv(io.BytesIO(raw), dtype=str, sep=sep, index_col=False, **TEXT_ONLY)
+        except pd.errors.ParserError:  # rows of different lengths: the python engine cuts each to the header
+            src = pd.read_csv(io.BytesIO(raw), dtype=str, sep=sep, engine="python", index_col=False, on_bad_lines=lambda f: f[:n], **TEXT_ONLY)
     src.columns = [str(c) for c in src.columns]
+    while len(src.columns) > 1 and src.columns[-1].startswith("Unnamed: ") and src.iloc[:, -1].isna().all():
+        src = src.iloc[:, :-1]  # a header ending in a separator: a nameless, empty last column is no column
     return src
 
 

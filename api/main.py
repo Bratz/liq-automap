@@ -232,7 +232,7 @@ def _read_csv(file, source_object="", reading=""):
     try:
         src = automap.read_source(raw)
     except Exception as e:
-        log.warning("could not read %s as CSV: %r", file.filename, e)
+        log.warning("could not read %s as CSV: %.300s", file.filename, e)
         raise HTTPException(400, f"could not read the file as CSV: {e}")
     if src.empty:
         raise HTTPException(400, "the file has no data rows")
@@ -1801,9 +1801,9 @@ def upload_dictionary(file: UploadFile, object: str = Form(...), name: str = For
     it replaces a dictionary of the same object, the repository's included."""
     raw = file.file.read(MAX_UPLOAD + 1)
     try:
-        d = pd.read_csv(io.BytesIO(raw), dtype=str).fillna("")
+        d = automap.read_source(raw).fillna("")  # separated by commas, |, ; or tabs, as a data file is
     except Exception as e:
-        log.warning("could not read dictionary %s as CSV: %r", file.filename, e)
+        log.warning("could not read dictionary %s as CSV: %.300s", file.filename, e)
         raise HTTPException(400, f"could not read the dictionary as CSV: {e}")
     if len(raw) > MAX_UPLOAD or "column" not in d or d.empty:
         raise HTTPException(422, "a dictionary needs a `column` column naming each column of the source object once")
@@ -2449,7 +2449,7 @@ def import_logical_names(file: UploadFile):
     try:
         rows = pd.read_csv(io.BytesIO(raw), dtype=str, keep_default_na=False)
     except Exception as e:
-        log.warning("could not read names file %s as CSV: %r", file.filename, e)
+        log.warning("could not read names file %s as CSV: %.300s", file.filename, e)
         raise HTTPException(400, f"could not read the file as CSV: {e}")
     if not {"side", "table", "column", "name"} <= set(rows.columns):
         raise HTTPException(422, "the file needs the columns side, table, column, name")
