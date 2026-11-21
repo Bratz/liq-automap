@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -53,6 +54,7 @@ ALLOW_WRITES = os.environ.get("LIQ_API_ALLOW_WRITES", "0") == "1"
 # accounts in front before more than one admin needs access.
 ADMIN_PASSWORD = os.environ.get("LIQ_ADMIN_PASSWORD", "")
 TOKEN_TTL = 8 * 3600
+log = logging.getLogger("uvicorn.error")  # shows in `docker compose logs liq-api`
 MAX_FILES = 6                 # of one upload: the main file and what is looked up from it
 MAX_UPLOAD = 5 * 1024 * 1024  # bytes; prediction samples each column, and a saved file is stored whole
 
@@ -229,8 +231,9 @@ def _read_csv(file, source_object="", reading=""):
         return src, raw
     try:
         src = automap.read_source(raw)
-    except Exception:
-        raise HTTPException(400, "could not read the file as CSV")
+    except Exception as e:
+        log.warning("could not read %s as CSV: %r", file.filename, e)
+        raise HTTPException(400, f"could not read the file as CSV: {e}")
     if src.empty:
         raise HTTPException(400, "the file has no data rows")
     return src, raw
@@ -1799,8 +1802,9 @@ def upload_dictionary(file: UploadFile, object: str = Form(...), name: str = For
     raw = file.file.read(MAX_UPLOAD + 1)
     try:
         d = pd.read_csv(io.BytesIO(raw), dtype=str).fillna("")
-    except Exception:
-        raise HTTPException(400, "could not read the dictionary as CSV")
+    except Exception as e:
+        log.warning("could not read dictionary %s as CSV: %r", file.filename, e)
+        raise HTTPException(400, f"could not read the dictionary as CSV: {e}")
     if len(raw) > MAX_UPLOAD or "column" not in d or d.empty:
         raise HTTPException(422, "a dictionary needs a `column` column naming each column of the source object once")
     return _keep(object.strip(), name, d.to_dict("records"))
@@ -2444,8 +2448,9 @@ def import_logical_names(file: UploadFile):
         raise HTTPException(413, f"file larger than {MAX_UPLOAD // 2**20} MB")
     try:
         rows = pd.read_csv(io.BytesIO(raw), dtype=str, keep_default_na=False)
-    except Exception:
-        raise HTTPException(400, "could not read the file as CSV")
+    except Exception as e:
+        log.warning("could not read names file %s as CSV: %r", file.filename, e)
+        raise HTTPException(400, f"could not read the file as CSV: {e}")
     if not {"side", "table", "column", "name"} <= set(rows.columns):
         raise HTTPException(422, "the file needs the columns side, table, column, name")
     now = {(side, t["table"], c["column"]): c["name"] for side in ("target", "source") for t in _names_listing()[side]
