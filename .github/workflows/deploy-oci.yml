@@ -73,7 +73,10 @@ jobs:
             sudo docker builder prune -af --filter until=48h
             sudo docker compose up -d --build   # db -> api
             sudo docker image prune -f
-            sudo docker builder prune -af --filter until=48h
+            # All the build cache, not only what is older than 48h: each build left ~4G behind and the
+            # next deploy found less than 10G (2026-11-21). Every project's next build starts cold.
+            sudo docker builder prune -af
+            echo "free disk after the build: $(df --output=avail -BG /var/lib/docker | tail -1 | tr -dc 0-9)G"
             # The API must answer before this counts as deployed. The first start trains the model
             # (minutes on a large schema); later starts load it from the liq_model volume.
             for i in $(seq 300); do
