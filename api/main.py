@@ -656,7 +656,7 @@ def suggest(file: UploadFile, source_system: str = Form(...), source_object: str
     chosen, _ = _source(src, source_object, source_names)
     found = structure.suggest(get_mappers(), src, db.approved_structures(system), names.CONTEXT.get()["tables"], _repeats_set())
     routing = [t["filter"]["column"] for t in found if t["filter"]]  # always offered, so the page can show what is suggested
-    return {"tables": found, "columns": list(src.columns), "rows": int(len(src)), "read_as": src.attrs.get("record_format", ""),
+    return {"tables": found, "columns": list(src.columns), "rows": int(len(src)), "read_as": src.attrs.get("record_format", ""), "unwrapped": bool(src.attrs.get("unwrapped")),
             "not_migrated": _not_migrated(db.load_log(), system, src.columns),  # approved for this system: left out of every plan
             "filter_values": structure.filter_values(src, routing), "numbered": structure.numbered(src.columns),
             "source_object": chosen, "source_objects": [{"object": o, "name": d["name"]} for o, d in (_sources or {}).items()]}

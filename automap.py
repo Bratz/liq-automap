@@ -393,6 +393,12 @@ def read_source(raw):
     src.columns = [str(c) for c in src.columns]
     while len(src.columns) > 1 and src.columns[-1].startswith("Unnamed: ") and src.iloc[:, -1].isna().all():
         src = src.iloc[:, :-1]  # a header ending in a separator: a nameless, empty last column is no column
+    # Every line one quoted value holding the real line, its quotes doubled: a separated file put in one column
+    # of Excel and saved as CSV (CUSM_EXT.csv, 2026-11-21). The values, unquoted, are the file.
+    inner = max(["|", ";", "\t", ","], key=src.columns[0].count)
+    if len(src.columns) == 1 and inner in src.columns[0]:
+        src = read_source("\n".join([src.columns[0], *src.iloc[:, 0].fillna("")]).encode())
+        src.attrs["unwrapped"] = True
     return src
 
 

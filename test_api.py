@@ -861,6 +861,9 @@ def test_pipe_separated_files_with_trailing_separators(monkeypatch):
     assert read(b"CIF_NO|NAME|AMT\n1|Smith|5|\n2|Lee|6|\n") == [{"CIF_NO": "1", "NAME": "Smith", "AMT": "5"}, {"CIF_NO": "2", "NAME": "Lee", "AMT": "6"}]
     assert read(b"CIF_NO|NAME|AMT|\n1|Smith|5|\n") == [{"CIF_NO": "1", "NAME": "Smith", "AMT": "5"}]  # no nameless empty column
     assert read(b'\n\r\n"CODE"|"NAME"\n"AA"|"Smith, J"\n') == [{"CODE": "AA", "NAME": "Smith, J"}]  # empty lines before the header
+    wrapped = main.automap.read_source(b'"SOC_NO|""CUST_NO""|""NAME""|"\n"1|""0042""|""Lee, A""|"\n')  # an Excel re-save of a pipe file
+    assert wrapped.to_dict("records") == [{"SOC_NO": "1", "CUST_NO": "0042", "NAME": "Lee, A"}] and wrapped.attrs["unwrapped"]
+    assert read(b"NOTE\nhello\n") == [{"NOTE": "hello"}]                    # one real column stays one column
     with pytest.raises(ValueError, match="more values than the header"):
         read(b"A|B|C\n1|2|3|x\n")                                          # a value past the header is not dropped
     auth = _admin(monkeypatch)
