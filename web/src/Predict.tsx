@@ -263,7 +263,8 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
       setPicked(Object.fromEntries(got.tables.filter((t) => t.suggested).map((t) => [t.table, { filter: t.filter, group: t.group, main: t.main }])));
       setStates(null);
       const n = got.tables.filter((t) => t.suggested).length;
-      return n ? `${plural(n, "target table")} suggested. Confirm them, then suggest mappings.` : "No table could be told from the column names. Add the tables this file fills.";
+      const unwrapped = got.unwrapped ? "Every line of the file was one quoted value, as Excel saves a pasted file: read from inside the quotes. " : "";
+      return unwrapped + (n ? `${plural(n, "target table")} suggested. Confirm them, then suggest mappings.` : "No table could be told from the column names. Add the tables this file fills.");
     });
   const submit = (e: FormEvent) => {
     e.preventDefault();

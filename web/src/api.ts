@@ -61,6 +61,7 @@ export type TableJob = Structure & { table: string; assignments: Assignment[]; v
 export type Numbered = { template: string; columns: Record<string, string> }; // "collateral # type" -> {1: name, 2: name}
 export type SuggestedTable = Structure & { table: string; suggested: boolean; basis: string; matched: number; own: string[] };
 export type Suggestion = {
+  unwrapped?: boolean; // every line was one quoted value holding the real line (an Excel re-save): read from inside
   read_as?: string; // a mainframe file: the record format it was read as (fixed, rdw, bdw, occurs)
   tables: SuggestedTable[]; // every target table, the likely ones first
   columns: string[];
