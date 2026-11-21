@@ -860,6 +860,7 @@ def test_pipe_separated_files_with_trailing_separators(monkeypatch):
     # every row one separator longer than the header: no value slides into the column on its left
     assert read(b"CIF_NO|NAME|AMT\n1|Smith|5|\n2|Lee|6|\n") == [{"CIF_NO": "1", "NAME": "Smith", "AMT": "5"}, {"CIF_NO": "2", "NAME": "Lee", "AMT": "6"}]
     assert read(b"CIF_NO|NAME|AMT|\n1|Smith|5|\n") == [{"CIF_NO": "1", "NAME": "Smith", "AMT": "5"}]  # no nameless empty column
+    assert read(b'\n\r\n"CODE"|"NAME"\n"AA"|"Smith, J"\n') == [{"CODE": "AA", "NAME": "Smith, J"}]  # empty lines before the header
     with pytest.raises(ValueError, match="more values than the header"):
         read(b"A|B|C\n1|2|3|x\n")                                          # a value past the header is not dropped
     auth = _admin(monkeypatch)

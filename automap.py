@@ -373,6 +373,7 @@ TEXT_ONLY = {"keep_default_na": False, "na_values": [""]}  # only an empty cell 
 def read_source(raw):
     """Uploaded CSV bytes -> DataFrame of strings. The first row is the column names: source files
     always have headers. Separated by commas, or by |, ; or tabs: whichever splits the first row most."""
+    raw = raw.lstrip(b"\r\n")  # empty lines before the header (an export, 2026-11-21): the header is the first line with text
     head = raw[:4096].split(b"\n", 1)[0].decode("utf-8", "replace")
     sep = max([",", "|", ";", "\t"], key=head.count)
     # Rows ending in more separators than the header has columns: the extra fields must be empty, and are dropped.
