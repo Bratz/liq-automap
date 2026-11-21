@@ -26,6 +26,7 @@ type Props = { tables: TargetTable[]; rules: RuleCatalogue | null; writes: boole
 const WHY: Record<string, string> = { "column names": "by column names", "record type": "by record type", "approved earlier": "approved" };
 const chip = "inline-flex h-6 items-center gap-1 rounded-full border border-edge px-2 text-caption transition-colors hover:border-accent-500";
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+const MAX_UPLOAD_MB = 4; // the Vercel proxy takes a request body of about 4.5 MB; the API itself takes 5 MB a file
 
 /** The repeating group made of the ticked numbered columns: one member per number they all have. */
 function groupOf(chosen: Numbered[]): Group | null {
@@ -252,6 +253,12 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
     if (!file) { setHint("Choose a source file first: a CSV, several CSVs to join, or a mainframe file (.dat)."); fileInput.current?.focus(); return; }
     if (!system.trim()) { setHint("Name the source system the file comes from: suggestions and approvals are kept per system."); systemInput.current?.focus(); return; }
     if (fixedWidth && !bookObject) { setHint("Choose the copybook to read the mainframe file with."); return; }
+    const size = [file, ...more].reduce((n, f) => n + f.size, 0);
+    if (size > MAX_UPLOAD_MB * 2 ** 20) {
+      // the proxy refuses a bigger request with a bare "Bad gateway" (a 73 MB file, 2026-11-21): said here instead
+      setHint(`The ${more.length ? "files come" : "file comes"} to ${(size / 2 ** 20).toFixed(1)} MB; up to ${MAX_UPLOAD_MB} MB can be sent. Upload a sample: the column names and a few thousand rows are enough to map from.`);
+      fileInput.current?.focus(); return;
+    }
     setHint("");
     request({ what: "Looking for the target tables again", apply: () => void start(file) });
   };
@@ -606,7 +613,7 @@ export default function Predict({ tables, rules, writes, rail }: Props) {
         <div className="flex items-center gap-1.5">
           <span className="label">Source</span>
           <Help label="About the source file">
-            A CSV with column names in its first row, up to 5 MB; or several CSVs, joined along the links their dictionaries declare; or a
+            A CSV with column names in its first row, up to {MAX_UPLOAD_MB} MB in all; or several CSVs, joined along the links their dictionaries declare; or a
             mainframe file (.dat) read with its source object's copybook. Suggestions and approvals are kept per source system, so name
             the system the file comes from.
           </Help>
