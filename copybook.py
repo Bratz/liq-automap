@@ -46,7 +46,8 @@ def _lines(text):
     out = []
     for raw in text.replace("\t", "    ").splitlines():
         line = raw.rstrip("\r\n")
-        fixed = len(line) > 6 and re.fullmatch(r"[\d ]{6}", line[:6] or "") is not None and line[6] in " *-/D"
+        # the sequence area holds numbers or change tags (S30145, kb0293, PCR193): one word at most, unlike free-form code
+        fixed = len(line) > 6 and re.fullmatch(r" *\S* *", line[:6]) is not None and line[6] in " *-/D"
         if fixed:
             indicator, code = line[6], line[7:72]
             if indicator in "*/":
@@ -180,6 +181,20 @@ def parse(text):
     if roots[0]["level"] != 1:  # fields given without their 01: one record of them all
         roots = [{"level": 1, "name": "RECORD", "pic": None, "usage": "display", "separate": False, "leading": False, "occurs": 1,
                   "redefines": "", "value": None, "comment": "", "values": [], "children": roots}]
+
+    def fields_first(item):
+        # a plain buffer (PIC X(274)) redefined by a group of fields: the fields are the layout, the buffer the redefinition
+        kids = item["children"]
+        for i, b in enumerate(kids):
+            a = next((x for x in kids[:i] if x["name"] == b["redefines"]), None)
+            if a is not None and a["pic"] is not None and b["pic"] is None and not a["redefines"]:
+                a["redefines"], b["redefines"] = b["name"], ""
+                kids.remove(b)
+                kids.insert(kids.index(a), b)
+        for c in kids:
+            fields_first(c)
+    for r in roots:
+        fields_first(r)
     return roots
 
 
@@ -545,6 +560,15 @@ def demo():
     # zoned decimal with its sign in the last byte's zone: -12.3456 in cp037 is F0 F1 F2 F3 F4 F5 D6
     f = {"column": "RATE", "pic": _pic("S9(3)V9(4)"), "usage": "display", "separate": False, "leading": False}
     assert _number(bytes([0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xD6]), f, "cp037") == "-12.3456"
+    # change tags in the sequence area, and a buffer redefined by its fields (BaNCS's CUSMMAST): the fields are read
+    tagged = """S10148*    03  REC-WA                PIC X(191).
+S35304     03  REC-WA                PIC X(12).
+           03  REC-RD  REDEFINES  REC-WA.
+PCR193         05 CUST-NO          PIC 9(9).
+kb0293         05 CUST-TYPE        PIC XXX.
+"""
+    lay = layouts(tagged)[0]
+    assert [f["column"] for f in lay["fields"]] == ["CUST-NO", "CUST-TYPE"] and lay["length"] == 12 and lay["redefines"] == ["REC-WA"], lay
     # several 01 records: each record read with the layout its first field names
     two = """       01  HDR-REC.
            05  REC-TYPE   PIC X VALUE 'H'.
