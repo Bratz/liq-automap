@@ -143,6 +143,8 @@ def parse(text):
     "children": [...]}] of its 01 records (a copybook that starts below 01 is one record)."""
     roots, stack = [], []
     for statement, comment in _statements(text):
+        # a placeholder for COPY ... REPLACING ==(INVM)== BY ==INVM==: (INVM)-KEY is read as INVM-KEY (not PIC X(4): after X)
+        statement = re.sub(r"(?<![\w)])\(([A-Z][A-Z0-9-]*)\)", r"\1", statement, flags=re.I)
         m = re.match(r"(\d{1,2})\s+([A-Z0-9][A-Z0-9-]*)?\s*(.*)$", statement, re.I)
         if not m:
             continue
@@ -565,10 +567,10 @@ def demo():
 S35304     03  REC-WA                PIC X(12).
            03  REC-RD  REDEFINES  REC-WA.
 PCR193         05 CUST-NO          PIC 9(9).
-kb0293         05 CUST-TYPE        PIC XXX.
+kb0293         05 (INVM)-TYPE      PIC X(3).
 """
-    lay = layouts(tagged)[0]
-    assert [f["column"] for f in lay["fields"]] == ["CUST-NO", "CUST-TYPE"] and lay["length"] == 12 and lay["redefines"] == ["REC-WA"], lay
+    lay = layouts(tagged)[0]  # (INVM)-: a COPY REPLACING placeholder (BaNCS's INVMMAST), read as INVM-
+    assert [f["column"] for f in lay["fields"]] == ["CUST-NO", "INVM-TYPE"] and lay["length"] == 12 and lay["redefines"] == ["REC-WA"], lay
     # several 01 records: each record read with the layout its first field names
     two = """       01  HDR-REC.
            05  REC-TYPE   PIC X VALUE 'H'.

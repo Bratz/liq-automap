@@ -1684,6 +1684,8 @@ def _dictionary_files(file, roles):
             if name.lower().endswith(COPYBOOK):
                 text = read().decode("utf-8", errors="replace")
                 rows, labels = copybook.dictionary(text)
+                if not rows:  # else Keep is refused for want of a `column` column, which says nothing about why
+                    raise ValueError("no field was read from the copybook: every field is under a REDEFINES, or its lines are not in COBOL's columns")
                 row.update(copybook=text, labels=len(labels), redefines=[x for lay in copybook.layouts(text) for x in lay["redefines"]], rows=[{"column": r["column"], "name": r["name"], "key": "", "mandatory": "", "datatype": r["datatype"],
                                                                      "length": r["length"], "refers": ""} for r in rows])
                 continue
